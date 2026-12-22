@@ -197,11 +197,22 @@ fn unread_kind(line: &str) -> Option<String> {
 /// A reason string when the file cannot be read or the recovery
 /// refuses (garbage from line one).
 pub fn load_events(trace: &str) -> Result<Vec<Event>, String> {
+    load_with_kept(trace).map(|(events, _)| events)
+}
+
+/// [`load_events`], with what became of the values kept beside the journal:
+/// a reader that shows one says why it is not there
+/// ([`crate::spill::Rehydrated::why`]).
+///
+/// # Errors
+///
+/// As [`load_events`].
+pub fn load_with_kept(trace: &str) -> Result<(Vec<Event>, crate::spill::Rehydrated), String> {
     let raw = std::fs::read_to_string(trace) // seam-bypass-ok: L4 verb reading the journal it folds
         .map_err(|e| format!("cannot read {trace}: {e}"))?;
     let mut recovered = recover_events(&raw, trace).map_err(|e| e.to_string())?;
-    let _kept = crate::spill::rehydrate(&mut recovered.events, std::path::Path::new(trace));
-    Ok(recovered.events)
+    let kept = crate::spill::rehydrate(&mut recovered.events, std::path::Path::new(trace));
+    Ok((recovered.events, kept))
 }
 
 fn is_run_settlement(line: &str) -> bool {

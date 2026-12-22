@@ -77,3 +77,42 @@ fn a_closed_pipe_dies_clean_with_the_unix_code() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A program that reads a run's output once the run has ended gets all of it: a run that fills
+/// the pipe (64 KiB) waits for a reader that waits for its exit (#2481). The smallest one leaves
+/// the room its prices would take: it can call no priced model.
+#[cfg(unix)]
+#[test]
+fn the_smallest_run_fits_a_pipe() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/tmp")
+        .join(format!("pipe-smallest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("tmp dir");
+    let wf = dir.join("smallest.nika");
+    std::fs::write(
+        &wf,
+        "nika: smallest\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 8 }\n",
+    )
+    .expect("fixture file");
+
+    let out = hostless::command(env!("CARGO_BIN_EXE_nika"))
+        .arg("run")
+        .arg(&wf)
+        .arg("--json")
+        .current_dir(&dir)
+        .output()
+        .expect("binary spawns");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let text = String::from_utf8(out.stdout).expect("text");
+    let opening = text.lines().next().expect("the opening event");
+    assert!(opening.contains("workflow_started"), "{opening}");
+    assert!(
+        opening.len() < 20_000,
+        "the opening event holds {} bytes",
+        opening.len()
+    );
+    assert!(text.len() < 32_000, "the run wrote {} bytes", text.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}

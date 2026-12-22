@@ -255,6 +255,20 @@ impl HarnessBoundary {
         models_through_option: true,
     };
 
+    /// claude-agent-acp 0.119.0 (it bundles Claude Code 2.1.353). Measured beside 0.118.1 with
+    /// real Claude Code on 2026-12-22, the same requests sent to both: the same modes, the same
+    /// models and efforts listed, the same command line for each session, the same asks and the
+    /// same calls run without asking, so its boundary is that row's. One thing differs, and it
+    /// is why the seat recommends 0.118.1: this release sends a thought whole, when it ends, and
+    /// nothing while it lasts, where 0.118.1 sends it as it is written. A call's silence
+    /// allowance (300 s, or an `infer:`'s own `timeout:`) restarts on what the adapter sends, so
+    /// one thought longer than it ends the call on this release and not on 0.118.1.
+    pub const CLAUDE_AGENT_ACP_119: Self = Self {
+        measured_on: "claude-agent-acp 0.119.0",
+        releases: &[AdapterRelease::new(0, 119, 0)],
+        ..Self::CLAUDE_AGENT_ACP_118
+    };
+
     /// claude-agent-acp 0.81.1 (Claude Code 2.1.280). Its modes: `default` ("Manual": every
     /// edit and every non-read-only command asks), `acceptEdits`, `plan`, `auto` (a classifier
     /// decides, approvals rarely reach the client) and `bypassPermissions`. A session starts in
@@ -317,18 +331,20 @@ impl HarnessBoundary {
     };
 
     /// Every measured adapter, in the registry's order (gemini first · Anthropic last). The
-    /// rows of one adapter come newest first: the newest is the one a seat names when no
-    /// release is known.
-    pub const MEASURED: [Self; 5] = [
+    /// first row of one adapter is the release its seat recommends, and the one a seat names
+    /// when no release is known; a newer release measured and not recommended follows it
+    /// ([`Self::CLAUDE_AGENT_ACP_119`] says why).
+    pub const MEASURED: [Self; 6] = [
         Self::GEMINI_CLI,
         Self::CODEX_ACP_2,
         Self::CODEX_ACP,
         Self::CLAUDE_AGENT_ACP_118,
+        Self::CLAUDE_AGENT_ACP_119,
         Self::CLAUDE_AGENT_ACP,
     ];
 
     /// The measured boundary of the adapter that reported `agent_name` on `initialize`,
-    /// whatever its release: its newest row. Every row of one adapter states the same
+    /// whatever its release: its first row. Every row of one adapter states the same
     /// [`Self::asked_command_leaves_sandbox`], [`Self::delivers_images`] and
     /// [`Self::models_through_option`]. [`Self::for_release`] picks the row of a release.
     #[must_use]
@@ -343,9 +359,9 @@ impl HarnessBoundary {
     /// A carried session keeps the row of the same major release (its modes are that major's);
     /// a release whose major no row was measured on gets no row, and neither does a release
     /// the client cannot read, or none, on an adapter measured on more than one major (which
-    /// one's modes it has is unknown). On an adapter measured on one major only, its newest row
+    /// one's modes it has is unknown). On an adapter measured on one major only, its first row
     /// is carried for a release the client cannot read, or none. `None`: no row for that name or
-    /// that release, so the unmeasured rule applies; never the newest row in place of a readable
+    /// that release, so the unmeasured rule applies; never the first row in place of a readable
     /// release's own.
     #[must_use]
     pub fn for_release(agent_name: &str, reported: Option<&str>) -> Option<SessionBoundary> {
@@ -362,15 +378,15 @@ impl HarnessBoundary {
             rows().find(|row| row.releases.iter().any(|r| r.major == major))?
         } else {
             // A release that cannot be read: an adapter measured on one major only is carried by
-            // its newest row (its rows share that major's modes); one measured on two majors gets
+            // its first row (its rows share that major's modes); one measured on two majors gets
             // no row.
-            let newest = rows().next()?;
-            let major = newest.releases.first()?.major;
+            let first = rows().next()?;
+            let major = first.releases.first()?.major;
             let one_major = rows().all(|row| row.releases.iter().all(|r| r.major == major));
             if !one_major {
                 return None;
             }
-            newest
+            first
         };
         Some(SessionBoundary::Carried {
             row,
@@ -390,11 +406,14 @@ impl HarnessBoundary {
 
     /// Whether the row's release asks for a permission with no `kind`, each ask an update of
     /// the call it names (its `_meta.jetbrains.air.permission` presentation): measured on
-    /// codex-acp 2.16.1 and claude-agent-acp 0.118.1, so on those releases an ask's kind is
-    /// read from the call. A row whose release answers AIR otherwise is not implied.
+    /// codex-acp 2.16.1 and claude-agent-acp 0.118.1 and 0.119.0, so on those releases an ask's
+    /// kind is read from the call. A row whose release answers AIR otherwise is not implied.
     #[must_use]
     pub fn asks_without_kind(&self) -> bool {
-        matches!(*self, Self::CODEX_ACP_2 | Self::CLAUDE_AGENT_ACP_118)
+        matches!(
+            *self,
+            Self::CODEX_ACP_2 | Self::CLAUDE_AGENT_ACP_118 | Self::CLAUDE_AGENT_ACP_119
+        )
     }
 
     /// Whether the row was measured on the release an adapter reported, compared exactly
@@ -457,17 +476,18 @@ impl HarnessBoundary {
         Some(advice)
     }
 
-    /// The measured boundary of the seat `id` (`codex`): its newest row.
+    /// The measured boundary of the seat `id` (`codex`): its first row, the release the seat
+    /// recommends.
     #[must_use]
     pub fn for_seat(id: &str) -> Option<Self> {
         Self::MEASURED.into_iter().find(|row| row.seat == id)
     }
 
-    /// The newest release the seat `seat` was measured on, when the adapter it runs reports an
-    /// older one: `reported` is `(major, minor, patch)`, the patch `None` when only
+    /// The release recommended for the seat `seat` (its first row), when the adapter it runs
+    /// reports an older one: `reported` is `(major, minor, patch)`, the patch `None` when only
     /// `major.minor` is known (then a release of the same `major.minor` is not called older).
     /// An adapter lists the models its own release knows, so an older one can hide models the
-    /// application behind it serves. `None` on the newest release or a later one, and on a
+    /// application behind it serves. `None` on the recommended release or a later one, and on a
     /// seat with no measured row or no one scoped package to install.
     #[must_use]
     pub fn newer_release(seat: &str, reported: (u32, u32, Option<u32>)) -> Option<NewerRelease> {
@@ -491,8 +511,8 @@ impl HarnessBoundary {
     }
 
     /// The sentence that tells a person the adapter that reported `agent_name` and the release
-    /// `reported` on `initialize` is older than the newest release its seat was measured on, and
-    /// the command that installs that one: `None` when it is not older ([`Self::newer_release`]),
+    /// `reported` on `initialize` is older than the release recommended for its seat, and the
+    /// command that installs that one: `None` when it is not older ([`Self::newer_release`]),
     /// when its release cannot be read, or when no row holds its name. The models a session
     /// lists are its adapter's, so this is the sentence a refused model and `nika doctor
     /// --seats` add.
@@ -506,7 +526,7 @@ impl HarnessBoundary {
         )?;
         Some(format!(
             "this seat's adapter is {agent_name} {release}, which lists only the models its own \
-             release knows; {} {} is the newest release measured for this engine: `{}`",
+             release knows; {} {} is the release recommended for this engine: `{}`",
             newer.package,
             newer.release,
             newer.install()
@@ -586,14 +606,14 @@ impl HarnessBoundary {
     }
 }
 
-/// A newer measured release of a seat's adapter than the one it runs
+/// The release recommended for a seat, newer than the one its adapter runs
 /// ([`HarnessBoundary::newer_release`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct NewerRelease {
     /// The adapter's npm package, its scoped `agentInfo.name` (`@agentclientprotocol/codex-acp`).
     pub package: &'static str,
-    /// The newest release the seat was measured on.
+    /// The release recommended for the seat, one it was measured on.
     pub release: AdapterRelease,
 }
 
@@ -689,7 +709,7 @@ mod tests {
         assert_eq!(
             HarnessBoundary::for_seat("codex"),
             Some(HarnessBoundary::CODEX_ACP_2),
-            "a seat names its newest measured row"
+            "a seat names the row of its recommended release"
         );
         assert_eq!(HarnessBoundary::for_seat("kimi-code"), None);
         for row in HarnessBoundary::MEASURED {
@@ -715,6 +735,7 @@ mod tests {
                 ("gemini-cli", "default", "default"),
                 ("codex", "read-only", "read-only"),
                 ("codex", "read-only", "read-only"),
+                ("claude-code", "default", "default"),
                 ("claude-code", "default", "default"),
                 ("claude-code", "default", "default"),
             ]
@@ -823,6 +844,7 @@ mod tests {
                 ("codex", &[AdapterRelease::new(2, 16, 1)][..]),
                 ("codex", &[AdapterRelease::new(1, 13, 1)][..]),
                 ("claude-code", &[AdapterRelease::new(0, 118, 1)][..]),
+                ("claude-code", &[AdapterRelease::new(0, 119, 0)][..]),
                 ("claude-code", &[AdapterRelease::new(0, 81, 1)][..]),
             ]
         );
@@ -839,7 +861,13 @@ mod tests {
             .collect();
         assert_eq!(
             option_only,
-            ["codex", "codex", "claude-code", "claude-code"]
+            [
+                "codex",
+                "codex",
+                "claude-code",
+                "claude-code",
+                "claude-code"
+            ]
         );
         // The rows of one adapter state the same flags, so the newest row answers them for
         // every release of that adapter.
@@ -878,8 +906,9 @@ mod tests {
                 HarnessBoundary::CLAUDE_AGENT_ACP_118
             ))
         );
-        // Both Claude rows are of major 0: a release neither was made on carries the newest.
-        for release in ["0.112.0", "0.81.2", "0.119.0"] {
+        assert_eq!(measured(claude, "0.119.0"), Some(true));
+        // Every Claude row is of major 0: a release none was made on carries the first.
+        for release in ["0.112.0", "0.81.2", "0.119.1", "0.120.0"] {
             assert_eq!(
                 HarnessBoundary::for_release(claude, Some(release)),
                 Some(SessionBoundary::Carried {
@@ -1032,8 +1061,8 @@ mod tests {
         );
     }
 
-    /// An adapter older than the newest release its seat was measured on is told which one to
-    /// install and how; the newest release, a later one, an unreadable one and an unmeasured
+    /// An adapter older than the release recommended for its seat is told which one to
+    /// install and how; the recommended release, a later one, an unreadable one and an unmeasured
     /// adapter are told nothing.
     #[test]
     fn an_older_adapter_is_told_the_newest_measured_release_and_its_command() {
@@ -1050,7 +1079,7 @@ mod tests {
             Some(
                 "this seat's adapter is @agentclientprotocol/codex-acp 1.13.1, which lists only \
                  the models its own release knows; @agentclientprotocol/codex-acp 2.16.1 is the \
-                 newest release measured for this engine: `npm i -g \
+                 release recommended for this engine: `npm i -g \
                  @agentclientprotocol/codex-acp@2.16.1`"
             )
         );
@@ -1130,7 +1159,8 @@ mod tests {
 
     /// #2475: a Claude Code adapter older than 0.118.1 lists only the models its own release
     /// knows (0.81.1 lists no Fable 5.2), so its seat is told the release to install and the
-    /// command; 0.118.1 and a later one are told nothing.
+    /// command; 0.118.1 and a later one are told nothing. 0.119.0 is measured and not
+    /// recommended: no seat is told to install it, and one that runs it is not told to leave it.
     #[test]
     fn an_older_claude_code_adapter_is_told_to_install_the_measured_release() {
         let claude = "@agentclientprotocol/claude-agent-acp";
@@ -1139,7 +1169,7 @@ mod tests {
             Some(
                 "this seat's adapter is @agentclientprotocol/claude-agent-acp 0.81.1, which \
                  lists only the models its own release knows; \
-                 @agentclientprotocol/claude-agent-acp 0.118.1 is the newest release measured \
+                 @agentclientprotocol/claude-agent-acp 0.118.1 is the release recommended \
                  for this engine: `npm i -g @agentclientprotocol/claude-agent-acp@0.118.1`"
             )
         );
@@ -1148,7 +1178,11 @@ mod tests {
             newer.map(|newer| newer.install()).as_deref(),
             Some("npm i -g @agentclientprotocol/claude-agent-acp@0.118.1")
         );
-        for reported in [Some("0.118.1"), Some("0.118.2"), Some("0.120.0"), None] {
+        for reported in ["0.118.1", "0.118.2", "0.119.0", "0.120.0"]
+            .map(Some)
+            .into_iter()
+            .chain([None])
+        {
             assert_eq!(
                 HarnessBoundary::newer_release_hint(claude, reported),
                 None,
@@ -1220,7 +1254,8 @@ mod tests {
             without,
             [
                 HarnessBoundary::CODEX_ACP_2,
-                HarnessBoundary::CLAUDE_AGENT_ACP_118
+                HarnessBoundary::CLAUDE_AGENT_ACP_118,
+                HarnessBoundary::CLAUDE_AGENT_ACP_119
             ]
         );
     }

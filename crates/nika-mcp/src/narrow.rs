@@ -61,28 +61,63 @@ fn strings(value: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The closest known names to a missed one: those that hold one of its
-/// words.
+/// The closest known names to a missed one: those that share the most with
+/// its words, and none when nothing is shared.
 fn near<'a>(missed: &str, known: impl Iterator<Item = &'a str>) -> String {
-    let words: Vec<String> = missed
-        .to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| w.len() > 2 && *w != "nika")
-        .map(str::to_owned)
-        .collect();
-    let close: Vec<&str> = known
-        .filter(|name| {
-            words.iter().any(|w| {
-                let head: String = w.chars().take(4).collect();
-                name.to_ascii_lowercase().contains(&head)
+    let words = |text: &str| -> Vec<String> {
+        text.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| {
+                w.len() > 2 && *w != "nika" && w.contains(|c: char| c.is_ascii_alphabetic())
             })
-        })
-        .take(6)
-        .collect();
+            .map(str::to_owned)
+            .collect()
+    };
+    let asked = words(missed);
+    let mut best = 0;
+    let mut close: Vec<&str> = Vec::new();
+    for name in known {
+        let own = words(name);
+        let common: usize = (asked.iter())
+            .map(|word| own.iter().map(|other| shared(word, other)).max())
+            .map(Option::unwrap_or_default)
+            .sum();
+        if common > best {
+            best = common;
+            close.clear();
+        }
+        if common > 0 && common == best {
+            close.push(name);
+        }
+    }
+    close.truncate(6);
     if close.is_empty() {
         String::new()
     } else {
         format!(" (near it: {})", close.join(" · "))
+    }
+}
+
+/// How much two words share. The same word, a version aside (`llama3`,
+/// `gpt4o`) or a slip of the keyboard away, counts twice its letters; a word
+/// that begins with the other counts the shorter one.
+fn shared(asked: &str, known: &str) -> usize {
+    let slip = || asked.len() > 4 && nika_types::suggest::did_you_mean(asked, [known]).is_some();
+    let shorter = asked.len().min(known.len());
+    if stem(asked) == stem(known) || slip() {
+        2 * asked.len()
+    } else if shorter > 3 && (asked.starts_with(known) || known.starts_with(asked)) {
+        shorter
+    } else {
+        0
+    }
+}
+
+/// The letters a word opens with, or the word when it opens with none.
+fn stem(word: &str) -> &str {
+    match word.find(|c: char| !c.is_ascii_alphabetic()) {
+        Some(0) | None => word,
+        Some(end) => &word[..end],
     }
 }
 
@@ -556,11 +591,11 @@ fn canon_entries(body: &str) -> Vec<&str> {
 /// chain over `CANONICAL_IDS` is what makes `resolves` true anywhere:
 /// drop it and every row reads `false`.
 pub(crate) fn catalog(args: &Value) -> Result<String, String> {
-    let query = text(args, "query")?.map(str::to_ascii_lowercase);
+    let query = text(args, "query")?;
     let full = full(args)?;
     match args.get("mcp") {
-        None | Some(Value::Bool(false) | Value::Null) => providers(query.as_deref(), full),
-        Some(Value::Bool(true)) => shelf(query.as_deref(), full),
+        None | Some(Value::Bool(false) | Value::Null) => providers(query, full),
+        Some(Value::Bool(true)) => shelf(query, full),
         Some(other) => Err(format!("`mcp` must be a boolean, got {other}")),
     }
 }
@@ -569,13 +604,18 @@ fn providers(query: Option<&str>, full: bool) -> Result<String, String> {
     let failed = |e: serde_json::Error| format!("catalog projection failed: {e}");
     let mut export =
         nika_catalog::export::catalog_export().with_resolvable(&nika_providers::CANONICAL_IDS);
-    if let Some(query) = query {
+    if let Some(asked) = query {
+        let query = asked.to_ascii_lowercase();
+        let query = query.as_str();
         let is_named =
             |p: &nika_catalog::export::ProviderExport| p.id == query || p.aliases.contains(&query);
         if export.providers.iter().any(is_named) {
             export.providers.retain(is_named);
         } else {
             export.providers.retain_mut(|p| keeps_provider(p, query));
+        }
+        if export.providers.is_empty() {
+            return Err(no_provider(asked));
         }
         return serde_json::to_string(&export).map_err(failed);
     }
@@ -630,6 +670,31 @@ fn providers(query: Option<&str>, full: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// A query no row holds, answered as the sibling tools answer a miss: the
+/// query, the closest ids this binary can call, and how to list them. An empty
+/// list read as "this binary has no such model" (#2523). A service (`notion`)
+/// is no provider: the answer points to the MCP servers, and says so when
+/// their shelf holds it.
+fn no_provider(asked: &str) -> String {
+    const LISTED: &str = "nika_catalog without arguments lists the providers";
+    let service = asked.to_ascii_lowercase();
+    let shelf = nika_catalog::mcp_export::mcp_shelf_export();
+    if shelf.mcp_servers.iter().any(|s| shelf_match(s, &service)) {
+        return format!(
+            "no provider, model or tag matches `{asked}` · an MCP server does: the same query \
+             with mcp: true · {LISTED}"
+        );
+    }
+    let export =
+        nika_catalog::export::catalog_export().with_resolvable(&nika_providers::CANONICAL_IDS);
+    let here = || export.providers.iter().filter(|p| p.resolves);
+    let models = here().flat_map(|p| p.models.iter().map(|m| m.paste_id.as_str()));
+    format!(
+        "no provider, model or tag matches `{asked}`{} · {LISTED}, with mcp: true the MCP servers",
+        near(asked, here().map(|p| p.id).chain(models))
+    )
+}
+
 /// Keep a provider whose own text holds `query`, with every model; or one
 /// with models that hold it, with those alone.
 fn keeps_provider(p: &mut nika_catalog::export::ProviderExport, query: &str) -> bool {
@@ -645,8 +710,17 @@ fn keeps_provider(p: &mut nika_catalog::export::ProviderExport, query: &str) -> 
 
 fn shelf(query: Option<&str>, full: bool) -> Result<String, String> {
     let mut shelf = nika_catalog::mcp_export::mcp_shelf_export();
-    if let Some(query) = query {
-        shelf.mcp_servers.retain(|s| shelf_match(s, query));
+    if let Some(asked) = query {
+        let ids: Vec<&str> = shelf.mcp_servers.iter().map(|s| s.id).collect();
+        let query = asked.to_ascii_lowercase();
+        shelf.mcp_servers.retain(|s| shelf_match(s, &query));
+        if shelf.mcp_servers.is_empty() {
+            return Err(format!(
+                "no MCP server matches `{asked}`{} · nika_catalog with mcp: true and no query \
+                 lists them",
+                near(asked, ids.into_iter())
+            ));
+        }
     }
     if full || query.is_some() {
         return serde_json::to_string(&shelf)

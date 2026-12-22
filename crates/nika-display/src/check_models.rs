@@ -14,6 +14,7 @@ use nika_check::CheckReport;
 use nika_schema::raw::{RawAction, RawWorkflow};
 
 use crate::check_render::mark;
+use crate::render::escape_controls;
 use crate::theme::{Role, Theme};
 
 /// One MODELS-rung finding — a `model:` the binary cannot run (#320).
@@ -203,12 +204,13 @@ fn findings_rows(out: &mut String, findings: &[ModelFinding], t: Theme) {
         };
         let _ = writeln!(
             out,
-            " {} {}   `{}` (task{} {}) — {detail}",
+            " {} {}   `{}` (task{} {}) — {}",
             mark(t, false),
             t.paint(Role::Strong, "MODELS"),
-            f.model,
+            escape_controls(&f.model),
             if f.tasks.len() == 1 { "" } else { "s" },
             f.tasks.join(", "),
+            escape_controls(&detail),
         );
     }
 }
@@ -259,7 +261,7 @@ pub(crate) fn models(
     // for a server this rung never dialed — say so, and name the one
     // probe that does.
     let liveness = if audit.local_server > 0 {
-        " · local servers not probed (nika doctor --ping)"
+        " · local servers not probed (nika doctor --ping, which also checks your keys)"
     } else {
         ""
     };
@@ -301,7 +303,7 @@ pub(crate) fn models(
             " {} {}   {}",
             t.paint(Role::Warn, if t.ascii { "!" } else { "⚠" }),
             t.paint(Role::Strong, "MODELS"),
-            w.why
+            escape_controls(&w.why)
         );
     }
 }
@@ -314,6 +316,31 @@ mod tests {
 
     fn workflow(yaml: &str) -> RawWorkflow {
         parse(yaml, FileId::new(0), ParseMode::Strict).expect("fixture parses")
+    }
+
+    /// The advice under the green line quotes the model the file writes: its special characters
+    /// are shown escaped, on one line.
+    #[test]
+    fn a_catalog_warning_shows_the_model_escaped() {
+        let full = workflow(
+            "nika: m\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 10, model: \"mock/echo\" }\n",
+        );
+        let why = "`openai/gp\u{1b}[31mt\nx` matches nothing in the snapshot".to_owned();
+        let warning = ModelFinding::new("m".to_owned(), vec!["t".to_owned()], why);
+        let mut out = String::new();
+        models(
+            &mut out,
+            &nika_check::check(&full),
+            &full,
+            &ModelsAudit::new(Vec::new(), 0, 0).with_catalog_warnings(vec![warning]),
+            Theme::new(false, false, false),
+        );
+        assert!(
+            out.ends_with(
+                " ⚠ MODELS   `openai/gp\\u{1b}[31mt\\u{a}x` matches nothing in the snapshot\n"
+            ),
+            "{out:?}"
+        );
     }
 
     /// The claim-narrowing pin (the gauntlet read `✔ MODELS 1 model

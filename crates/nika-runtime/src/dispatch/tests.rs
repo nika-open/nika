@@ -243,6 +243,39 @@ async fn thinking_budget_reaches_the_anthropic_wire() {
     );
 }
 
+/// #2587 · `thinking: { enabled }` was parsed, then dropped between the task and the request: a
+/// task that asked `DeepSeek` for no reasoning was billed its reasoning all the same. What the
+/// file writes is what the body carries, both ways, and a file that writes nothing sends nothing.
+#[tokio::test]
+async fn the_thinking_switch_reaches_the_deepseek_wire() {
+    for (block, sent) in [
+        (
+            "      thinking: { enabled: false }\n",
+            serde_json::json!({"type": "disabled"}),
+        ),
+        (
+            "      thinking: { enabled: true }\n",
+            serde_json::json!({"type": "enabled"}),
+        ),
+        ("", serde_json::Value::Null),
+    ] {
+        let captured = super::infer_deadline_tests::run_and_capture(&format!(
+            "nika: thinking-switch\ntasks:\n  ask:\n    infer:\n      \
+             model: deepseek/deepseek-flash\n      prompt: \"hello\"\n      \
+             max_tokens: 512\n{block}"
+        ))
+        .await;
+        assert_eq!(captured.len(), 1, "one provider round-trip");
+        let body: serde_json::Value =
+            serde_json::from_slice(captured[0].body.as_ref().expect("body")).expect("json");
+        assert_eq!(
+            body["model"], "deepseek-flash",
+            "the task's own route: {body}"
+        );
+        assert_eq!(body["thinking"], sent, "{block}: {body}");
+    }
+}
+
 #[cfg(feature = "access-harness")]
 #[test]
 fn seated_infer_records_quota_without_any_numeric_meter_or_responder_claim() {

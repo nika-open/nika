@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
-//! The current release: the r3 payload of the run contract (profile r2, `policy-r2`), embedded
-//! whole from its directory. Its inventory is not listed here: admission checks every file against
+//! The current release: the r3.6 payload of the run contract (profile r2, `policy-additive-1`: the
+//! r3.5 release, four jobs added and the corrections its notice lists), embedded whole from its
+//! directory. Its inventory is not listed here: admission checks every file against
 //! the manifest the trusted snapshot names, so a file added to or removed from the directory is
 //! refused, never served (the build script makes cargo rescan the directory).
 
@@ -11,13 +12,13 @@ use std::collections::BTreeMap;
 use include_dir::{Dir, DirEntry, include_dir};
 
 static PAYLOAD: Dir<'static> =
-    include_dir!("$CARGO_MANIFEST_DIR/assets/knowledge-release-0.123.0-r3.5-foundry-20261016");
+    include_dir!("$CARGO_MANIFEST_DIR/assets/knowledge-release-0.129.0-r3.6-foundry-20261222");
 
 pub(super) const SNAPSHOT_SHA256: &str =
-    "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004";
-pub(super) const POLICY_ID: &str = "policy-r2";
+    "6793e59ef58c77850e30cb848b27fb3371b8d9290d21492ccd953fdc61328c82";
+pub(super) const POLICY_ID: &str = "policy-additive-1";
 pub(super) const POLICY_SHA256: &str =
-    "fb070b7ac25066c86c3fe41d4253d25741565b8c494908658661b868d1ae5764";
+    "364a70c4bdb0eee978999e46332aa59eed9f5a477db6a03ff16af05c16b0995d";
 
 /// Every embedded file, by its path relative to the payload root (`/`-separated).
 pub(super) fn files() -> BTreeMap<String, Vec<u8>> {

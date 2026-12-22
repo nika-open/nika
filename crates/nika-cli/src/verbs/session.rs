@@ -112,11 +112,12 @@ fn drive_with<R: BufRead, W: Write>(
         session.with_trigger_host(Box::new(nika_session::LaunchdHost));
     }
     // A truthful line while the compiler works under a seat — to the
-    // terminal the human watches, never a percentage, never an ETA.
-    session.on_progress(Box::new(|line| {
+    // terminal the human watches, never a percentage, never an ETA. The typed
+    // activity, so that a finished call also says what was spent so far.
+    session.on_activity(std::sync::Arc::new(|activity| {
         use std::io::Write as _;
         let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{line}");
+        let _ = writeln!(stdout, "{}", activity.line());
         let _ = stdout.flush();
     }));
     let recovered = match home {
@@ -235,9 +236,8 @@ fn handle_outcome<W: Write>(
         }
         // An authoring question and a runtime gate print the same way; the
         // prompt that follows (`reply ›` · `answer ›`) names which one waits.
-        TurnOutcome::Question { question, .. } | TurnOutcome::GateAsk { question, .. } => {
-            writeln!(output, "{question}")?;
-        }
+        TurnOutcome::Question { question, .. } => writeln!(output, "{question}")?,
+        TurnOutcome::GateAsk { question, .. } => writeln!(output, "{}", gate_text(&question))?,
         TurnOutcome::ResumeRequested {
             workflow,
             trace,
@@ -256,11 +256,20 @@ fn handle_outcome<W: Write>(
     Ok(false)
 }
 
+/// A gate's question as the terminal may print it, line by line. The gate can quote what the
+/// run fetched: a control or format character prints as its code point, as `nika run` prints it.
+fn gate_text(question: &str) -> String {
+    let lines: Vec<_> = (question.lines())
+        .map(nika_display::render::escape_controls)
+        .collect();
+    lines.join("\n")
+}
+
 /// Print what the session observed of a run; a gate's question is printed
 /// too — the machine now waits for the answer, and the prompt says so.
 fn observed<W: Write>(output: &mut W, outcome: TurnOutcome) -> std::io::Result<()> {
     match outcome {
-        TurnOutcome::GateAsk { question, .. } => writeln!(output, "{question}"),
+        TurnOutcome::GateAsk { question, .. } => writeln!(output, "{}", gate_text(&question)),
         TurnOutcome::Facts(line) => writeln!(output, "{line}"),
         TurnOutcome::Refusal(why) => writeln!(output, "{why}"),
         _ => Ok(()),
@@ -599,6 +608,24 @@ mod tests {
     use nika_session::intelligence::IntelligenceKind;
 
     use super::*;
+
+    /// A gate's question can carry what the run fetched. The Session prints it as `nika run`
+    /// does: a control or format character as its code point, never as itself.
+    #[test]
+    fn a_gate_question_reaches_the_terminal_escaped() {
+        let asked = TurnOutcome::GateAsk {
+            id: nika_session::GateId::new(std::path::Path::new("paused.ndjson"), "approve"),
+            question: "paused\n  « send \u{1b}[2J\u{202e}it?\u{9b} »\n  yes or no".to_owned(),
+            values: None,
+            withheld: None,
+        };
+        let mut output = Vec::new();
+        observed(&mut output, asked).expect("io");
+        assert_eq!(
+            String::from_utf8(output).expect("text"),
+            "paused\n  « send \\u{1b}[2J\\u{202e}it?\\u{9b} »\n  yes or no\n"
+        );
+    }
 
     /// The locale names the TUI's first language as POSIX orders its variables: `LC_ALL` over
     /// `LC_MESSAGES` over `LANG`, an empty one skipped; French only when the language part says

@@ -449,7 +449,13 @@ impl WithheldStores {
                 let map = ConnectionMap::from_project(file.display().to_string(), &project);
                 self.join(Self::of(&map));
             }
-            Err(e) => self.unread.push((file.to_path_buf(), e.to_string())),
+            Err(e) => {
+                let why = match e.line() {
+                    Some(line) => format!("line {line} · {e}"),
+                    None => e.to_string(),
+                };
+                self.unread.push((file.to_path_buf(), why));
+            }
         }
     }
 
@@ -798,13 +804,13 @@ fn read_project_file(file: &Path) -> Result<Option<String>, String> {
 ///
 /// # Errors
 ///
-/// `CredentialStoreReached` (`NIKA-AUTH-012`), naming the first project file above the run that
+/// `ProjectFileUnread` (`NIKA-AUTH-012`), naming the first project file above the run that
 /// cannot be read, and why.
 pub fn refuse_unread_projects(stores: &WithheldStores) -> Result<(), crate::RuntimeError> {
     let Some((file, why)) = stores.unread.first() else {
         return Ok(());
     };
-    Err(crate::RuntimeError::CredentialStoreReached {
+    Err(crate::RuntimeError::ProjectFileUnread {
         detail: format!(
             "the project file `{}` above this run cannot be read ({why}), so the credential stores \
              it declares cannot be withheld · fix the file, or remove it",
@@ -1307,6 +1313,33 @@ mod tests {
                 assert!(beside.is_ok(), "{access} {grant}: {beside:?}");
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refusal of a project file that does not parse is its own error, never the one of a
+    /// workflow that reaches a credential store: it names the file and the line to fix, under the
+    /// same code.
+    #[test]
+    fn a_project_file_that_does_not_parse_is_refused_with_its_line() {
+        let dir = std::env::temp_dir().join(format!("nika-unread-line-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("nika.yaml");
+        std::fs::write(&file, "nika: p\nceiling: \"0.50\"\n").expect("broken");
+        let stores = super::WithheldStores::around(&[dir.as_path()]);
+        let refused = super::refuse_unread_projects(&stores).expect_err("refused");
+        assert!(
+            matches!(refused, crate::RuntimeError::ProjectFileUnread { .. }),
+            "{refused:?}"
+        );
+        let said = refused.to_string();
+        let named = format!(
+            "NIKA-AUTH-012 · the project file `{}` above this run cannot be read (line 2 · \
+             project.bad-value · ",
+            file.display()
+        );
+        assert!(said.starts_with(&named), "{said}");
+        assert_eq!(refused.spec_code(), "NIKA-AUTH-012");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

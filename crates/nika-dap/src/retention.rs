@@ -761,7 +761,10 @@ fn position_of(traces: &[TraceMeta], path: &Path) -> Option<usize> {
 /// second store).
 const CLAIMS_DIR: [&str; 2] = [".nika", "approval-claims"];
 /// One decided gate = one `.nika-approval-<digest>.claimed` file, written
-/// once (the replay guard) and, until this pruner, never removed.
+/// once (the replay guard) and, until this pruner, never removed. The answer
+/// to an agent's ask is claimed under another name (`.nika-ask-…`): it has
+/// no time limit, so its claim stays as long as a trace may be resumed, and
+/// this pruner never matches it.
 const CLAIM_PREFIX: &str = ".nika-approval-";
 const CLAIM_SUFFIX: &str = ".claimed";
 

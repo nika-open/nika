@@ -368,6 +368,7 @@ pub fn nika_execution::ExecutionService::readmit_connected(&self, snapshot: nika
 pub fn nika_execution::ExecutionService::readmit_snapshot(&self, snapshot: nika_execution::ExecutionSnapshot) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::readmit_snapshot_with_model_override(&self, snapshot: nika_execution::ExecutionSnapshot, model_override: core::option::Option<&str>) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
 pub fn nika_execution::ExecutionService::readmit_snapshot_with_model_override_over(&self, snapshot: nika_execution::ExecutionSnapshot, model_override: core::option::Option<&str>, probes: &[nika_providers_access::probe::ProviderProbe]) -> core::result::Result<nika_execution::AdmittedExecution, nika_execution::ExecutionError>
+pub const fn nika_execution::ExecutionService::without_mcp_tools(self, host: &'static str) -> Self
 impl core::clone::Clone for nika_execution::ExecutionService
 pub fn nika_execution::ExecutionService::clone(&self) -> nika_execution::ExecutionService
 impl core::default::Default for nika_execution::ExecutionService

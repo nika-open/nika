@@ -29,8 +29,21 @@ with its release assets, build script and pinned vectors; `nika-onboard` re-expo
 - `Snapshot` (open, from_files, pack, catalogue, entries, the identity record), `KnowledgeError`,
   `RefusalCode`, `TrustedIdentity`, `ADMISSION_PROFILE`, `RELEASE_FORMAT`, `PACK_BUILDER`,
   `Catalogue`, `ComponentCatalog`, `pack_sha256`, `pack_from_file`, `redact_host_paths`.
+  Under profile r2 a pack's selection also states (`one_line`, builder v9) which rows an author
+  with no decision seat reads as one line, each with its line, its reason and the whole entry's
+  bytes and digest, and apart from them the line of each builtin: whether a builtin goes whole is
+  decided by the door that sends the contracts. The private `relevance` module gives each block,
+  example and skill its share of the closest row of its kind among the rows the recall may show (a
+  held-out example ranks nothing); a row is read whole from `WHOLE_FROM` of it. The references
+  themselves still hold every row whole.
 - `bundled` became a public module with `admit` and `identity`: `nika-onboard`'s pin and its
   authoring configuration read them, and `nika-onboard` re-exports it crate-visible only.
+- A retained release is held whole or as what differs from another embedded one. r3.5 is held as a
+  delta over r3.6 (`nika-knowledge-delta/1`, 38 KB instead of 1.5 MB): the pieces of the current
+  files that rebuild its own. The strict door then judges the rebuilt bytes against r3.5's own
+  manifest, so a delta that does not rebuild the release exactly is refused.
+- A counterexample stands beside the examples it contrasts with or, when it names none, the blocks
+  that realize its pattern: it is recalled with them, and read whole when one of them is close.
 - `fixture` (feature `test-support`): the synthetic release the strict door admits.
 
 ## 3. Boundary

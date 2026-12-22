@@ -15,6 +15,8 @@ use std::thread::JoinHandle;
 
 #[path = "compile_cli/capture.rs"]
 mod capture;
+#[path = "compile_cli/ending.rs"]
+mod ending;
 #[path = "compile_cli/held.rs"]
 mod held;
 #[path = "compile_cli/pinned.rs"]
@@ -87,6 +89,8 @@ impl LoopbackSeat {
                     redirect(&mut stream, target);
                 } else if let Some(blocks) = text.strip_prefix("anthropic ") {
                     respond_anthropic(&mut stream, blocks);
+                } else if let Some(status) = text.strip_prefix("status ") {
+                    refuse(&mut stream, status);
                 } else if text == "hold" {
                     // Received and counted, never answered: the connection stays open until
                     // the seat is dropped.
@@ -219,6 +223,17 @@ fn redirect(stream: &mut TcpStream, target: &str) {
     let (status, location) = target.split_once(' ').expect("status and location");
     let head = format!(
         "HTTP/1.1 {status} Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.flush();
+}
+
+/// A scripted `status <status>` is answered as that refusal, in the wire's own error shape.
+fn refuse(stream: &mut TcpStream, status: &str) {
+    let body = r#"{"error":{"message":"scripted refusal","type":"loopback"}}"#;
+    let head = format!(
+        "HTTP/1.1 {status} Refused\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     );
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.flush();

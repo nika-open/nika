@@ -13,6 +13,7 @@
 //! attribute order) and by tests (double-render byte-eq · golden hashes).
 
 pub mod attest;
+mod band_labels;
 pub mod data;
 pub mod decimate;
 pub mod det_hash;
@@ -168,6 +169,9 @@ pub fn compile(spec: &ChartSpec, rows: &[Row]) -> Result<ChartArtifact, ChartErr
             got: rows.len(),
             cap: MAX_ROWS,
         });
+    }
+    for channel in spec.quantities() {
+        data::check_epoch_millis(rows, channel)?;
     }
     let data_sha256 = det_hash::sha256_hex(canonical_data(rows).as_bytes());
     let manifest = manifest_json(spec, &data_sha256, rows.len());

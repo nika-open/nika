@@ -195,3 +195,42 @@ fn another_identity_or_a_moved_byte_is_refused_typed_never_another_source() {
 
 mod a8_tests;
 mod current_tests;
+
+/// Red when the whole shelf comes back: on everyday requests an author with no seat reads a few
+/// rows whole and every other one by its line, for less than a third of the pack's text, and no
+/// recalled row is missing.
+#[test]
+fn an_author_reads_the_close_rows_whole_and_names_every_other_one() {
+    use nika_compile_seats::foundry::brief::{LINE, shown, with_contracts};
+    let current = identity().expect("the current identity");
+    let snapshot = admit(Some(&current)).expect("the bundled release");
+    for intent in [
+        "Read ./data/expenses.csv, total the amounts per category and write ./out/totals.csv",
+        "Résume chaque note du dossier ./in/notes et écris un résumé par fichier dans ./out/notes",
+        "Call https://example.com/api/status, retry when it fails and write ./out/status.json",
+    ] {
+        let pack = snapshot.pack(intent, None).expect("composed");
+        let read = shown(&pack);
+        let size = |texts: &mut dyn Iterator<Item = &str>| texts.map(str::len).sum::<usize>();
+        let whole = size(&mut pack.references.iter().map(|r| r.text.as_str()));
+        let sent = size(&mut read.iter().map(|r| r.text.as_str()));
+        assert!(sent * 3 < whole, "{intent}: {sent} of {whole} bytes");
+        let kept: Vec<&str> = (read.iter().filter(|r| r.kind != LINE))
+            .map(|r| r.id.as_str())
+            .collect();
+        assert!(
+            kept.iter().any(|id| id.starts_with("block:")) && kept.len() < 20,
+            "{intent}: {kept:?}"
+        );
+        for reference in &pack.references {
+            assert!(
+                read.iter().any(|r| r.id == reference.id) || with_contracts(&pack, &reference.id),
+                "{intent}: {} is out of sight",
+                reference.id
+            );
+        }
+        for entry in pack.selection["blocks"].as_array().expect("blocks") {
+            assert!(entry["share"].is_string(), "{entry}");
+        }
+    }
+}

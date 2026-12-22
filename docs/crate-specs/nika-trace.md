@@ -4,7 +4,7 @@
 |---|---|
 | Status | **DESCENDED 2026-08-11** from `nika-cli` — NOT a fresh admission: a size-cap member split of an already-admitted unit per D-2026-07-09-N1 (one architectural unit · two workspace members · the ADR-110 `nika-cli-host` precedent). `nika-cli` measured 15,040 prod LOC at the vector-24 gate (cap 15,000); the trace-reading plane was the clean seam (every consumer reaches it through `verbs::trace*`, and the compute half — chain walk · anchor wire · recover · store scan — had already descended to `nika-dap` 2026-07-09). |
 | Layer | **L4** — the operator surface's read half: renders + routes, every effect already below. |
-| Design | The **flight-recorder reader** — every surface that READS `.nika/traces/` (the NDJSON journals a run records): `trace show\|replay\|outputs\|peek\|flow` (the fold's render), `trace ls\|rm` (store management · ADR-100), `trace verify` (tamper-evidence chain · minisign signature · anchor tiers), `trace anchor` (Rekor v2 · RFC 3161 notary), `trace reproduce`, `trace export` (OTel), the `evidence` pack, the `receipt` explainer, the learned-truth `forecast` behind `explain --forecast`, the run facts (`run_view::RunFacts`) behind the native session's result, gate and `/proof` views (moved in 2026-09-24 · §2), the read-only `lineage` view of which journals continued a paused run (derived from DAP's `store::survey` · §5), and the bin's `trace` dispatch arm (`dispatch.rs` — the replay loop + door routing descended verbatim from `main.rs`, which keeps a one-line arm). `nika-cli` re-exports every public item at its historical `verbs::` path — call sites, the 32 integration suites and the clap tree read unchanged. |
+| Design | The **flight-recorder reader** — every surface that READS `.nika/traces/` (the NDJSON journals a run records): `trace show\|replay\|outputs\|peek\|flow` (the fold's render), `trace ls\|rm` (store management · ADR-100), `trace verify` (tamper-evidence chain · minisign signature · anchor tiers), `trace anchor` (Rekor v2 · RFC 3161 notary), `trace reproduce` with the comparison it renders (`trace_reproduce::compare`), `trace export` (OTel), the `evidence` pack, the `receipt` explainer, the learned-truth `forecast` behind `explain --forecast` with the statistics it speaks (`forecast::stats`: the honesty ladder and one exact quantile), the run facts (`run_view::RunFacts`) behind the native session's result, gate and `/proof` views (moved in 2026-09-24 · §2), the read-only `lineage` view of which journals continued a paused run (derived from DAP's `store::survey` · §5), and the bin's `trace` dispatch arm (`dispatch.rs` — the replay loop + door routing descended verbatim from `main.rs`, which keeps a one-line arm). `nika-cli` re-exports every public item at its historical `verbs::` path — call sites, the 32 integration suites and the clap tree read unchanged. |
 | Name | `nika-trace` — the plane it reads, named after the verb it serves. Descent precedent: `nika-cli-host` (2026-07-31). |
 | LOC | ~6087 LOC src (`scripts/crate-metrics.sh --loc nika-trace` · ±15% band per vector 6) — ≈3.3k of it prod (the counter's cfg(test) scope); the descent lifted `nika-cli` from 15,040 to 11,851 prod. |
 | Deps | `nika-dap` (the forensics compute), `nika-cli-host` (VerbOutput/exit · retention config), `nika-display` (Theme · RunView · frame), `nika-event`, `nika-types`, `clap`, `serde`, `serde_json`. dev: `uuid`. |
@@ -91,11 +91,22 @@ Two reasons, one mechanism (the same two as every descent):
   by `nika_dap::resume::fold_plan` itself, in journal order and once each.
   `live_again` is the host-neutral line
   a host says before the answer that resumes, `None` when the plan carries every
-  completion; the gate view says it too. Silence promises nothing more: the run
+  completion; the gate view says it too. A resume does not repeat a finished task
+  that acts outside the run: it is refused before any task, and the line says so.
+  Silence promises nothing more: the run
   serves a carried completion only while its definition and inputs are
   unchanged, which the run judges, not the journal fold.
 - **The size formatter (C10).** `run_view::human_size` is public: the session's
   produced-files line reads it instead of keeping an identical copy.
+- **What a model step left empty (2026-12-22).** The result says, for each
+  completed `infer:` or `agent:` task, the values that came back `null` or
+  blank: « no value » when the declared shape wants them filled, else one
+  neutral line, which adds « the workflow allows it » when that shape is known.
+  The shape is read from the workflow's file only when its bytes are the ones
+  that ran. Under `for_each` it counts the answers with nothing in them. A
+  value a `recover:` gave, or the `null` left by an item `on_error: skip`
+  passed over, is no model's answer and says nothing. A step that ran before a
+  pause is a cache hit of the leg that resumed and is not read.
 - **A leg's cost line counts its pause.** The result's cost line reads what the
   leg settled: its terminal frame's call counts and total, or its
   `workflow_paused` frame's when it stopped at a gate (a leg read at its gate

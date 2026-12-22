@@ -1,0 +1,23 @@
+nika: recorded-pause
+const:
+  target: "./out/approved.txt"
+permits:
+  exec: ["echo"]
+  fs: { write: ["./out/**"] }
+  tools: ["nika:prompt", "nika:write"]
+tasks:
+  draft:
+    exec: { command: ["echo", "-n", "the approved note"] }
+  approve:
+    after: { draft: success }
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Write the approved note?" }
+  write_note:
+    with: { go: "${{ tasks.approve.output }}", text: "${{ tasks.draft.output }}" }
+    when: "${{ with.go == true }}"
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.target }}", content: "${{ with.text }}" }
+outputs:
+  approved: "${{ tasks.approve.output }}"

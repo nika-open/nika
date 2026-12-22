@@ -996,7 +996,9 @@ mod models_rung_liveness_tests {
             .find(|l| l.contains("MODELS") && l.contains("resolves"))
             .expect("the MODELS green line");
         assert!(
-            line.contains("local servers not probed (nika doctor --ping)"),
+            line.contains(
+                "local servers not probed (nika doctor --ping, which also checks your keys)"
+            ),
             "the nuance"
         );
     }
@@ -2139,6 +2141,112 @@ fn the_rows_that_quote_a_permit_entry_show_its_special_characters_escaped() {
     assert!(row_of(&plain, "risk unbounded").contains(" read:./été 1/** · "));
 }
 
+/// The lists of the card quote the file too: a skill path, a model, a tool, an argument, a
+/// schema's type, an input, a path and a refusal's message show their special characters as code
+/// points, so none of them can restyle the card.
+#[test]
+fn the_list_rows_show_special_characters_escaped() {
+    let source = r#"nika: w
+permits:
+  fs: { read: ["./in/**"] }
+  tools: ["nika:read"]
+inputs:
+  "i\x1b[31mn": { type: string, required: true }
+tasks:
+  a:
+    agent:
+      model: mock/echo
+      prompt: hi
+      max_turns: 2
+      skills: ["./sk\x1b]0;t\x07\u202e/SKILL.md"]
+      tools: ["nika:read"]
+  b:
+    infer:
+      model: "mock/ec\x1b[31mho"
+      prompt: hi
+      max_tokens: 5
+      schema: { type: "obj\x1b[31m\u202eect" }
+  c:
+    invoke: { tool: "nika:nope\u202e" }
+  d:
+    invoke: { tool: "nika:read", args: { "pa\x1b[31mth": x } }
+  e:
+    invoke: { tool: "nika:read", args: { path: "./in/no\x1b[31mne" } }
+"#;
+    let wf = nika_schema::parse(
+        source,
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let report = nika_check::check(&wf);
+    let skills = nika_schema::resolve_skills(&wf, &mut |_| Err("none".to_owned()));
+    let model = super::ModelFinding::new(
+        "mo\u{1b}[31mck/echo".to_owned(),
+        vec!["b".to_owned()],
+        "provider `mo\u{1b}[31mck` does not resolve".to_owned(),
+    );
+    let out = super::render(
+        &report,
+        &wf,
+        source,
+        "w.nika",
+        super::RepairTarget::WorkspaceFile,
+        crate::theme::Theme::new(false, false, false),
+        &super::ModelsAudit::new(vec![model], 0, 0),
+        &skills,
+        &[],
+        false,
+        &super::VerdictLayers::default(),
+    );
+    for (list, shown) in [
+        ("SKILLS", r"./sk\u{1b}]0;t\u{7}\u{202e}/SKILL.md"),
+        (
+            "MODELS",
+            r"`mo\u{1b}[31mck/echo` (task b) — provider `mo\u{1b}[31mck`",
+        ),
+        ("   b  ", r"mock/ec\u{1b}[31mho"),
+        ("TOOLS", r"`nika:nope\u{202e}`"),
+        ("ARGS", r"`pa\u{1b}[31mth`"),
+        ("SCHEMA", r"`obj\u{1b}[31m\u{202e}ect`"),
+        ("PARSE  [NIKA-PARSE-019]", r"\u{202e}ect"),
+        ("[inputs] `e` reads", r"`./in/no\u{1b}[31mne`"),
+        ("[inputs] required", r"--var i\u{1b}[31mn=…"),
+    ] {
+        let row = row_of(&out, list);
+        assert!(row.contains(shown), "{list}: {row:?}");
+    }
+    for line in out.lines() {
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || crate::render::is_format_char(c)),
+            "{line:?}"
+        );
+    }
+}
+
+/// Every section goes through one printer: a row, or the words of a clean one, holds one line
+/// of plain text, and what is already escaped or plain reads as it is.
+#[test]
+fn a_section_prints_its_rows_and_its_clean_words_escaped() {
+    let theme = crate::theme::Theme::new(false, false, false);
+    let printed = |ok: &str, rows: &[&str]| {
+        let mut out = String::new();
+        let rows = rows.iter().map(|&row| row.to_owned()).collect();
+        super::section_list(&mut out, theme, "TYPES", ok, rows);
+        out
+    };
+    let raw = "`tasks.a.x\u{1b}[2J` \n é · \\u{1b} C:\\tmp";
+    let shown = "`tasks.a.x\\u{1b}[2J` \\u{a} é · \\u{1b} C:\\tmp\n";
+    let found = printed("", &[raw, "plain"]);
+    assert_eq!(found.lines().count(), 2, "{found:?}");
+    assert!(found.contains(shown), "{found:?}");
+    assert!(found.ends_with(" plain\n"), "{found:?}");
+    let clean = printed(raw, &[]);
+    assert!(clean.ends_with(shown), "{clean:?}");
+}
+
 /// The first line of `card` holding `needle`.
 fn row_of<'a>(card: &'a str, needle: &str) -> &'a str {
     let row = card.lines().find(|line| line.contains(needle));
@@ -2214,4 +2322,39 @@ fn the_longest_chain_is_printed_with_what_it_carries() {
              order has a reason",
         ]
     );
+    // An order kept on an assert or a prompt is never a link to drop (#2574). It is said to guard
+    // only where it stops the next task: a failed assert does not stop a `terminal` order, and a
+    // « no » is an answer, which stops nobody who does not read it.
+    let assert = "invoke: { tool: nika:assert, args: { condition: \"${{ with.x != null }}\" } }";
+    let ask = "invoke: { tool: nika:prompt, args: { mode: confirm, message: \"${{ with.x }}\" } }";
+    let answer = "with: { ok: \"${{ tasks.b.output }}\" }";
+    let state = "with: { ok: \"${{ tasks.b.status }}\" }";
+    for (gate, order, link) in [
+        (assert, "after: { b: success }".to_owned(), " ─guards→ "),
+        (assert, "after: { b: terminal }".to_owned(), " → "),
+        (assert, "after: { b: failure }".to_owned(), " → "),
+        (ask, "after: { b: success }".to_owned(), " → "),
+        (
+            ask,
+            format!("{answer}\n    when: ${{{{ with.ok == true }}}}"),
+            " ─guards→ ",
+        ),
+        (ask, answer.to_owned(), " ─output→ "),
+        (
+            ask,
+            format!("{state}\n    when: ${{{{ with.ok == 'success' }}}}"),
+            " ─status→ ",
+        ),
+    ] {
+        let file = head.replace(
+            &format!("}}\" }}\n    {jq}"),
+            &format!("}}\" }}\n    {gate}"),
+        );
+        assert!(file.contains(gate), "{file}");
+        assert_eq!(
+            rows(&format!("{file}  c:\n    {order}\n    {jq}\n")),
+            [format!("longest chain · 3 waves · a ─output→ b{link}c")],
+            "{gate} · {order}"
+        );
+    }
 }

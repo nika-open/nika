@@ -21,8 +21,9 @@ use core::fmt::Write as _;
 
 use serde_json::Value;
 
-use super::fit::is_integerish;
+use super::fit::{is_integerish, within_length};
 use super::{NikaType, NumBounds, Primitive, StrBounds, fits};
+use crate::text::escape_controls;
 
 /// The longest a declared member's name is written in a path, in characters; a longer name is
 /// cut and followed by `…`.
@@ -59,18 +60,20 @@ impl TypeMisfit {
     }
 }
 
-/// The first place `value` does not fit `t`, or `None` when it fits.
+/// The first place `value` does not fit `t`, or `None` when it fits. `matches` judges a declared
+/// pattern, as in [`fits`].
 #[must_use]
 pub fn first_misfit(
     value: &Value,
     t: &NikaType,
     named: &BTreeMap<String, NikaType>,
+    matches: &dyn Fn(&str, &str) -> bool,
 ) -> Option<TypeMisfit> {
-    if fits(value, t, named) {
+    if fits(value, t, named, matches) {
         return None;
     }
     let mut path = String::new();
-    let why = descend(value, t, named, &mut path);
+    let why = descend(value, t, named, matches, &mut path);
     Some(TypeMisfit { path, why })
 }
 
@@ -79,12 +82,13 @@ fn descend(
     value: &Value,
     t: &NikaType,
     named: &BTreeMap<String, NikaType>,
+    matches: &dyn Fn(&str, &str) -> bool,
     path: &mut String,
 ) -> String {
     use NikaType as T;
     match t {
         T::Ref(n) => match named.get(n) {
-            Some(resolved) => descend(value, resolved, named, path),
+            Some(resolved) => descend(value, resolved, named, matches, path),
             None => format!("is declared `{n}`, a type that is not resolved"),
         },
         T::Union(members) => {
@@ -93,7 +97,7 @@ fn descend(
                 .filter(|member| same_kind(value, member, named, 0))
                 .collect();
             match shaped.as_slice() {
-                [only] => descend(value, only, named, path),
+                [only] => descend(value, only, named, matches, path),
                 [] => shallow(value, t),
                 _ => format!(
                     "is declared {}, found {} that fits none of its members",
@@ -107,12 +111,12 @@ fn descend(
                 items
                     .iter()
                     .enumerate()
-                    .find(|(_, item)| !fits(item, inner, named))
+                    .find(|(_, item)| !fits(item, inner, named, matches))
             });
             match misfit {
                 Some((index, item)) => {
                     let _ = write!(path, "[{index}]");
-                    descend(item, inner, named, path)
+                    descend(item, inner, named, matches, path)
                 }
                 None => shallow(value, t),
             }
@@ -120,11 +124,11 @@ fn descend(
         T::Map(inner) => {
             let misfit = value
                 .as_object()
-                .and_then(|members| members.values().find(|v| !fits(v, inner, named)));
+                .and_then(|members| members.values().find(|v| !fits(v, inner, named, matches)));
             match misfit {
                 Some(member) => {
                     path.push_str("[…]");
-                    descend(member, inner, named, path)
+                    descend(member, inner, named, matches, path)
                 }
                 None => shallow(value, t),
             }
@@ -135,9 +139,9 @@ fn descend(
             };
             for (name, field) in fields {
                 match members.get(name) {
-                    Some(member) if !fits(member, &field.ty, named) => {
+                    Some(member) if !fits(member, &field.ty, named, matches) => {
                         push_declared(path, name);
-                        return descend(member, &field.ty, named, path);
+                        return descend(member, &field.ty, named, matches, path);
                     }
                     None if !field.optional => {
                         push_declared(path, name);
@@ -253,19 +257,22 @@ fn range(b: &NumBounds) -> String {
     }
 }
 
-/// A string length as declared, in characters; a pattern alone adds nothing (it is judged
-/// before the run, never here).
+/// What a string must hold, as declared: ` of 2 to 4 characters`, then ` matching` its pattern.
 fn length(b: &StrBounds) -> String {
-    match (b.min_len, b.max_len) {
+    let bounds = match (b.min_len, b.max_len) {
         (Some(lo), Some(hi)) => format!(" of {lo} to {hi} characters"),
         (Some(lo), None) => format!(" of at least {lo} characters"),
         (None, Some(hi)) => format!(" of at most {hi} characters"),
         (None, None) => String::new(),
+    };
+    match &b.pattern {
+        Some(pattern) => format!("{bounds} matching `{}`", escape_controls(pattern)),
+        None => bounds,
     }
 }
 
 /// The kind of value found, told apart from the declared type when the kind matches but a
-/// bound, a length or the list of strings refuses it.
+/// bound, a length, a pattern or the list of strings refuses it.
 fn found(value: &Value, t: &NikaType) -> &'static str {
     use NikaType as T;
     match (t, value) {
@@ -275,6 +282,9 @@ fn found(value: &Value, t: &NikaType) -> &'static str {
             "a number that is not whole"
         }
         (T::BoundedInt(_) | T::BoundedNum(_), Value::Number(_)) => "a number outside that range",
+        (T::RefinedStr(b), Value::String(text)) if within_length(text, b) => {
+            "a string that does not match it"
+        }
         (T::RefinedStr(_), Value::String(_)) => "a string of another length",
         (T::Enum(_), Value::String(_)) => "a string that is none of them",
         _ => kind(value),

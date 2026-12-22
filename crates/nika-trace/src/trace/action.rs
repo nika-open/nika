@@ -42,7 +42,7 @@ pub enum TraceAction {
         #[command(subcommand)]
         action: crate::receipt::ReceiptAction,
     },
-    /// Print the final card only.
+    /// Print a run's last frame: its tasks, the time waterfall and the final card.
     Show(TraceArgs),
     /// List the workspace trace store (`.nika/traces/`): age · size ·
     /// workflow · terminal state (completed/failed/paused, or `answered`

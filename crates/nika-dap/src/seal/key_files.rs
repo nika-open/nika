@@ -126,15 +126,11 @@ fn resolved_slot(path: &Path) -> Option<PathBuf> {
 }
 
 /// Validity is not absence: corrupt, orphaned, unreadable, and symlink file
-/// entries still block non-forced initialization. A keychain item blocks it
-/// too, seen from its attributes alone (no item is opened to ask): see
-/// `keychain_may_be_occupied`. This is not a cross-store lock.
+/// entries still block non-forced initialization. The files alone: what the
+/// keychain says is `keychain_stops_init`'s. This is not a cross-store lock.
 pub(super) fn occupied(explicit: Option<&KeyFiles>) -> bool {
     if let Some(files) = explicit {
         return entry_present(&files.key) || entry_present(&files.public);
-    }
-    if super::keychain_may_be_occupied() {
-        return true;
     }
     super::fallback_key_path()
         .is_some_and(|path| entry_present(&path) || entry_present(&path.with_extension("pub")))

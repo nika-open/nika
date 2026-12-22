@@ -16,6 +16,12 @@
 //! input or a `with:` key of its task (#1609): then the reference it meant
 //! is certain. Any other bare word stays silent — a wrong suggestion is
 //! worse than none.
+//!
+//! An expression of n8n or Zapier (`{{ $json.title }}` ·
+//! `{{ $node["x"].json.y }}` · `{{ $('x').item.json.y }}` ·
+//! `{{json.title}}`) is named too: it reads another tool's data, and here
+//! it is sent as written. The row says the Nika form with a placeholder,
+//! never a task or a binding the file does not hold.
 
 use std::collections::BTreeSet;
 
@@ -56,6 +62,17 @@ fn scan_task(t: &RawTask, inputs: &BTreeSet<&str>, out: &mut Vec<(String, String
                 "`{{{{ {island} }}}}` in `{id}` is literal text here (a mustache island, not a reference) — the reference form is `${{{{ {reference} }}}}`"
             )));
         }
+        for island in foreign_reads(text) {
+            let form = match last_field(island).filter(|field| with.contains(field)) {
+                Some(field) => format!("the reference form is `${{{{ with.{field} }}}}`"),
+                None => "bind the value it needs under `with:` (a task's output, `${{ \
+                         tasks.<id>.output }}`) and read it here as `${{ with.<name> }}`"
+                    .to_owned(),
+            };
+            out.push((id.to_owned(), format!(
+                "`{{{{ {island} }}}}` in `{id}` is literal text here (an expression of another tool, not a reference) — {form}"
+            )));
+        }
     }
     for (name, v) in &t.with {
         let bound = name.value.as_str();
@@ -65,6 +82,11 @@ fn scan_task(t: &RawTask, inputs: &BTreeSet<&str>, out: &mut Vec<(String, String
                     "`{{{{ {island} }}}}` bound to `with.{bound}` of `{id}` is literal text (a mustache island, not a reference) — the reference form is `${{{{ {reference} }}}}`"
                 )));
             }
+            for island in foreign_reads(text) {
+                out.push((id.to_owned(), format!(
+                    "`{{{{ {island} }}}}` bound to `with.{bound}` of `{id}` is literal text (an expression of another tool, not a reference) — a binding reads another task's output as `${{{{ tasks.<id>.output }}}}`"
+                )));
+            }
             if let Some(ident) = shell_sigil(text) {
                 out.push((id.to_owned(), format!(
                     "`${ident}` bound to `with.{bound}` of `{id}` is literal text (a shell sigil, not a reference) — a binding reads `${{{{ tasks.{ident}.output }}}}` (an upstream output) or `${{{{ inputs.{ident} }}}}`"
@@ -72,6 +94,25 @@ fn scan_task(t: &RawTask, inputs: &BTreeSet<&str>, out: &mut Vec<(String, String
             }
         }
     }
+}
+
+/// The bindings of `task` that one of its silent islands meant to read: `{{ with.x }}`, a bare
+/// `{{ x }}`, or an expression of another tool that ends on `x`. The row above already names each,
+/// so the unread-binding scan ([`crate::unread_binding`]) says nothing more about it.
+pub(crate) fn bindings_meant(task: &RawTask) -> BTreeSet<&str> {
+    let names = || task.with.iter().map(|(name, _)| name.value.as_str());
+    let mut meant = BTreeSet::new();
+    for text in effect_fields(&task.action) {
+        for body in mustache_bodies(text) {
+            let foreign = is_foreign_read(body);
+            meant.extend(names().filter(|name| {
+                *name == body
+                    || (reference_shaped(body) && body.split(['.', '[']).nth(1) == Some(*name))
+                    || (foreign && last_field(body) == Some(*name))
+            }));
+        }
+    }
+    meant
 }
 
 /// The text fields an action sends somewhere: a prompt (+ system), an
@@ -142,10 +183,9 @@ fn islands(text: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Vec<(String,
     out
 }
 
-/// The bare-name mustache islands of one string — « {{ name }} », one
-/// identifier, outside the reference vocabulary (those are
-/// [`mustache_refs`]) and not the « ${{ » island.
-fn bare_refs(text: &str) -> Vec<String> {
+/// What each mustache island of one string holds, trimmed: the « {{ … }} » with no dollar in
+/// front (the dollar is the whole difference with the « ${{ … }} » island).
+fn mustache_bodies(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find("{{") {
@@ -154,13 +194,71 @@ fn bare_refs(text: &str) -> Vec<String> {
         let Some(end) = after.find("}}") else {
             break;
         };
-        let inner = after[..end].trim();
-        if !sigil && is_bare_name(inner) && !reference_shaped(inner) {
-            out.push(inner.to_owned());
+        if !sigil {
+            out.push(after[..end].trim());
         }
         rest = &after[end + 2..];
     }
     out
+}
+
+/// The bare-name mustache islands of one string — « {{ name }} », one
+/// identifier, outside the reference vocabulary (those are
+/// [`mustache_refs`]) and not the « ${{ » island.
+fn bare_refs(text: &str) -> Vec<String> {
+    (mustache_bodies(text).into_iter())
+        .filter(|body| is_bare_name(body) && !reference_shaped(body))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The islands of one string that read another tool's data, each once.
+fn foreign_reads(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for body in mustache_bodies(text) {
+        if is_foreign_read(body) && !out.contains(&body) {
+            out.push(body);
+        }
+    }
+    out
+}
+
+/// Whether an island reads data the way n8n does (`$json.title` · `$node["x"].json.y` ·
+/// `$('x').item.json.y`), anywhere in its expression, or the way Zapier spells it
+/// (`json.title`). The set is closed: `$name` alone is a variable of a Go or Helm template, which
+/// a workflow may well write to a file.
+fn is_foreign_read(body: &str) -> bool {
+    const READS: [&str; 14] = [
+        "('",
+        "(\"",
+        "(`",
+        "node[",
+        "node.",
+        "input.",
+        "items(",
+        "item(",
+        "binary.",
+        "env.",
+        "vars.",
+        "workflow.",
+        "execution.",
+        "prevNode.",
+    ];
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let n8n = |after: &str| {
+        after
+            .strip_prefix("json")
+            .is_some_and(|rest| !rest.starts_with(word))
+            || READS.iter().any(|read| after.starts_with(read))
+    };
+    body.starts_with("json.") || body.starts_with("json[") || body.split('$').skip(1).any(n8n)
+}
+
+/// The last field name an expression ends on: `title` in `$json.title`. `None` when it ends on
+/// anything else (a call, an index, an operator's operand is still a field).
+fn last_field(body: &str) -> Option<&str> {
+    let (_, field) = body.rsplit_once('.')?;
+    is_bare_name(field).then_some(field)
 }
 
 /// One expression identifier: a letter or `_`, then letters, digits or
@@ -178,21 +276,10 @@ fn is_bare_name(inner: &str) -> bool {
 /// whose head is one of the five namespaces or a loop local, and which
 /// is NOT the « ${{ » island (the dollar in front is the whole difference).
 fn mustache_refs(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("{{") {
-        let sigil = at > 0 && rest.as_bytes()[at - 1] == b'$';
-        let after = &rest[at + 2..];
-        let Some(end) = after.find("}}") else {
-            break;
-        };
-        let inner = after[..end].trim();
-        if !sigil && reference_shaped(inner) {
-            out.push(inner.to_owned());
-        }
-        rest = &after[end + 2..];
-    }
-    out
+    (mustache_bodies(text).into_iter())
+        .filter(|body| reference_shaped(body))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// « inputs.x » · « tasks.a.output » · « item » · « index » — a head from
@@ -279,6 +366,106 @@ mod tests {
             rows.iter().all(|(_, hint)| !hint.contains("my-name")),
             "{rows:?}"
         );
+    }
+
+    /// #1609 · #1620 · an n8n or Zapier expression pasted into a prompt, an argument or a
+    /// binding was sent as written, and only `{{ name }}` drew a row. The row says the Nika form
+    /// with placeholders: `grab` and `title` exist in no form the author could copy by mistake.
+    #[test]
+    fn an_expression_of_another_tool_is_named_wherever_a_string_holds_it() {
+        for expression in [
+            "$json.title",
+            "$json",
+            "$json[\\\"title\\\"]",
+            "$node[\\\"Fetch page\\\"].json.body",
+            "$('grab').item.json.title",
+            "$(\\\"grab\\\").first().json.title",
+            "$input.first().json.title",
+            "$items(\\\"grab\\\")[0].json.title",
+            "JSON.stringify($json)",
+            "json.title",
+        ] {
+            let written = expression.replace("\\\"", "\"");
+            let fields = [
+                format!("infer: {{ prompt: \"Title is {{{{ {expression} }}}}\", max_tokens: 8 }}"),
+                format!(
+                    "infer: {{ prompt: \"hi\", system: \"{{{{{expression}}}}}\", max_tokens: 8 }}"
+                ),
+                format!(
+                    "agent: {{ prompt: \"Read {{{{ {expression} }}}}\", max_tokens_total: 8 }}"
+                ),
+                format!("exec: {{ command: [\"echo\", \"{{{{ {expression} }}}}\"] }}"),
+                format!(
+                    "invoke: {{ tool: \"nika:log\", args: {{ level: info, message: \"={{{{ {expression} }}}}\" }} }}"
+                ),
+            ];
+            for field in fields {
+                let yaml = format!("nika: w\nmodel: mock/echo\ntasks:\n  t:\n    {field}\n");
+                let rows = rows_of(&yaml);
+                assert_eq!(rows.len(), 1, "{yaml}{rows:?}");
+                assert_eq!(rows[0].0, "t");
+                let expected = format!(
+                    "`{{{{ {written} }}}}` in `t` is literal text here (an expression of another \
+                     tool, not a reference) — bind the value it needs under `with:` (a task's \
+                     output, `${{{{ tasks.<id>.output }}}}`) and read it here as `${{{{ \
+                     with.<name> }}}}`"
+                );
+                assert_eq!(rows[0].1, expected);
+            }
+            let bound = rows_of(&format!(
+                "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    with: {{ a: \"{{{{ {expression} }}}}\" }}\n    infer: {{ prompt: \"${{{{ with.a }}}}\", max_tokens: 8 }}\n"
+            ));
+            assert_eq!(bound.len(), 1, "{bound:?}");
+            assert!(
+                bound[0].1.contains("bound to `with.a` of `t`")
+                    && bound[0].1.contains("`${{ tasks.<id>.output }}`"),
+                "{}",
+                bound[0].1
+            );
+        }
+    }
+
+    /// The field an expression ends on is suggested only when the task binds that name.
+    #[test]
+    fn an_expression_of_another_tool_names_a_binding_the_task_holds() {
+        let rows = rows_of(
+            "nika: w\nmodel: mock/echo\ntasks:\n  grab:\n    infer: { prompt: hi, max_tokens: 8 }\n  t:\n    with: { title: \"${{ tasks.grab.output }}\" }\n    infer: { prompt: \"{{ $json.title }} {{ $json.title }} {{ $json.body }}\", max_tokens: 8 }\n",
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows[0]
+                .1
+                .ends_with("the reference form is `${{ with.title }}`"),
+            "{}",
+            rows[0].1
+        );
+        assert!(
+            rows[1].1.contains("`{{ $json.body }}`") && rows[1].1.ends_with("`${{ with.<name> }}`"),
+            "{}",
+            rows[1].1
+        );
+    }
+
+    /// Text that belongs to another template language is what the author wants written.
+    #[test]
+    fn a_template_the_workflow_writes_for_another_program_stays_silent() {
+        for text in [
+            "{{ .Values.image }}",
+            "{{ $name }}",
+            "{{ $item }}",
+            "{{ $t('home.title') }}",
+            "{{json .}}",
+            "{{json .Config}}",
+            "{{ user.name }}",
+            "{{ $jsonnet }}",
+            "costs $json.5",
+            "${{ inputs.topic }}",
+        ] {
+            let yaml = format!(
+                "nika: w\ninputs:\n  topic: {{ type: string, default: x }}\nmodel: mock/echo\ntasks:\n  t:\n    infer: {{ prompt: \"{text}\", max_tokens: 8 }}\n"
+            );
+            assert!(rows_of(&yaml).is_empty(), "{text}: {:?}", rows_of(&yaml));
+        }
     }
 
     #[test]

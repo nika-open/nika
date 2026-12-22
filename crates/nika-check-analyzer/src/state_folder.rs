@@ -17,12 +17,15 @@
 //! is no private read (`NIKA-SEC-009`), and [`proposal`] is the repair it says before a gate. [`names_own_state_folder`] is what the composition lane
 //! reads: such a workflow is never called as a child workflow.
 //!
+//! [`infer_seat_refusal`] is the one judgement of an `infer:` on an agent application's seat: the
+//! run asks it before the seat starts, and `nika check` for every seat a task may ride (#2588).
+//!
 //! Judged at run, never here: file identity and links, the digest record of a closed run's
-//! writes, a resumed run, and the seat an `infer:` uses.
+//! writes, a resumed run, and a seat only the machine picks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_cap::{ExecPermit, Permits, names_state_folder, own_state_entry};
+use nika_cap::{ExecPermit, Permits, lexically_normalize, names_state_folder, own_state_entry};
 use nika_schema::expression::{
     Expr, NamespaceRef, OpaqueTaskRead, expr_refs, opaque_task_reads, scan_templates,
     task_error_paths,
@@ -95,15 +98,16 @@ pub fn scan(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
         return Vec::new();
     };
     let name = workflow_name(wf);
+    let own = |path: &str| own_state_entry(path, name);
     let mut out: Vec<StateFolderFinding> = fs_entries(&permits.value)
         .into_iter()
-        .filter(|(_, entry)| names_state_folder(entry) && !own_state_entry(entry, name))
+        .filter(|(_, entry)| names_state_folder(entry) && !own(entry))
         .map(|(kind, entry)| {
             StateFolderFinding::new(None, reserved_entry(kind, entry, name), permits.span)
         })
         .collect();
     if names_own_state_folder(wf) {
-        out.extend(breaches(wf, permits).into_iter().map(|mut breach| {
+        out.extend(breaches(wf, permits, &own).into_iter().map(|mut breach| {
             let why = std::mem::take(&mut breach.detail);
             breach.detail = format!(
                 "the workflow names its state folder `./.nika/state/{name}/` and is not \
@@ -120,50 +124,64 @@ pub fn scan(wf: &RawWorkflow) -> Vec<StateFolderFinding> {
 /// (`NIKA-SEC-009`). A workflow that names no state folder is never closed in this sense.
 #[must_use]
 pub fn closed(wf: &RawWorkflow) -> bool {
-    wf.permits
-        .as_ref()
-        .is_some_and(|permits| names_own_state_folder(wf) && breaches(wf, permits).is_empty())
+    let name = workflow_name(wf);
+    wf.permits.as_ref().is_some_and(|permits| {
+        names_own_state_folder(wf)
+            && breaches(wf, permits, &|path| own_state_entry(path, name)).is_empty()
+    })
 }
 
-/// Whether the workflow could be closed once its files lie in its own state folder: it declares
-/// no `inputs:` and holds no `exec:` grant, and no task does what a closed workflow never does
-/// whatever its paths (an `exec:` or `agent:` task, a child workflow call, a builtin outside the
-/// closed list, `nika:prompt` and every `mcp:` tool included, a project connection, a file read
-/// into a prompt). [`proposal`] is made to such a workflow alone.
-fn could_close(wf: &RawWorkflow) -> bool {
-    let exec = (wf.permits.as_ref()).is_some_and(|permits| holds_exec(&permits.value));
-    wf.inputs_key.is_none()
-        && !exec
-        && wf.tasks.iter().all(|task| {
-            let action = &task.value.action;
-            let kind = match action {
-                RawAction::Exec(_) | RawAction::Agent(_) => false,
-                RawAction::Invoke(invoke) => invoke.workflow().is_none(),
-                _ => true,
-            };
-            let connection = (invoke_args(action).and_then(Value::as_object))
-                .is_some_and(|args| args.contains_key("connection"));
-            kind && invoke_tool(action).is_none_or(|tool| CLOSED_TOOLS.contains(&tool))
-                && !connection
-                && !reads_file_into_prompt(action)
-        })
+/// Why an `infer:` of `wf` on the agent application `seat` is refused (spec 10 §The state folder):
+/// a workflow that names its state folder asks a model provider's API, or a seat the engine has
+/// established loads no instructions of the operator's own, and no seat is established so. `None`
+/// off such a workflow. The run and the check both answer from here.
+#[must_use]
+pub fn infer_seat_refusal(wf: &RawWorkflow, seat: &str) -> Option<String> {
+    names_own_state_folder(wf).then(|| {
+        format!(
+            "the workflow names its state folder, so an infer: runs through a model provider's \
+             API or on a seat established to load no instructions of the operator's own, and the \
+             seat `{seat}` is not one"
+        )
+    })
 }
 
 /// The repair that asks nobody, which the trifecta lane (`NIKA-SEC-009`) says before the gate:
-/// in a workflow that could be closed (`could_close`) where every file it may read is one file
-/// it also writes, that read is its own memory, and a closed workflow's own state folder is no
-/// private read (spec 10 §The state folder). `None` otherwise: a folder or a glob
-/// (`./notes/**`) holds a person's files and is never proposed.
+/// where every file a workflow may read is one file it also writes, that read is its own memory,
+/// and a closed workflow's own state folder is no private read (spec 10 §The state folder).
+/// `None` for a workflow that may read anything else: a folder or a glob (`./notes/**`) holds a
+/// person's files and is never proposed.
+///
+/// The repair is said only when it works: the workflow is judged as it would be with those files
+/// in its folder, by the code that refuses it (`breaches`). When something else would still keep
+/// it from being closed, the text says what, and the gate that follows it stays the repair.
 #[must_use]
 pub fn proposal(wf: &RawWorkflow) -> Option<String> {
-    let fs = wf.permits.as_ref()?.value.fs.as_ref()?;
+    let permits = wf.permits.as_ref()?;
+    let fs = permits.value.fs.as_ref()?;
     let one_file = |path: &str| !path.ends_with('/') && !path.contains(['*', '?', '[', '{']);
     let memory = !fs.read.is_empty()
         && (fs.read.iter()).all(|read| one_file(read) && fs.write.contains(read));
-    if !memory || !could_close(wf) {
+    if !memory {
         return None;
     }
     let name = workflow_name(wf);
+    let moved = |path: &str| {
+        own_state_entry(path, name)
+            || (fs.read.iter()).any(|file| lexically_normalize(file) == lexically_normalize(path))
+    };
+    let left = breaches(wf, permits, &moved);
+    if let Some(first) = left.first() {
+        let more = match left.len() - 1 {
+            0 => String::new(),
+            n => format!(", and {n} more"),
+        };
+        return Some(format!(
+            "a state folder does not replace the gate here, because the workflow could not be \
+             closed: {}{more} (`nika explain NIKA-AUTH-013` lists what keeps one closed). So ",
+            first.detail
+        ));
+    }
     let folder = if name.is_empty() {
         "<its nika: name>"
     } else {
@@ -218,14 +236,21 @@ fn reserved_entry(kind: &str, entry: &str, name: &str) -> String {
     )
 }
 
+/// Which paths lie in the workflow's own state folder. For a refusal, the paths that do
+/// ([`own_state_entry`]); for [`proposal`], those and the files it would move there.
+type InOwnFolder<'a> = &'a dyn Fn(&str) -> bool;
+
 /// Why the workflow is not closed, one row per reason, in the order spec 10 lists the
 /// conditions. Empty when it is closed.
-fn breaches(wf: &RawWorkflow, permits: &Spanned<Permits>) -> Vec<StateFolderFinding> {
-    let name = workflow_name(wf);
+fn breaches(
+    wf: &RawWorkflow,
+    permits: &Spanned<Permits>,
+    own: InOwnFolder<'_>,
+) -> Vec<StateFolderFinding> {
     let on_permits = |detail: String| StateFolderFinding::new(None, detail, permits.span);
     let mut out: Vec<StateFolderFinding> = (permits.value.fs.iter())
         .flat_map(|fs| &fs.read)
-        .filter(|entry| !own_state_entry(entry, name))
+        .filter(|entry| !own(entry))
         .map(|entry| {
             on_permits(format!(
                 "`permits.fs.read` entry `{entry}` lies outside its state folder"
@@ -243,7 +268,7 @@ fn breaches(wf: &RawWorkflow, permits: &Spanned<Permits>) -> Vec<StateFolderFind
         let t = &task.value;
         let id = t.id.value.as_str();
         out.extend(
-            task_breaches(t, name).into_iter().map(|why| {
+            task_breaches(t, own).into_iter().map(|why| {
                 StateFolderFinding::new(Some(id), format!("task `{id}` {why}"), t.id.span)
             }),
         );
@@ -269,7 +294,7 @@ fn holds_exec(permits: &Permits) -> bool {
 }
 
 /// What one task does that a closed workflow never does.
-fn task_breaches(task: &RawTask, name: &str) -> Vec<String> {
+fn task_breaches(task: &RawTask, own: InOwnFolder<'_>) -> Vec<String> {
     let mut out = Vec::new();
     match &task.action {
         RawAction::Exec(_) => out.push("is an `exec:` task".to_owned()),
@@ -293,7 +318,7 @@ fn task_breaches(task: &RawTask, name: &str) -> Vec<String> {
     let inside = || {
         (args.and_then(|a| a.get("path")))
             .and_then(Value::as_str)
-            .is_some_and(|path| own_state_entry(path, name))
+            .is_some_and(own)
     };
     if tool == Some("nika:edit") && !inside() {
         out.push(

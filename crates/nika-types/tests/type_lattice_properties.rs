@@ -240,8 +240,10 @@ proptest! {
             for probe in [serde_json::json!(null), serde_json::json!(true),
                           serde_json::json!(3), serde_json::json!("a"),
                           serde_json::json!(["a"]), serde_json::json!({"a": "a"})] {
-                if fits(&probe, &a, &n) {
-                    prop_assert!(fits(&probe, &b, &n),
+                // The order compares two patterns by their text, so any matcher will do.
+                let holds = |pattern: &str, text: &str| text.contains(pattern);
+                if fits(&probe, &a, &n, &holds) {
+                    prop_assert!(fits(&probe, &b, &n, &holds),
                         "probe {probe} fits {a:?} (⊑ {b:?}) but not the supertype");
                 }
             }

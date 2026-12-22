@@ -19,7 +19,7 @@ use nika_kernel::http::{HttpPostDyn, HttpRequest};
 use serde_json::{Value, json};
 
 use super::openai_schema::normalize_strict_schema;
-use super::{EventMapper, SseEventStream, ToolNameMap, gen_ai_system, map_http_err, status_error};
+use super::{EventMapper, SseEventStream, ToolNameMap, gen_ai_system, map_http_err};
 use crate::registry::ResolvedProvider;
 
 /// Single-shot inference.
@@ -107,12 +107,7 @@ where
         if let Some(a) = &mut attempt {
             a.answered(resp.status, &resp.final_url);
         }
-        return Err(status_error(
-            resp.status,
-            &resp.body,
-            resp.headers.get("retry-after").map(String::as_str),
-            rp.key.as_ref(),
-        ));
+        return Err(super::answered_error(rp, &resp));
     }
     let mut response = if responses {
         responses::parse_response(rp, &resp.body, &names)?
@@ -201,7 +196,8 @@ where
         .await
         .map_err(|e| map_http_err(&e))?;
     if !(200..300).contains(&resp.status) {
-        return Err(super::stream_status_error(resp, rp.key.as_ref()).await);
+        let refused = super::stream_status_error(resp, rp.key.as_ref()).await;
+        return Err(super::naming_the_key(rp, refused));
     }
     Ok(Box::pin(SseEventStream::new(
         resp.body,
@@ -250,6 +246,7 @@ fn build_request(
     }
     super::reasoning::apply(&mut body, &req, rp.profile.id, &rp.wire_model, &rp.base_url)?;
     super::json_mode::bounded_reasoning(&mut body, &req, rp.profile.id, &rp.wire_model);
+    super::reasoning::switch(&mut body, &req, rp.profile.id);
     fit_output_to_window(&mut body, rp.profile.id, &rp.wire_model);
     let bytes = serde_json::to_vec(&body).map_err(|e| ProviderError::Other {
         reason: format!("request serialization failed: {e}"),

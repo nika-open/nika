@@ -453,7 +453,10 @@ mod tests {
     /// before consenting. « none » here would hide an effect.
     #[test]
     fn a_loopback_webhook_is_an_external_effect_the_review_names() {
-        let out = ready("Read ./report.md and post it to http://127.0.0.1:8767/notify");
+        let request =
+            CompileRequest::create("Read ./report.md and post it to http://127.0.0.1:8767/notify")
+                .answer("effect.send.approval", "\"automatic\"");
+        let out = compile(&request).expect("compiles");
         let root = tempfile::tempdir().expect("root");
         let set = propose(root.path(), "post the report", &out).expect("set");
         let review = render(&set, &out, &set.preview());

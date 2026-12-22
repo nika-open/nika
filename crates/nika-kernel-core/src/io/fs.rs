@@ -403,6 +403,21 @@ pub trait FsWrite: Send + Sync {
         }
     }
 
+    /// [`Self::write_in_folder`], not exclusive, held to its folder and replaced in the same way,
+    /// that does NOT promise the entry outlives a power failure: it does not wait for the disk,
+    /// so the entry may then be missing, empty or its earlier self. Only for an entry whose
+    /// reader says it is missing and never guesses what it held.
+    ///
+    /// The default waits, as [`Self::write_in_folder`] does.
+    fn write_in_folder_unsynced(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+    ) -> impl std::future::Future<Output = Result<(), FsError>> + Send {
+        self.write_in_folder(folder, name, contents, false)
+    }
+
     /// Create a directory and all parent directories.
     ///
     /// CANCEL SAFETY: partial cancel-safe — each mkdir is atomic, but

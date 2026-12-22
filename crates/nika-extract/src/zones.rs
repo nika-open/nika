@@ -99,7 +99,7 @@ pub(crate) fn is_chrome(el: &scraper::node::Element) -> bool {
 /// the discard pass: a page that is nothing BUT chrome (a citation index, a
 /// consent wall) keeps its original markup rather than starve every stage.
 pub(crate) fn clean_document(body: &str) -> String {
-    let mut doc = Html::parse_document(body);
+    let mut doc = crate::html::document(body);
     let total_text = body_text_len(&doc);
     let mut groups: Vec<String> = Vec::with_capacity(CHROME_TOKENS.len() * 2);
     for tok in CHROME_TOKENS {
@@ -312,7 +312,7 @@ fn cascade_for(page_type: PageType) -> &'static [&'static str] {
 /// found OR the extracted text is THIN — both signal "fall through to
 /// readability". Pure · bounded (the depth guard ran upstream).
 pub(crate) fn rule_content(body: &str, page_type: PageType) -> Option<String> {
-    let mut doc = Html::parse_document(body);
+    let mut doc = crate::html::document(body);
     let total_text = body_text_len(&doc);
 
     // Phase 1 — DISCARD prune (decide-then-detach, with the over-prune guard).
@@ -376,7 +376,7 @@ pub(crate) fn rule_content(body: &str, page_type: PageType) -> Option<String> {
 /// text at all". `0` means the page shipped a shell — a header, a
 /// loading shim, an empty mount point — and nothing that reads as a body.
 pub(crate) fn served_zone_text_len(body: &str, page_type: PageType) -> usize {
-    let mut doc = Html::parse_document(body);
+    let mut doc = crate::html::document(body);
     let total_text = body_text_len(&doc);
     let discard = discard_ids(&doc, page_type, total_text);
     detach_all(&mut doc, &discard);
@@ -535,7 +535,10 @@ fn is_link_dense(el: scraper::ElementRef<'_>) -> bool {
 /// (feeding readability a pruned INPUT was measured a net loss —
 /// 2026-09-07, dev −0.006). The over-prune guard runs at fragment scale.
 pub(crate) fn prune_fragment(fragment_html: &str, page_type: PageType) -> String {
-    let mut doc = Html::parse_fragment(fragment_html);
+    // Markup that is not read is not pruned: the conversion it goes to refuses it by name.
+    let Some(mut doc) = crate::html::fragment(fragment_html) else {
+        return fragment_html.to_owned();
+    };
     let total_text = body_text_len_fragment(&doc);
     let discard = discard_ids(&doc, page_type, total_text);
     if discard.is_empty() {

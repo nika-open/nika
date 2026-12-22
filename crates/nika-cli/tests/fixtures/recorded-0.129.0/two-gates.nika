@@ -1,0 +1,26 @@
+nika: recorded-two-gates
+permits:
+  fs: { write: ["./out/**"] }
+  tools: ["nika:prompt", "nika:write"]
+tasks:
+  approve:
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Write the first note?" }
+  write_a:
+    with: { go: "${{ tasks.approve.output }}" }
+    when: "${{ with.go == true }}"
+    invoke:
+      tool: "nika:write"
+      args: { path: "./out/a.txt", content: "the first note" }
+  confirm_b:
+    after: { write_a: success }
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Write the second note?" }
+  write_b:
+    with: { go: "${{ tasks.confirm_b.output }}" }
+    when: "${{ with.go == true }}"
+    invoke:
+      tool: "nika:write"
+      args: { path: "./out/b.txt", content: "the second note" }

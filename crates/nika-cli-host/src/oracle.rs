@@ -29,7 +29,7 @@ use nika_schema::{ParseMode, ProjectFileRead, ResolvedSkills};
 use serde_json::{Map, Value};
 
 use crate::models_rung::{
-    capacity_findings, dials_a_model, pricing_section, thinking_findings, verdict_layers_for,
+    capacity_findings, dials_a_model, pricing_section, thinking_findings, verdict_layers_noted,
 };
 
 /// The filesystem edge an audit may be given — composition
@@ -49,8 +49,9 @@ pub struct AuditOptions<'a> {
     /// `--access <pin>` — the frozen plan is resolved under it.
     pub access_pin: Option<&'a str>,
     /// The project root the door's reader resolves a project path against: where the MCP state
-    /// files and the operator's approval record of the project are read. `None`: no approval
-    /// hint ([`approval_hints`]).
+    /// files, the operator's approval record of the project and the folders a glob names are
+    /// read. `None`: no approval hint ([`approval_hints`]), and every `glob-readme` row stays
+    /// ([`settle_readme_hints`]).
     pub project_root: Option<&'a std::path::Path>,
 }
 
@@ -311,6 +312,9 @@ pub struct Verdict {
     /// The `infer:`/`agent:` tasks a seat serves: their `cost` hints (declare `max_tokens` /
     /// `max_tokens_total`) are withheld — the field cannot ride an ACP session (D2).
     pub seated: std::collections::BTreeSet<String>,
+    /// The `one-obvious-way/008` rows for the report a person reads: a value the shell parses
+    /// with its line. The machine `hints[]` carries the same rule beside its family.
+    shell_values: Vec<nika_check::Hint>,
     /// The steps that clear a blocker or a warning, in the shape an agent acts on: the sign-in
     /// of each seat the plan, or a child's, was refused on because it is signed out (#2424).
     pub actions: Vec<Action>,
@@ -340,20 +344,24 @@ impl Verdict {
         }
     }
 
-    /// `report` with this verdict's `harness` hints appended (NIK-266), for a door that
-    /// renders the report's hint block: borrowed unchanged when no task is seated.
+    /// `report` with this verdict's `harness` hints appended and its values in a shell line, for a door that renders the report's hint block: borrowed unchanged when
+    /// there is none.
     #[must_use]
     pub fn report_with_hints<'a>(
         &self,
         report: &'a CheckReport,
     ) -> std::borrow::Cow<'a, CheckReport> {
         let withheld = |hint: &nika_check::Hint| self.withholds(hint.kind, &hint.task);
-        if self.harness.is_empty() && !report.hints.iter().any(withheld) {
+        if self.harness.is_empty()
+            && self.shell_values.is_empty()
+            && !report.hints.iter().any(withheld)
+        {
             return std::borrow::Cow::Borrowed(report);
         }
         let mut shown = report.clone();
         shown.hints.retain(|hint| !withheld(hint));
         shown.hints.extend(self.harness.iter().cloned());
+        shown.hints.extend(self.shell_values.iter().cloned());
         std::borrow::Cow::Owned(shown)
     }
 
@@ -501,17 +509,40 @@ pub fn models_audit(
     judged_models(wf, report, access_pin).1
 }
 
-fn judged_models(
+/// [`models_audit`] for a run that resumes a journal, before that journal is read: the names
+/// alone. A finished task asks no model, so a model its provider retired since refuses only a
+/// task still to run, which the run judges next ([`nika_runtime::models_refusal`]).
+#[must_use]
+pub fn resumed_models_audit(
     wf: &RawWorkflow,
     report: &CheckReport,
     access_pin: Option<&str>,
-) -> (ExecutionAccessPlan, ModelsAudit, Vec<ProviderProbe>) {
+) -> ModelsAudit {
+    let (plan, probes) = access_plan(wf, report, access_pin);
+    crate::models_rung::unresolvable_names_for_plan(report, wf, &probes, Some(&plan))
+}
+
+/// The plan frozen under `access_pin`, and the access rows it was resolved over.
+fn access_plan(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> (ExecutionAccessPlan, Vec<ProviderProbe>) {
     let probes = if needs_access_rows(wf, access_pin) {
         nika_service_execution::access::access_probes_env()
     } else {
         Vec::new()
     };
     let plan = crate::access::resolve_plan_over(wf, report, None, access_pin, &probes);
+    (plan, probes)
+}
+
+fn judged_models(
+    wf: &RawWorkflow,
+    report: &CheckReport,
+    access_pin: Option<&str>,
+) -> (ExecutionAccessPlan, ModelsAudit, Vec<ProviderProbe>) {
+    let (plan, probes) = access_plan(wf, report, access_pin);
     let models = crate::models_rung::unresolvable_models_for_plan(report, wf, &probes, Some(&plan));
     (plan, models, probes)
 }
@@ -540,7 +571,9 @@ pub fn judge(
         .or_else(|| nika_service_execution::access::first_modelless_task(wf));
     // The ACCESS question's premise: a file with no `infer:`/`agent:`
     // task is not waiting on a seat, it will never ask for one.
-    let mut layers = verdict_layers_for(&plan, valid, &capacity, modelless)
+    let ask = crate::seat_advice::SeatAsk::new(wf, report, None);
+    let notes = crate::own_seat::notes(&ask, &plan, &probes);
+    let mut layers = verdict_layers_noted(&plan, valid, &capacity, modelless, &notes)
         .with_access_moot(!dials_a_model(wf))
         .with_network_tasks(network::tasks(report));
     if let Some(line) = network::mock_scope_line(&plan, &layers.network_tasks) {
@@ -553,9 +586,11 @@ pub fn judge(
         layers.blockers.push(blocker);
     }
     layers.blockers.extend(child_project_files_blockers(report));
+    layers.blockers.extend(refused_calls::blockers(wf, report));
     // What a seat cannot honour blocks RUN READY here, as it refuses the run (D2).
     let seats = seat_fields::judge(wf, report, &plan);
     layers.blockers.extend(seats.blockers);
+    (layers.blockers).extend(seat_fields::native_refused(wf, report, &plan));
     let grade = nika_check::risk_grade(report);
     // A harness seat's permission bridge judges its asks against permits.exec and
     // permits.fs: on a run that seats one, those grants are never drift (NIK-266).
@@ -573,7 +608,13 @@ pub fn judge(
     let reaches = judged
         .composition
         .then_some(report.connections.mcp_reaches.as_slice());
-    let drift = nika_dap::drift::scan_reaching(wf, bridged, &report.composed_calls, reaches);
+    let drift = nika_dap::drift::scan_beside_disk(
+        wf,
+        bridged,
+        &report.composed_calls,
+        reaches,
+        &report.file_grants_in_use,
+    );
     let harness = harness_hints(wf, &seated);
     let children = child_references(wf);
     Verdict {
@@ -588,8 +629,29 @@ pub fn judge(
         judged,
         children,
         seated: seats.seated,
+        shell_values: shell_values(wf),
         actions,
     }
+}
+
+/// The rule a person must read whatever the door: a value interpolated in a `shell:` line is
+/// parsed by the shell. The identity it prints is the rule's own.
+const SHELL_VALUE_RULE: &str = "one-obvious-way/008";
+
+/// One hint per task the rule fires on, naming the task (the text block folds equal hints).
+fn shell_values(wf: &RawWorkflow) -> Vec<nika_check::Hint> {
+    (nika_lints::one_obvious_way(wf).into_iter())
+        .filter(|lint| lint.rule == SHELL_VALUE_RULE)
+        .map(|lint| {
+            let advice = format!(
+                "task `{}` · {} — {}",
+                lint.task_id, lint.message, lint.suggestion
+            );
+            let mut hint = nika_check::Hint::harness(&lint.task_id, advice);
+            hint.kind = SHELL_VALUE_RULE;
+            hint
+        })
+        .collect()
 }
 
 /// One `harness` hint per seated `agent:` task: the measured boundary of its seat (the mode
@@ -690,8 +752,9 @@ fn project_file_read(refusal: nika_fs::ContainedRead) -> ProjectFileRead {
 }
 
 /// Read the child workflows `wf` may reach through `read` from `root` (the file's own path) and
-/// fold what their seats say on this machine into `verdict` (#2424): a door that reads no file
-/// cannot, and its verdict already says composition went unjudged.
+/// fold what their seats say on this machine (#2424) and the questions they ask (#2452) into
+/// `verdict`: a door that reads no file cannot, and its verdict already says composition went
+/// unjudged.
 pub fn fold_reached_children(
     verdict: &mut Verdict,
     wf: &RawWorkflow,
@@ -700,6 +763,9 @@ pub fn fold_reached_children(
     access_pin: Option<&str>,
 ) {
     let children = nika_service_execution::reached_children(wf, root, read);
+    let asked = child_question::judge(wf, &children);
+    verdict.layers.blockers.extend(asked.blockers);
+    verdict.harness.extend(asked.hints);
     verdict.fold_children(child_access(
         &children,
         access_pin,
@@ -784,9 +850,14 @@ pub fn audit_source(
             (wf, report, false, false)
         }
     };
-    // The approval record a run reads, beside the pins the static scan read through the reader.
-    if let (true, Some(root)) = (composition, opts.project_root) {
+    // The approval record a run reads, beside the pins the static scan read through the reader,
+    // the folders a glob walks, and where the granted paths lead on this disk, as the run
+    // opens them.
+    if let (Some(read), Some(root)) = (read.as_deref_mut(), opts.project_root) {
         (report.hints).extend(approval_hints(&wf, root));
+        let places = nika_service_execution::places_of(&wf, logical_path, root, read);
+        report.note_places(places.hints, places.in_use);
+        settle_readme_hints(&mut report.hints, &wf, root);
     }
     report.workflow_semantic =
         nika_runtime::proof::ir::semantic_ir_hash(&wf).map(|h| h.as_hex().to_owned());
@@ -2060,10 +2131,18 @@ mod network;
 mod findings_fold_tests;
 #[cfg(test)]
 mod network_tests;
+#[cfg(test)]
+mod place_drift_tests;
 
 /// The approval record a run reads, asked through a lookup the binary installs.
 mod approvals;
 pub use approvals::{ApprovalLookup, approval_hints, install_approval_lookup};
+
+/// The calls a run always makes and always refuses, on the RUN READY rung (#1375 · #1401).
+mod refused_calls;
+
+mod readme;
+pub use readme::settle_readme_hints;
 
 /// A declared Antigravity profile the project defines no agent for (#2031).
 mod agent_profile;
@@ -2079,6 +2158,9 @@ pub use codex_project::codex_project_hint;
 #[cfg(test)]
 mod codex_project_tests;
 
+/// The questions the child workflows of a file ask, which its run cannot pause for (#2452).
+mod child_question;
+
 /// The seats of the child workflows a file calls, judged on this machine (#2424).
 mod child_access;
 pub use child_access::{Action, ChildAccess, action_rows, child_access, signed_out};
@@ -2091,5 +2173,7 @@ pub use seat_fields::seat_blockers;
 mod seat_draw_tests;
 #[cfg(test)]
 mod seat_fields_tests;
+#[cfg(test)]
+mod seat_state_tests;
 #[cfg(test)]
 mod seat_vision_tests;

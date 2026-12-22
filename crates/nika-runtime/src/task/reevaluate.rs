@@ -224,7 +224,7 @@ pub(crate) fn settled_value(
     let same = identity.is_some() && identity == mark.recover_identity;
     Reevaluated {
         settled: Ok(if held && same {
-            prior.output.clone()
+            Value::clone(&prior.output)
         } else {
             value
         }),

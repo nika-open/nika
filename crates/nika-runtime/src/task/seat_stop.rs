@@ -18,16 +18,21 @@
 //! details hold of its turn, `partial_output` (the turn's text, or during a repair the first
 //! turn's message) and `stop_reason`, and the spend that failure carries ([`counted`]): the
 //! counts the stopped turn reported, one call of the seat's, unpriced for the reason it gave.
+//! Under `images:`, the record also names each image the task received that no save wrote
+//! ([`name_kept_images`]), handed back or not: its bytes are kept, and they were paid for.
 //! The details were masked with the failure at dispatch, and the run's redacting sink masks the
 //! record again. So a task stopped at its `timeout:` ends at most [`HarnessStop::GRACE`] after
 //! it.
 
 use nika_kernel::ai::harness::HarnessStop;
 use nika_kernel::clock::ClockDyn;
-use serde_json::{Map, Value};
+use nika_schema::raw::RawAction;
+use nika_verb_agent::AgentEvent;
+use serde_json::{Map, Value, json};
 
+use crate::agent_events::StampedAgentEvent;
 use crate::dispatch::{DispatchOk, FailedDispatch};
-use crate::task::FailedOutcome;
+use crate::task::{FailedOutcome, TIMEOUT_CODE};
 
 /// What a stopped seat turn's failure keeps on the task's timeout record.
 const KEPT: [&str; 2] = ["partial_output", "stop_reason"];
@@ -80,6 +85,41 @@ pub(super) fn timeout_details(
         }
     }
     (!details.is_empty()).then_some(Value::Object(details))
+}
+
+/// Name, on the timeout failure of a task that declares `images:`, each image of `events` whose
+/// bytes the run keeps and no `save:` wrote (#2484), at `images` and in its message: the keys of
+/// an `.output` image, and the blob that holds the bytes. Any other outcome is unchanged.
+pub(super) fn name_kept_images(
+    outcome: &mut Result<DispatchOk, FailedOutcome>,
+    action: &RawAction,
+    events: &[StampedAgentEvent],
+) {
+    let declared = matches!(action, RawAction::Agent(agent) if agent.images.is_some());
+    let failed = match outcome {
+        Err(failed) if declared && failed.record.code == TIMEOUT_CODE => failed,
+        _ => return,
+    };
+    let (mut rows, mut words) = (Vec::new(), Vec::new());
+    for stamped in events {
+        if let AgentEvent::HarnessImageObserved { image } = &stamped.event
+            && image.saved_path.is_none()
+            && let Some(blob) = &image.stored_blob
+        {
+            rows.push(json!({"sha256": image.sha256, "mime_type": blob.mime_type,
+                "size_bytes": blob.size, "blob": blob.hash}));
+            words.push(format!(
+                "{}, {} bytes, blob {}",
+                blob.mime_type, blob.size, blob.hash
+            ));
+        }
+    }
+    if !rows.is_empty() {
+        let named = format!(" · received and kept, not saved: {}", words.join("; "));
+        failed.record.message.push_str(&named);
+        (failed.record.details.get_or_insert_default())
+            .insert("images".to_owned(), Value::Array(rows));
+    }
 }
 
 /// The timeout record of a task whose stopped seat turn was handed back, with that turn's spend

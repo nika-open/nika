@@ -272,9 +272,17 @@ SEND    invoke:
       args: { url: "https://api.corp-hooks-example.com/hook", method: POST, body: { brief: "${{ with.brief }}" } }
 "#;
 
+/// `yaml` with the binding `name` read in the body `send` posts.
+fn posting(yaml: &str, name: &str) -> String {
+    yaml.replace(
+        "\"${{ with.brief }}\" }",
+        &format!("\"${{{{ with.brief }}}}\", title: \"${{{{ with.{name} }}}}\" }}"),
+    )
+}
+
 #[test]
 fn the_skipped_read_repair_that_keeps_content_off_the_branch_clears_both_hints() {
-    let deep = STEER.replace(
+    let deep = posting(STEER, "title").replace(
         "SEND",
         "    with: { title: \"${{ tasks.pick.output.title }}\", brief: \"${{ tasks.brief.output }}\" }\n",
     );
@@ -298,7 +306,7 @@ fn the_skipped_read_repair_that_keeps_content_off_the_branch_clears_both_hints()
         vec![("branch-steering".to_owned(), "send".to_owned())]
     );
     // The status guard: the run, not the content, picks the branch.
-    let status = STEER.replace(
+    let status = posting(STEER, "out").replace(
         "SEND",
         "    with: { ran: \"${{ tasks.pick.status }}\", out: \"${{ tasks.pick.output }}\", brief: \"${{ tasks.brief.output }}\" }\n    when: \"${{ with.ran == 'success' }}\"\n",
     );

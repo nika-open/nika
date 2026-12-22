@@ -49,10 +49,11 @@ impl<T> core::convert::From<T> for nika_exec_runner::sandbox_spec::MadeFolders
 pub fn nika_exec_runner::sandbox_spec::MadeFolders::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_exec_runner::sandbox_spec::MadeFolders where T: 'static
 pub fn nika_exec_runner::sandbox_spec::MadeFolders::as_any(&self) -> &(dyn core::any::Any + 'static)
-pub struct nika_exec_runner::sandbox_spec::PathMismatch
+#[non_exhaustive] pub struct nika_exec_runner::sandbox_spec::PathMismatch
 pub nika_exec_runner::sandbox_spec::PathMismatch::access: &'static str
 pub nika_exec_runner::sandbox_spec::PathMismatch::grant: alloc::string::String
 pub nika_exec_runner::sandbox_spec::PathMismatch::resolved: alloc::string::String
+pub nika_exec_runner::sandbox_spec::PathMismatch::said: alloc::string::String
 impl core::fmt::Debug for nika_exec_runner::sandbox_spec::PathMismatch
 pub fn nika_exec_runner::sandbox_spec::PathMismatch::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<D> owo_colors::OwoColorize for nika_exec_runner::sandbox_spec::PathMismatch
@@ -74,11 +75,16 @@ impl<T> core::convert::From<T> for nika_exec_runner::sandbox_spec::PathMismatch
 pub fn nika_exec_runner::sandbox_spec::PathMismatch::from(t: T) -> T
 impl<T> nika_error::traits::AsAny for nika_exec_runner::sandbox_spec::PathMismatch where T: 'static
 pub fn nika_exec_runner::sandbox_spec::PathMismatch::as_any(&self) -> &(dyn core::any::Any + 'static)
+pub fn nika_exec_runner::sandbox_spec::boundary_under(own: &nika_cap::permits::Permits, callers: &[nika_cap::grant_path::FileGrants], root: &std::path::Path, home: core::option::Option<&str>) -> nika_cap::permits::Permits
 pub fn nika_exec_runner::sandbox_spec::denied_folders(root: &std::path::Path, home: core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_exec_runner::sandbox_spec::grants_held_by(caller: &nika_cap::permits::Permits, met: &nika_cap::permits::Permits, root: &std::path::Path, home: core::option::Option<&str>) -> nika_cap::permits::FsPermits
+pub fn nika_exec_runner::sandbox_spec::grants_on_disk(permits: &nika_cap::permits::Permits, (path, written): (&str, bool), root: &std::path::Path, home: core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub fn nika_exec_runner::sandbox_spec::jail_glob(root: &std::path::Path, glob: &str, home: core::option::Option<&str>) -> alloc::string::String
 pub fn nika_exec_runner::sandbox_spec::make_write_folders(root: &std::path::Path, spec: &nika_kernel_core::io::process::SandboxSpec) -> nika_exec_runner::sandbox_spec::MadeFolders
 pub fn nika_exec_runner::sandbox_spec::read_only_project_paths(folder: &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_exec_runner::sandbox_spec::refused_place(lineage: &nika_cap::grant_path::Lineage, (path, written): (&str, bool), root: &std::path::Path, home: core::option::Option<&str>) -> core::option::Option<alloc::string::String>
 pub fn nika_exec_runner::sandbox_spec::spec_of(permits: &nika_cap::permits::Permits, root: &std::path::Path) -> core::result::Result<nika_kernel_core::io::process::SandboxSpec, alloc::boxed::Box<nika_exec_runner::sandbox_spec::PathMismatch>>
+pub fn nika_exec_runner::sandbox_spec::spec_of_called(permits: &nika_cap::permits::Permits, root: &std::path::Path, home: core::option::Option<&str>, lineage: core::option::Option<&nika_cap::grant_path::Lineage>) -> core::result::Result<nika_kernel_core::io::process::SandboxSpec, alloc::boxed::Box<nika_exec_runner::sandbox_spec::PathMismatch>>
 pub fn nika_exec_runner::sandbox_spec::spec_of_with_home(permits: &nika_cap::permits::Permits, root: &std::path::Path, home: core::option::Option<&str>) -> core::result::Result<nika_kernel_core::io::process::SandboxSpec, alloc::boxed::Box<nika_exec_runner::sandbox_spec::PathMismatch>>
 #[non_exhaustive] pub enum nika_exec_runner::Collected
 pub nika_exec_runner::Collected::Abandoned

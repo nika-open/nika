@@ -582,6 +582,44 @@ tasks:
     assert_eq!(cleared, vec![("send", "ask")]);
 }
 
+/// The child may resolve its `channel:` to the webhook, whatever the value
+/// was passed for: the call is a sink like the literal one. A literal
+/// channel that is not the webhook stays no sink.
+#[test]
+fn a_child_notifying_through_a_computed_channel_is_a_sink_too() {
+    let parent = r#"nika: egress-in-child
+permits:
+  tools: ["nika:fetch", "nika:read", "nika:notify"]
+  net: { http: ["docs.example.com", "hooks.example.com"] }
+  fs: { read: ["./private.txt"] }
+tasks:
+  page:
+    invoke: { tool: nika:fetch, args: { url: "https://docs.example.com/page", mode: text } }
+  secret_note:
+    invoke: { tool: nika:read, args: { path: ./private.txt } }
+  send:
+    with:
+      page: ${{ tasks.page.output }}
+      note: ${{ tasks.secret_note.output }}
+    invoke:
+      workflow: ./child-send.nika
+      args: { page: "${{ with.page }}", note: "${{ with.note }}" }
+"#;
+    let computed = CHILD_SEND
+        .replace("permits:\n", "const: { ch: webhook }\npermits:\n")
+        .replace("channel: webhook\n", "channel: \"${{ const.ch }}\"\n");
+    let report = composed(parent, &[("child-send.nika", &computed)]);
+    refused_at(&report, "send", "page");
+
+    let desktop = CHILD_SEND.replace("channel: webhook\n", "channel: desktop\n");
+    let report = composed(parent, &[("child-send.nika", &desktop)]);
+    assert!(
+        report.trifecta_findings.is_empty(),
+        "{:?}",
+        report.trifecta_findings
+    );
+}
+
 /// A child that saves a subprocess's output to a file in the workspace.
 const CHILD_DROPPER: &str = r#"nika: child-dropper
 permits:

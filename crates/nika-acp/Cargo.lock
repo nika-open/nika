@@ -1988,15 +1988,18 @@ dependencies = [
 name = "nika-check-analyzer"
 version = "0.129.0"
 dependencies = [
+ "globset",
  "jaq-core",
  "jaq-json",
  "jaq-std",
+ "jiff",
  "jsonschema",
  "nika-cap",
  "nika-catalog",
  "nika-schema",
  "nika-types",
  "nika-vocab",
+ "regex",
  "serde",
  "serde_json",
  "url",
@@ -2073,15 +2076,21 @@ dependencies = [
 name = "nika-extract"
 version = "0.129.0"
 dependencies = [
+ "cssparser",
  "dom_smoothie",
  "ego-tree",
  "feed-rs",
  "htmd",
+ "html5ever 0.38.0",
+ "html5ever 0.39.0",
+ "markup5ever_rcdom",
  "miette",
  "nika-types",
  "quick-xml",
  "scraper",
+ "selectors",
  "serde_json",
+ "stacker",
  "thiserror",
  "url",
 ]
@@ -2329,6 +2338,8 @@ dependencies = [
 name = "nika-runtime-laws"
 version = "0.129.0"
 dependencies = [
+ "base64 0.23.1",
+ "blake3",
  "bytes",
  "miette",
  "nika-blob",
@@ -2345,8 +2356,10 @@ dependencies = [
  "nika-schema",
  "nika-secret",
  "nika-types",
+ "nika-verb-infer",
  "serde",
  "serde_json",
+ "serde_json_canonicalizer",
  "stacker",
  "thiserror",
 ]
@@ -2486,9 +2499,11 @@ dependencies = [
  "nika-source",
  "nika-tmpl",
  "nika-types",
+ "regex",
  "serde",
  "serde_json",
  "url",
+ "yaml-rust2",
 ]
 
 [[package]]

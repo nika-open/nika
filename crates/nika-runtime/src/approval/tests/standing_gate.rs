@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::approval::standing::{StandingAdmission, StandingConsent, StandingHit, StandingQuery};
+use crate::approval::standing::{
+    StandingAdmission, StandingConsent, StandingHit, StandingQuery, admission_fields,
+};
 
 /// A confirm gate after a task the resume replays, and an effect the answer
 /// unleashes (tested affirmatively, as the consent law asks).
@@ -211,7 +213,7 @@ async fn the_reuse_names_who_started_the_run_and_the_count_of_an_agents_record()
 #[test]
 fn an_opening_frame_names_the_environment_an_agents_record_would_bind() {
     let fields = |admission: StandingAdmission| -> Vec<(&'static str, String)> {
-        (admission.fields().into_iter())
+        (admission_fields(&admission).into_iter())
             .map(|(key, value)| match value {
                 FieldValue::String(text) => (key, text),
                 other => (key, format!("{other:?}")),

@@ -60,10 +60,7 @@ fn bounded(text: &str) -> alloc::string::String {
     if text.len() <= max {
         return alloc::string::String::from(text);
     }
-    let mut end = max.saturating_sub(AdapterIdentity::MARKER.len_utf8());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(max.saturating_sub(AdapterIdentity::MARKER.len_utf8()));
     let mut head = alloc::string::String::from(text.get(..end).unwrap_or_default());
     head.push(AdapterIdentity::MARKER);
     head

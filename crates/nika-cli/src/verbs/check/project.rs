@@ -44,11 +44,29 @@ pub(super) fn judge(path: &str, yaml: &str, json: bool) -> VerbOutput {
                 parsed.traces.is_some(),
                 parsed.registry.is_some(),
                 parsed.arm().len(),
+                (parsed.arm().iter().filter(|beat| beat.actif == Some(false))).count(),
             );
             VerbOutput::ok(nika_display::project_render::verdict(path, name, &governs))
         }
-        Err(err) => VerbOutput::file(refusal(path, &err, json, err.detail())),
+        Err(_) => VerbOutput::file(key_refusals(path, &project::refusals(yaml), json)),
     }
+}
+
+/// Every key-level fault of the project file at once, each with its line and its fix (#2443).
+fn key_refusals(path: &str, faults: &[project::ProjectError], json: bool) -> String {
+    if json {
+        let findings: Vec<[&str; 2]> = (faults.iter())
+            .map(|fault| [fault.kind().spec_code(), fault.detail()])
+            .collect();
+        return nika_display::project_render::json_refusals(path, &findings);
+    }
+    let rows: Vec<(Option<usize>, [&str; 3])> = (faults.iter())
+        .map(|fault| {
+            let slug = fault.kind().spec_code();
+            (fault.line(), [slug, fault.detail(), fault.remedy()])
+        })
+        .collect();
+    nika_display::project_render::refusals_at(path, &rows)
 }
 
 /// A workflow cannot be judged under an invalid ambient project.
@@ -181,7 +199,8 @@ mod tests {
         );
     }
 
-    /// A project the arming door admits stays green and says what it arms.
+    /// A project the arming door admits stays green and says what the file declares: a beat it
+    /// lists, one it suspends, and never that this machine fires them (#2570).
     #[test]
     fn a_project_the_arming_door_admits_stays_green() {
         let yaml = concat!(
@@ -191,10 +210,19 @@ mod tests {
             "    cadence: \"TZ=Europe/Paris lundi 9h07\"\n",
             "    plafond: 0.50\n",
             "    manqué: sauter\n",
+            "  - workflow: weekly.nika\n",
+            "    cadence: \"TZ=Europe/Paris mardi 9h07\"\n",
+            "    plafond: 0.50\n",
+            "    manqué: sauter\n",
+            "    actif: false\n",
+            "    raison: \"holiday\"\n",
+            "    jusqu_au: \"2099-12-31\"\n",
         );
         let out = judge("nika.yaml", yaml, false);
         assert_eq!(out.code, nika_cli_host::output::exit::OK, "{}", out.text);
-        assert!(out.text.contains("1 beat armed"), "{}", out.text);
+        let line = "1 beat declared · 1 beat suspended · declared is not armed: `nika arm --emit ";
+        assert!(out.text.contains(line), "{}", out.text);
+        assert_eq!(out.text.matches("nika arm").count(), 1, "{}", out.text);
     }
 
     /// The shape reader teaches only cadences the arming door reads: every cadence its remedies
@@ -213,6 +241,54 @@ mod tests {
                 assert!(read.is_ok(), "{cadence} does not read: {read:?} · {remedy}");
             }
         }
+    }
+
+    /// One check names every key the file gets wrong, with its line and its fix, on both faces: a
+    /// beat is repaired in one round (#2443).
+    #[test]
+    fn every_missing_and_unknown_key_is_named_at_once() {
+        let yaml = concat!(
+            "nika: beat-probe\n",
+            "celing: 0.50\n",
+            "arm:\n",
+            "  - workflow: w.nika\n",
+            "    cadence: \"TZ=UTC 0 8 * * *\"\n",
+            "    cadance: x\n",
+        );
+        let human = judge("nika.yaml", yaml, false);
+        assert_eq!(
+            human.code,
+            nika_cli_host::output::exit::FILE,
+            "{}",
+            human.text
+        );
+        for (said, fix) in [
+            (
+                "nika.yaml:2 · project.unknown-key · unknown key `celing`",
+                "the closed set is",
+            ),
+            (
+                "nika.yaml:4 · project.bad-value · `plafond:` absent",
+                "plafond: 2.00",
+            ),
+            (
+                "nika.yaml:4 · project.bad-value · `manqué:` absent",
+                "manqué: rattraper",
+            ),
+            (
+                "nika.yaml:6 · project.unknown-key · unknown key `cadance`",
+                "the closed set is",
+            ),
+        ] {
+            let mut lines = human.text.lines().skip_while(|line| !line.contains(said));
+            assert!(lines.next().is_some(), "{said}: {}", human.text);
+            let next = lines.next().unwrap_or_default();
+            assert!(next.contains(&format!("fix: {fix}")), "{said}: {next}");
+        }
+        let wire: serde_json::Value = serde_json::from_str(&judge("nika.yaml", yaml, true).text)
+            .expect("the machine verdict is JSON");
+        assert_eq!(wire["clean"], false, "{wire}");
+        assert_eq!(wire["findings"].as_array().map(Vec::len), Some(4), "{wire}");
     }
 
     #[test]

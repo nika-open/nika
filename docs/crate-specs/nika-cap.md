@@ -47,7 +47,8 @@ It does **not** own:
   filesystem / DNS), a fundamentally different algorithm from the static
   lexical-only check `nika-cap` performs, and both are correctly already
   decoupled from the `Permits` type (they consume raw `Vec<String>` glob
-  lists). **Nothing about the runtime path changes.**
+  lists). What they share from here is pure: the walk of a grant's name over a
+  disk the caller describes, and the words of a refusal (`grant_path.rs`, §3.3).
 - **Capability *inference*** (`nika-schema::check::infer_permits` — synthesizing
   the tightest boundary from a workflow's observed effects). That module
   becomes a *consumer* of `nika-cap`'s types (it constructs a `Permits`
@@ -114,7 +115,13 @@ impl Permits {
     #[must_use] pub fn allows_exec(&self) -> bool;
     #[must_use] pub fn allows_program(&self, program: &str) -> bool;
     #[must_use] pub fn allows_tool(&self, tool: &str) -> bool;
+    #[must_use] pub fn covers_tool_pattern(&self, pattern: &str) -> bool;
+    #[must_use] pub fn tool_grants<S: AsRef<str>>(&self, asked: &[S]) -> Vec<ToolGrant<'_>>;
 }
+
+/// What the `tools:` list says of an entry a workflow asks for.
+#[non_exhaustive]
+pub enum ToolGrant<'a> { Granted, Denied(&'a str), Outside }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -140,6 +147,13 @@ pub enum ExecPermit { No, Any, Programs(Vec<String>) }
 #[must_use]
 pub fn glob_matches(glob: &str, value: &str) -> bool;
 ```
+
+**`tools` is an ordered list, read as an agent's `tools:`** (`ToolWhitelist::of_grants`, the
+same matcher; only the bare `*` differs, which a grant reads as every tool): a `!` line denies,
+the last line that matches decides, and a list of `!` lines alone grants nothing. `tool_grants`
+answers for each entry of an agent's list or for one tool id: `Granted`, `Denied` with the `!`
+line, or `Outside`. The check and the dispatch gate read `Denied` before the exemption of a
+pure-compute builtin, which needs no grant and is denied all the same by a line that names it.
 
 **Every derive is preserved byte-for-byte** from the current
 `nika-schema` definition. This is load-bearing for §6 (the non-breaking
@@ -187,7 +201,8 @@ verdicts can't drift" guarantee documented in `permits_fit.rs`).
 ```rust
 impl Permits {
     /// The loosest boundary that admits everything either operand admits
-    /// (join). Component-wise list union for `fs`/`net`/`tools`;
+    /// (join). Component-wise list union for `fs`/`net`/`tools`; where a
+    /// `tools` list holds a `!` line the join may admit a tool one side denies;
     /// `exec` takes the more-permissive of the two tri-states
     /// (`No < Programs(A∪B) < Any`).
     #[must_use] pub fn union(&self, other: &Self) -> Self;
@@ -212,17 +227,95 @@ folded, a leading `*.` subdomain wildcard), tool ids as `glob_matches` (a
 workspace (`path_leaves_workspace`: absolute, `~`/`$HOME`-anchored, climbing)
 or names any `..` segment meets by exact spelling only: the run resolves it
 against the host, the operator home or a symlink, which no lexical
-comparison sees. Two patterns that overlap without either containing the
-other (`*.csv` · `report*`) still meet to nothing.
+comparison sees; two absolute patterns whose links are already followed
+compare by name (`resolved_glob_contains`). Two patterns that overlap without
+either containing the other (`*.csv` · `report*`) still meet to nothing.
+
+Where either `tools` list holds a `!` line (`tool_whitelist/lists.rs`), the meet is one ordered
+list: the side the other one holds whole, else each pattern both sides grant followed by the `!`
+lines that take back a tool of it; then every `!` line that denies all it names, and one line for
+each pure builtin either side denies. It is the same list in both orders.
 
 The result is a sound under-approximation (`intersect(a,b).allows(x)` ⟹
-`a.allows(x) && b.allows(x)`) and order-independent as a set: `nika-check`'s
-composition lane meets parent ∩ child-declared and `nika-service-execution`'s
-child runner meets child ∩ parent, and both admit the same values. The run
-then judges each kept grant by its own path identity (NEP-0009): a kept
-narrower literal absorbs symlinked ancestors, including one at the root of
-the wider grant it was kept under, which that wider grant's own identity
-holds lexical.
+`a.allows(x) && b.allows(x)`) and order-independent as a set. A composed call
+uses it for the axes whose values are names: `net`, `tools`, `exec`, `env`.
+
+**File grants are judged by place (`grant_path.rs`).** The words of a file
+grant do not say where it leads, so the meet of two texts never decides what a
+called workflow opens. The run keeps every file's own block (`Lineage`: the
+child's `FileGrants`, then one per caller, the root's first) and judges the
+place a path leads to, every link followed, against each of them: at each file
+operation (`nika-builtin` `FsBoundary::under`) and for each grant a child's
+`exec:` jail opens (`nika-exec-runner` `spec_of_called`). A child reaches a
+place only where its own file and every file above it grant that place, whatever
+the spelling of each: `/srv/data/**` in the parent holds `/srv/data/x.txt`,
+`./data/x.txt` and, on macOS, `/private/tmp/…` where it says `/tmp/…`.
+
+What a grant itself names (its identity, NEP-0009 law 1):
+
+- a grant written relative to the project and staying in it names a place below
+  the project root with no link followed (`named_place`): a linked folder on
+  its way, which a cloned repository can carry, reaches nothing the grants do
+  not name themselves. The project root may itself stand under a link.
+- an absolute grant, a home-anchored one and one that climbs above the project
+  (`../x`) keep their linked folders, since their author wrote the whole way;
+  the last name stays as written. **Known limit:** a folder of such a grant
+  replaced by a link after the grant was written moves the grant with it.
+- a write replaces the link it is asked for, so it needs a grant of the link's
+  own name beside one of the place the link leads to.
+
+One function says where a path lands (`landing`): the place it reaches once each
+folder it names and lacks is made, read name by name. A link is followed by its
+own words where it stands, whether it leads somewhere yet or not, and a `..`
+climbs from where the names before it lead. Every tool and every jail judges with
+that one answer. A path it cannot follow to its end (links that turn in a circle,
+a `..` out of a folder nobody may look into) names no place: it is refused, and a
+grant that names one admits nothing. A program's grant whose own last name is a
+link to nothing opens nothing, and no folder is made through it. The grants of a
+program are judged again once the folders of its write grants are made, just
+before it starts: where that link leads somewhere by then, the grant is judged
+there. A write also makes the folders its path climbs out of (`new` in
+`./new/../a.txt`): each lies in a folder a write grant names, as the folders on
+the way to a file do, or the write is refused.
+
+A grant whose name and place differ stands only where another grant of the same
+access names that place. Two grants of a program never stand, whatever is
+granted beside them, since the jail could not use them: a write grant with a
+link on its way, and a grant of one file whose name is a link. They are written
+as the place itself.
+
+`PathRefusal` is the one sentence of every such refusal: what was asked, the
+link and where it leads, the file that does not grant it, and what to do
+(`Remedy`). It offers an entry only where that entry opens the place and nothing
+wider. No entry is offered for:
+
+- a place no grant opens (a `.nika/state` folder, the engine's own folder, the
+  project's own Nika files for a program that writes), and a state folder whose
+  way holds a link: the sentence names the link and where it leads;
+- a place whose name a grant would read another way or would not show (`*`,
+  `"`, a control character, an invisible one);
+- a folder of keys, or the home folder whole, that a link leads to: the
+  sentence names it and says to look at the link first.
+
+Where a link of the project leads out of it, the sentence says to look at the
+link before the entry it offers: a cloned repository can carry one. A walk and a
+file named by its own bytes are offered the folder with all it holds (`/**`), and
+a program with several refused grants is told each of them in one refusal.
+
+**What the check says.** `names_hold` answers for a judge that reads no disk:
+two spellings of one kind settle (`Some`), a grant of another kind that may
+name the same place does not (`None`), and the composition lane refuses on
+`Some(false)` alone for the files above. The child's own block is judged as the
+child's own check judges it (`allows_path`), since a run starts no child that
+check refuses. A file opened by the names of the boundary all the files share
+(the script of an interpreter, an image shown to a seat) still needs one grant
+inside the other. A door that knows the project folder adds, as advice, what a
+run started there would refuse, and the entries in use there although nothing
+spells them, which no scan then calls unused (`nika-service-execution`
+`places_of`, `CheckReport::note_places`).
+
+**Residual.** The judgment and the open are two steps on the host file plane: the
+residual NEP-0009 law 6 declares stays as it is.
 
 **Why ship these now with no wired caller** (FCI-001 "kernel traits
 upfront, implementations deferred" spirit — already this codebase's own
@@ -288,9 +381,11 @@ evaluation sent to a helper process that got no answer: no helper could start
 (`NotStarted`), the helper closed its output before a whole answer
 (`Closed`), it wrote bytes that are no answer (`Unreadable`), or the
 evaluation was cancelled while a helper ran it (`Cancelled`) or before one
-was free (`CancelledWaiting`). Every variant displays the same message, "jq
-helper: no answer came back"; the variants are for the code that handles
-them. The seams report it under their own codes, `NIKA-VAR-004` for an
+was free (`CancelledWaiting`), or one nothing can cancel still ran after the
+time it was given (`TimedOut { seconds }`). Every variant displays the same
+message, "jq helper: no answer came back", and `TimedOut` adds how long it was
+given and where a longer program goes; the variants are for the code that
+handles them. The seams report it under their own codes, `NIKA-VAR-004` for an
 `extract:` binding and `NIKA-BUILTIN-JQ-001` for `nika:jq`. The pool that
 produces it is `nika_exec_runner::JqPool`
 ([exec-runner](nika-exec-runner.md) §3.7); the crate keeps no process
@@ -558,6 +653,9 @@ Paths are relative to `crates/nika-cap/`.
 | `the_tool_matcher_is_the_reading_of_02` | `src/subsume.rs` | a tool glob matches an id exactly when 02's reading does (`*` any run without `/` or `:`, `**` any run), against a slow reference over generated globs and ids |
 | `generated_tool_containment_is_sound` | `src/subsume.rs` | `tool_glob_contains(wide, narrow)` and `glob_matches(narrow, id)` ⟹ `glob_matches(wide, id)`, over generated globs and ids |
 | `union_tool_is_or`, `union_host_is_or`, `union_path_read_is_or`, `union_path_write_is_or`, `union_program_is_or`, `union_env_is_or`, `union_path_is_or_over_real_paths` | `tests/algebra_properties.rs` | `union(p1,p2).allows(a) == p1.allows(a) OR p2.allows(a)` on every plane, the last one over path-shaped atoms — the join |
+| `a_meet_keeps_both_grants_and_every_denial`, `a_meet_of_lists_that_deny_has_one_spelling`, `a_meet_with_a_wider_side_loses_nothing`, `a_meet_stays_as_long_as_its_sides` | `src/tool_whitelist/lists/tests.rs` | over ordered `tools` lists with `!` lines: the meet admits only what both admit, denies each pure builtin either denies, is spelled the same in both orders, loses nothing against a wider side and never grows past its sides |
+| `a_join_admits_what_either_side_admits` | `src/tool_whitelist/lists/tests.rs` | the join of two such lists admits every tool either admits |
+| `a_list_that_fits_asks_for_nothing_refused` | `src/tool_whitelist/lists/tests.rs` | an agent's list whose entries are all `Granted` admits no tool `allows_tool` refuses, and for one tool id `Denied` names the line that decides it |
 | `union_commutes` | `tests/algebra_properties.rs` | `union(p1,p2)` and `union(p2,p1)` admit the same tools and hosts |
 | `intersect_is_sound` | `tests/algebra_properties.rs` | `intersect(p1,p2).allows(a)` ⟹ `p1.allows(a) AND p2.allows(a)` on every plane (sound; incomparable globs meet to nothing) — the meet |
 | `intersect_admits_the_same_atoms_in_either_order` | `tests/algebra_properties.rs` | `intersect(p1,p2)` and `intersect(p2,p1)` admit the same atoms on every plane |

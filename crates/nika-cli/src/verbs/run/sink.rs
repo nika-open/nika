@@ -61,6 +61,12 @@ pub struct FoldSink<W: Write> {
     /// the run settled, printed among the PLAIN close's notes; empty under
     /// `--no-outputs`.
     output_previews: Vec<String>,
+    /// What the plain close says about its counts, first of its notes
+    /// ([`super::card_notes::beside_the_counts`]).
+    count_notes: Vec<String>,
+    /// The files the run wrote over one that was already there
+    /// ([`super::card_notes::written_over`]), for the plain close.
+    stood: std::collections::BTreeSet<String>,
     /// The run's re-invocation flags (`--var` · `--model` …), for the
     /// taught line a paused `nika try` room speaks (#1633).
     resume_carry: String,
@@ -301,6 +307,8 @@ impl<W: Write> FoldSink<W> {
             source_path: None,
             explore: None,
             output_previews: Vec::new(),
+            count_notes: Vec::new(),
+            stood: std::collections::BTreeSet::new(),
             resume_carry: String::new(),
             last_lines: 0,
             last_rows: 0,
@@ -439,6 +447,16 @@ impl<W: Write> FoldSink<W> {
         self.output_previews = previews;
     }
 
+    /// Hand the plain close its words beside the counts.
+    pub(super) fn set_count_notes(&mut self, notes: Vec<String>) {
+        self.count_notes = notes;
+    }
+
+    /// Hand the plain close the files the run wrote over one that was already there.
+    pub(super) fn set_stood(&mut self, stood: std::collections::BTreeSet<String>) {
+        self.stood = stood;
+    }
+
     /// Declare whether this run records a trace journal (default true) —
     /// the disabled-journal lanes (`examples run` · `--no-trace-file`)
     /// turn it off so the close never teaches a door to a file that was
@@ -508,13 +526,15 @@ impl<W: Write> FoldSink<W> {
             RenderMode::Plain => {
                 // Only a staged try room is a rehearsal to own — a workspace
                 // path printed « to own the file: nika compile <path> » (#1587).
-                let mut notes = super::epilogue::fruit_notes(
+                let mut notes = self.count_notes.clone();
+                notes.extend(super::epilogue::fruit_notes(
                     &self.view,
                     self.recorded(),
                     self.source_path
                         .as_deref()
                         .and_then(super::example::try_rehearsal_slug),
-                );
+                    &self.stood,
+                ));
                 notes.extend(self.output_previews.iter().cloned());
                 let mut lines = stream_summary(&self.view, &self.theme, &notes);
                 // #1244 · the explore hint closes the pipe story too.
@@ -858,7 +878,7 @@ mod tests {
             staged.contains("answer: nika try release-notes --answer summarize=true"),
             "{staged}"
         );
-        assert!(!staged.contains("nika run --answer"), "{staged}");
+        assert!(!staged.contains("nika run"), "{staged}");
         // Review round 1 · the rehearsal's own flags ride the door.
         let carried = close(room, " --var announce=true --model self");
         assert!(
@@ -870,7 +890,7 @@ mod tests {
         );
         let owned = close("gate.nika", " --var announce=true");
         assert!(
-            owned.contains("answer: nika run --answer summarize=true FILE"),
+            owned.contains("answer: nika run FILE --resume TRACE --answer summarize=true"),
             "{owned}"
         );
     }
@@ -1258,7 +1278,7 @@ mod tests {
                 out.insert(format!("{count} {}", singular(unit)));
             }
         }
-        if text.contains("explore: nika run") {
+        if text.contains("explore: nika trace outputs") {
             out.insert("explore hint".to_owned());
         }
         out
@@ -1279,8 +1299,7 @@ mod tests {
             vec!["summarize".to_owned()],
             vec!["write_md".to_owned(), "notify_slack".to_owned()],
         ];
-        let hint = "explore: nika run veille-news.nika --json > run.ndjson \
-                    · nika trace outputs run.ndjson";
+        let hint = "explore: nika trace outputs .nika/traces/veille-news.ndjson";
         // The PIPE face — the Plain close, exactly as `run` drives it.
         let mut buf = Vec::new();
         {

@@ -556,7 +556,8 @@ fn no_evaluator_of_the_workspace_runs_outside_the_guard() {
     ] {
         let text = std::fs::read_to_string(crates.join(evaluator)).expect("the evaluator's source");
         assert!(
-            text.contains("guarded(|segment|") && text.contains("segment.ctx("),
+            text.contains("guarded(|segment|")
+                && (text.contains("segment.ctx(") || text.contains("segment.ctx_within(")),
             "{evaluator} evaluates under the guard"
         );
         // And with the engine's natives, its JSON held to the depth serde reads: `fromjson`

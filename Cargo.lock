@@ -3666,6 +3666,7 @@ dependencies = [
  "nika-cap",
  "nika-catalog",
  "nika-chart",
+ "nika-check-analyzer",
  "nika-dataflow",
  "nika-exec-runner",
  "nika-extract",
@@ -3804,15 +3805,18 @@ dependencies = [
 name = "nika-check-analyzer"
 version = "0.129.0"
 dependencies = [
+ "globset",
  "jaq-core",
  "jaq-json",
  "jaq-std",
+ "jiff",
  "jsonschema",
  "nika-cap",
  "nika-catalog",
  "nika-schema",
  "nika-types",
  "nika-vocab",
+ "regex",
  "serde",
  "serde_json",
  "url",
@@ -3852,6 +3856,7 @@ dependencies = [
  "nika-cap",
  "nika-catalog",
  "nika-check",
+ "nika-cli-guard",
  "nika-cli-host",
  "nika-dap",
  "nika-display",
@@ -3899,6 +3904,22 @@ dependencies = [
  "tokio",
  "unicode-width 0.2.3",
  "uuid",
+]
+
+[[package]]
+name = "nika-cli-guard"
+version = "0.129.0"
+dependencies = [
+ "nika-catalog",
+ "nika-check",
+ "nika-cli-host",
+ "nika-display",
+ "nika-runtime",
+ "nika-schema",
+ "nika-types",
+ "nix 0.31.3",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4031,6 +4052,7 @@ dependencies = [
  "jaq-core",
  "jaq-json",
  "jaq-std",
+ "nika-builtin",
  "nika-cap",
  "nika-check",
  "nika-compile",
@@ -4253,10 +4275,14 @@ dependencies = [
 name = "nika-extract"
 version = "0.129.0"
 dependencies = [
+ "cssparser",
  "dom_smoothie",
  "ego-tree",
  "feed-rs",
  "htmd",
+ "html5ever 0.38.0",
+ "html5ever 0.39.0",
+ "markup5ever_rcdom",
  "miette",
  "nika-http",
  "nika-kernel",
@@ -4264,7 +4290,9 @@ dependencies = [
  "proptest",
  "quick-xml",
  "scraper",
+ "selectors",
  "serde_json",
+ "stacker",
  "thiserror 2.0.21",
  "tokio",
  "url",
@@ -4722,6 +4750,8 @@ dependencies = [
 name = "nika-runtime-laws"
 version = "0.129.0"
 dependencies = [
+ "base64 0.23.1",
+ "blake3",
  "bytes",
  "miette",
  "nika-blob",
@@ -4739,9 +4769,11 @@ dependencies = [
  "nika-schema",
  "nika-secret",
  "nika-types",
+ "nika-verb-infer",
  "proptest",
  "serde",
  "serde_json",
+ "serde_json_canonicalizer",
  "stacker",
  "thiserror 2.0.21",
  "uuid",
@@ -4843,6 +4875,7 @@ version = "0.129.0"
 dependencies = [
  "bytes",
  "nika-builtin",
+ "nika-cap",
  "nika-check",
  "nika-event",
  "nika-exec-runner",
@@ -4924,6 +4957,7 @@ dependencies = [
  "blake3",
  "nika-check",
  "nika-cli-host",
+ "nika-compile",
  "nika-display",
  "nika-execution",
  "nika-fs",
@@ -5041,6 +5075,7 @@ dependencies = [
  "nika-schema",
  "nika-tui-core",
  "nika-types",
+ "proptest",
  "serde",
  "serde_json",
  "tokio",
@@ -5199,9 +5234,11 @@ dependencies = [
  "nika-tmpl",
  "nika-types",
  "proptest",
+ "regex",
  "serde",
  "serde_json",
  "url",
+ "yaml-rust2",
 ]
 
 [[package]]

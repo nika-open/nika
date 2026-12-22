@@ -204,11 +204,12 @@ pub(super) fn network(targets: &str) -> String {
 /// The question a person reads. Only one ask is ever put to a person: one of the harness's own
 /// MCP tool calls, which carries no command, file, URL, search, network access or widening (any
 /// of them settles it first). It shows the client's `head` (the ask's tool and kind) and the
-/// calls it approves, by the names the client read in a closed set of characters.
+/// calls it approves, by the names the client read in a closed set of characters, and says that
+/// no adapter tells Nika the arguments of such a call.
 pub(super) fn question(head: &str, facts: &HarnessAskFacts) -> String {
     match facts.mcp.as_deref() {
         Some(call) => format!(
-            "{}: the harness's own MCP call {}",
+            "{}: the harness's own MCP call {} · one call, its arguments not known to Nika",
             escaped(head),
             escaped(call)
         ),
@@ -317,7 +318,8 @@ mod tests {
             .with_mcp(Some("server `docs`".to_owned()));
         assert_eq!(
             question("an unnamed tool · execute", &mcp),
-            "an unnamed tool · execute: the harness's own MCP call server `docs`"
+            "an unnamed tool · execute: the harness's own MCP call server `docs` · one call, its \
+             arguments not known to Nika"
         );
         let edit = HarnessAskFacts::new()
             .with_kind(Some("edit".to_owned()))

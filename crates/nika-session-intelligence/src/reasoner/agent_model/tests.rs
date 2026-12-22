@@ -137,6 +137,65 @@ fn the_calls_of_a_turn_share_one_transport() {
     assert_eq!(peer.bodies().len(), 2);
 }
 
+/// The conversation sends a model's signed thinking back while its instructions change between
+/// two turns (they name the model and the version that run). Claude Sonnet 5.6 refuses that by
+/// default: the same request leaves once more, asking Anthropic to leave out what no longer
+/// matches, and the turn is answered. None carries a control the model refuses.
+#[test]
+fn a_changed_conversation_keeps_answering_on_claude_sonnet_5_6() {
+    let thinking = serde_json::json!(
+        {"type": "thinking", "thinking": "", "signature": "signed-before-the-change"}
+    );
+    let reply = |content: serde_json::Value| {
+        serde_json::json!({
+            "id": "msg_fixture", "model": "claude-sonnet-5-6", "content": content,
+            "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 2}
+        })
+    };
+    let first = reply(serde_json::json!([thinking, {"type": "text", "text": "Un."}]));
+    let second = reply(serde_json::json!([{"type": "text", "text": "Deux."}]));
+    let refused = serde_json::json!({"type": "error", "error": {
+        "type": "invalid_request_error",
+        "message": "messages.1.content.0: Invalid `signature` in `thinking` block. The block is \
+                    bound to a different conversation."
+    }});
+    let peer = Peer::start(vec![(200, first), (400, refused), (200, second)]);
+    let _http = test_transport::install(&peer.url);
+    test_transport::set_config(nika_providers::ProvidersConfig::new().with_key(
+        "anthropic",
+        nika_kernel::secret::Secret::new("fixture-not-a-credential"),
+    ));
+    let mut model = AgentModel::new("anthropic/claude-sonnet-5-6");
+    let ask = Message::text(Role::User, "go");
+    let opening = Request::new(Some("You are v1.".into()), vec![ask.clone()], Vec::new());
+    let said = model.complete(&opening, &mut |_| {}).expect("answered");
+    let messages = vec![
+        ask,
+        Message::new(Role::Assistant, said.content),
+        Message::text(Role::User, "encore"),
+    ];
+    let next = Request::new(Some("You are v2.".into()), messages, Vec::new());
+    let said = model.complete(&next, &mut |_| {}).expect("answered again");
+    assert!(matches!(&said.content[0], ContentBlock::Text { text } if text == "Deux."));
+    let bodies = peer.bodies();
+    assert_eq!(bodies.len(), 3);
+    for body in &bodies {
+        for control in ["temperature", "top_p", "top_k", "tool_choice"] {
+            assert!(body.get(control).is_none(), "{control}: {body}");
+        }
+    }
+    for body in &bodies[..2] {
+        assert!(body.get("thinking").is_none(), "{body}");
+    }
+    assert_eq!(
+        bodies[2]["thinking"],
+        serde_json::json!({"type": "adaptive",
+            "block_binding": {"prefix_mismatch_behavior": "drop_block"}})
+    );
+    assert_eq!(bodies[2]["messages"], bodies[1]["messages"]);
+    assert_eq!(bodies[2]["messages"][1]["content"][0], thinking);
+}
+
 /// A provider's own "busy" answer, as the wire reads a 429 or a 503.
 fn busy() -> serde_json::Value {
     serde_json::json!({"error": {"message": "the route is busy", "type": "rate_limit_error"}})

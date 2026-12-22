@@ -22,7 +22,8 @@ impl Scratch {
         let root =
             std::env::temp_dir().join(format!("nika-write-origins-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&root).expect("scratch");
-        Self(root)
+        // The real path, as a project root is: a staging folder is reached through no link.
+        Self(root.canonicalize().expect("real path"))
     }
 
     fn path(&self, name: &str) -> String {
@@ -44,8 +45,8 @@ async fn a_new_path_is_created_and_an_existing_file_keeps_its_original() {
     let report = scratch.path("report.md");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &notes).await;
-    origins.note(&TokioFs, &report).await;
+    origins.note(&TokioFs, &notes).await.expect("noted");
+    origins.note(&TokioFs, &report).await.expect("noted");
 
     assert_eq!(
         origins.origin(&report),
@@ -73,9 +74,9 @@ async fn the_first_sighting_decides() {
     let draft = scratch.path("draft.md");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &draft).await;
+    origins.note(&TokioFs, &draft).await.expect("noted");
     std::fs::write(&draft, "written by the run").expect("write");
-    origins.note(&TokioFs, &draft).await;
+    origins.note(&TokioFs, &draft).await.expect("noted");
 
     assert_eq!(
         origins.origin(&draft),
@@ -119,8 +120,8 @@ async fn each_first_sighting_leaves_a_record_beside_its_copy() {
     let report = scratch.path("report.md");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &notes).await;
-    origins.note(&TokioFs, &report).await;
+    origins.note(&TokioFs, &notes).await.expect("noted");
+    origins.note(&TokioFs, &report).await.expect("noted");
 
     assert_eq!(staged(&scratch), ["1-notes.md", "1.json", "2.json"]);
     assert_eq!(
@@ -143,7 +144,7 @@ async fn an_adopted_path_counts_as_created_unless_already_seen() {
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
     origins.adopt("report.md", None);
-    origins.note(&TokioFs, &notes).await;
+    origins.note(&TokioFs, &notes).await.expect("noted");
     origins.adopt(&notes, None);
 
     assert_eq!(
@@ -174,7 +175,7 @@ async fn a_created_files_record_carries_the_digest_of_its_last_write() {
     let report = scratch.path("report.md");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &report).await;
+    origins.note(&TokioFs, &report).await.expect("noted");
     std::fs::write(&report, "first draft").expect("write");
     origins.wrote(&TokioFs, &report, None).await;
     assert_eq!(
@@ -204,7 +205,7 @@ async fn a_created_files_record_carries_the_digest_of_its_last_write() {
         serde_json::json!(digest("the report"))
     );
 
-    origins.note(&TokioFs, &notes).await;
+    origins.note(&TokioFs, &notes).await.expect("noted");
     std::fs::write(&notes, "edited by the run").expect("edit");
     origins.wrote(&TokioFs, &notes, None).await;
     assert!(
@@ -220,7 +221,7 @@ async fn an_original_that_cannot_be_copied_is_stated_never_a_gate() {
     std::fs::create_dir_all(&folder).expect("dir");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &folder).await;
+    origins.note(&TokioFs, &folder).await.expect("noted");
 
     assert!(
         matches!(
@@ -244,7 +245,7 @@ async fn a_symlinked_name_is_never_followed_for_the_copy() {
     std::os::unix::fs::symlink(&elsewhere, &link).expect("symlink");
     let origins = WriteOrigins::new(scratch.0.join("staging"));
 
-    origins.note(&TokioFs, &link).await;
+    origins.note(&TokioFs, &link).await.expect("noted");
 
     assert!(
         matches!(
@@ -300,7 +301,7 @@ async fn an_original_is_kept_0600_in_a_0700_folder_also_through_a_link() {
         let staging = std::path::Path::new(".nika/originals/run");
         let origins = WriteOrigins::new(staging.to_path_buf());
         if created_first {
-            origins.note(&fs, "report.md").await;
+            origins.note(&fs, "report.md").await.expect("noted");
         }
         for mode in [0o600, 0o644, 0o755] {
             let case = format!("{made} {created_first} {linked} {mode:o}");
@@ -308,7 +309,7 @@ async fn an_original_is_kept_0600_in_a_0700_folder_also_through_a_link() {
             let notes = real.join(&name);
             std::fs::write(&notes, "my own notes").expect("seed");
             std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(mode)).expect("mode");
-            origins.note(&fs, &name).await;
+            origins.note(&fs, &name).await.expect("noted");
 
             let Some(WriteOrigin::Existed { original: Ok(copy) }) = origins.origin(&name) else {
                 panic!("{case}: {:?}", origins.origin(&name));
@@ -321,6 +322,14 @@ async fn an_original_is_kept_0600_in_a_0700_folder_also_through_a_link() {
                 "{case}"
             );
             assert_eq!(bits(&copy), 0o600, "{case}");
+            let kept = copy
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned();
+            let number = kept.split('-').next().expect("number");
+            let record = copy.with_file_name(format!("{number}.json"));
+            assert_eq!(bits(&record), 0o600, "{case}: the record");
             assert_eq!(bits(&real.join(staging)), 0o700, "{case}");
             assert_eq!(bits(&notes), mode, "{case}: the original is as it was");
         }
@@ -341,7 +350,7 @@ async fn only_the_last_write_decides_whether_a_file_is_the_report() {
         other => panic!("the file the run created is known: {other:?}"),
     };
 
-    origins.note(&TokioFs, &report).await;
+    origins.note(&TokioFs, &report).await.expect("noted");
     std::fs::write(&report, "the rejects").expect("write");
     origins.wrote(&TokioFs, &report, Some(digest)).await;
     assert_eq!(
@@ -356,5 +365,185 @@ async fn only_the_last_write_decides_whether_a_file_is_the_report() {
         report_of(&origins),
         None,
         "a later unmarked write clears it"
+    );
+}
+
+/// A folder of originals an earlier release left `0755` takes a run's own folder, `0700`, with
+/// its copy and its record `0600`; the folder itself stays as it was.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_originals_folder_already_there_takes_a_private_run_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let originals = scratch.0.join(".nika/originals");
+    std::fs::create_dir_all(&originals).expect("originals");
+    std::fs::set_permissions(&originals, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    std::fs::write(scratch.0.join("notes.md"), "my own notes").expect("seed");
+    let fs = nika_fs::AnchoredFs::new(scratch.0.clone());
+    let origins = WriteOrigins::new(".nika/originals/run".into());
+
+    origins.note(&fs, "notes.md").await.expect("noted");
+    origins.note(&fs, "report.md").await.expect("noted");
+
+    assert_eq!(bits(&originals), 0o755);
+    assert_eq!(bits(&originals.join("run")), 0o700);
+    for name in ["1-notes.md", "1.json", "2.json"] {
+        assert_eq!(bits(&originals.join("run").join(name)), 0o600, "{name}");
+    }
+}
+
+/// A link at `.nika` or at its originals folder is never followed: nothing lands where it leads,
+/// and the origin says the original was not kept.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_in_the_staging_path_is_never_followed() {
+    for at in [".nika", ".nika/originals"] {
+        let scratch = Scratch::new();
+        let elsewhere = scratch.0.join("elsewhere");
+        let project = scratch.0.join("project");
+        let link = project.join(at);
+        std::fs::create_dir_all(&elsewhere).expect("elsewhere");
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("project");
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("link");
+        std::fs::write(project.join("notes.md"), "my own notes").expect("seed");
+        let fs = nika_fs::AnchoredFs::new(project);
+        let origins = WriteOrigins::new(".nika/originals/run".into());
+
+        origins.note(&fs, "notes.md").await.expect("noted");
+        origins.note(&fs, "report.md").await.expect("noted");
+
+        assert!(
+            matches!(
+                origins.origin("notes.md"),
+                Some(WriteOrigin::Existed { original: Err(_) })
+            ),
+            "{at}: {:?}",
+            origins.origin("notes.md")
+        );
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).expect("list").count(),
+            0,
+            "{at}"
+        );
+    }
+}
+
+/// The host's file system, that names each entry it was asked to wait for.
+#[derive(Default)]
+struct Waits(Mutex<Vec<String>>);
+
+impl FsReadDyn for Waits {
+    async fn read(&self, path: &Path) -> Result<Bytes, FsError> {
+        TokioFs.read(path).await
+    }
+
+    async fn read_to_string(&self, path: &Path) -> Result<String, FsError> {
+        TokioFs.read_to_string(path).await
+    }
+
+    async fn exists(&self, path: &Path) -> bool {
+        TokioFs.exists(path).await
+    }
+
+    async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        TokioFs.canonicalize(path).await
+    }
+
+    async fn read_pinned(&self, path: &Path) -> Result<Bytes, FsError> {
+        TokioFs.read_pinned(path).await
+    }
+}
+
+impl FsMetaDyn for Waits {
+    async fn metadata(&self, path: &Path) -> Result<nika_kernel::fs::FileMetadata, FsError> {
+        TokioFs.metadata(path).await
+    }
+}
+
+impl FsWriteDyn for Waits {
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        TokioFs.write(path, contents).await
+    }
+
+    async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
+        TokioFs.create_dir_all(path).await
+    }
+
+    async fn remove_file(&self, path: &Path) -> Result<(), FsError> {
+        TokioFs.remove_file(path).await
+    }
+
+    async fn write_in_folder(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+        exclusive: bool,
+    ) -> Result<(), FsError> {
+        self.0.lock().expect("waits").push(name.to_owned());
+        TokioFs
+            .write_in_folder(folder, name, contents, exclusive)
+            .await
+    }
+
+    async fn write_in_folder_unsynced(
+        &self,
+        folder: &Path,
+        name: &str,
+        contents: &[u8],
+    ) -> Result<(), FsError> {
+        TokioFs
+            .write_in_folder_unsynced(folder, name, contents)
+            .await
+    }
+}
+
+/// A run that creates many files does not wait for the disk at each of them: its first record
+/// waits, and so do every copy of a person's file and its record, without which the copy names
+/// no original; the later records do not. All are written. A resumed run that writes over what its
+/// earlier leg left there replaces no person's file: its record does not wait either.
+#[tokio::test]
+async fn only_the_first_record_and_a_persons_file_wait_for_the_disk() {
+    let scratch = Scratch::new();
+    let origins = WriteOrigins::new(scratch.0.join("staging"));
+    let fs = Waits::default();
+
+    for name in ["one.md", "two.md", "three.md"] {
+        let path = scratch.path(name);
+        origins.note(&fs, &path).await.expect("noted");
+        std::fs::write(&path, name).expect("write");
+        origins.wrote(&fs, &path, None).await;
+    }
+    let notes = scratch.path("notes.md");
+    std::fs::write(&notes, "my own notes").expect("seed");
+    origins.note(&fs, &notes).await.expect("noted");
+
+    let waited = |fs: &Waits| std::mem::take(&mut *fs.0.lock().expect("waits"));
+    assert_eq!(waited(&fs), ["1.json", "4-notes.md", "4.json"]);
+    assert_eq!(
+        staged(&scratch),
+        ["1.json", "2.json", "3.json", "4-notes.md", "4.json"]
+    );
+    for (number, name) in [(1, "one.md"), (2, "two.md"), (3, "three.md")] {
+        let digest = crate::data::hex_encode(&sha2::Sha256::digest(name.as_bytes()));
+        assert_eq!(
+            record(&scratch, number)["sha256"],
+            serde_json::json!(digest),
+            "{name}: its last write is on its record"
+        );
+    }
+
+    let resumed = WriteOrigins::new(scratch.0.join("staging-of-the-next"));
+    resumed.resumes();
+    for name in ["one.md", "two.md"] {
+        let path = scratch.path(name);
+        let args = serde_json::json!({ "path": path, "content": name });
+        resumed.served("nika:write", &args, &serde_json::json!(path));
+        resumed.note(&fs, &path).await.expect("noted");
+    }
+    resumed.note(&fs, &notes).await.expect("noted");
+    assert_eq!(
+        waited(&fs),
+        ["1-one.md", "2-two.md", "3-notes.md", "3.json"]
     );
 }

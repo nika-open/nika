@@ -336,8 +336,8 @@ async fn fetch_metadata_and_links_agree_on_a_quoted_comma() {
     assert_eq!(
         out["body"]["alternates"],
         serde_json::json!([
-            {"lang": "fr", "href": "https://a.example/fr"},
-            {"lang": "de", "href": "https://x.test/de"},
+            {"hreflang": "fr", "lang": "fr", "href": "https://a.example/fr"},
+            {"hreflang": "de", "lang": "de", "href": "https://x.test/de"},
         ])
     );
     let links = |key: &str| -> Vec<&serde_json::Value> {
@@ -616,6 +616,29 @@ async fn fetch_transport_failures_are_transient() {
     .expect_err("ssrf blocked");
     assert!(!fail.transient, "an SSRF block is a deterministic refusal");
     assert_eq!(fail.code, "NIKA-SEC-005", "SSRF is the security-plane code");
+}
+
+/// A reading whose future is dropped, as a task's `timeout:` drops a fetch's and a crawl's, ends:
+/// the page it reads answers an error, and its thread is free again.
+#[tokio::test]
+async fn a_dropped_reading_ends() {
+    let (starts, started) = tokio::sync::oneshot::channel();
+    let (ends, ended) = tokio::sync::oneshot::channel();
+    let reading = super::while_read("NIKA-BUILTIN-FETCH-001", move || {
+        let _ = starts.send(());
+        let opts = nika_extract::ExtractOptions::new();
+        // Bounded, so that a reading nothing ends fails here rather than hangs.
+        let read = (0..1_000_000)
+            .find_map(|_| nika_extract::extract("<p>x", ExtractMode::Text, &opts).err());
+        let _ = ends.send(read.map(|refusal| refusal.to_string()));
+    });
+    tokio::select! {
+        biased;
+        _ = reading => panic!("nothing ended the reading"),
+        begun = started => begun.expect("the reading started"),
+    }
+    let refusal = ended.await.expect("the reading ended").expect("a refusal");
+    assert!(refusal.contains("stopped"), "{refusal}");
 }
 
 /// The task's `timeout:` rides the fetch request as its total

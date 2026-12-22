@@ -140,13 +140,17 @@ impl ModelFacts {
 
 /// A retirement floor a provider publishes: the model is not retired before
 /// [`Self::retires_not_before`], and the provider names [`Self::successor`],
-/// another wire of the same provider. A floor, never a retirement date: the
+/// another wire of the same provider. A floor, never a retirement date, until
+/// [`Self::retired`] says the provider retired the model; then
+/// [`Self::redirects_to`] says whether another one answers its name. The
 /// catalogue never switches a model on its own.
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ModelLifecycle {
-    /// The earliest date the provider may retire the model (`YYYY-MM-DD`).
+    /// The earliest date the provider may retire the model (`YYYY-MM-DD`);
+    /// for a retired one, the date it published, or the day its page was read
+    /// when it published none.
     pub retires_not_before: &'static str,
     /// The wire the provider names as its successor.
     pub successor: &'static str,
@@ -154,11 +158,17 @@ pub struct ModelLifecycle {
     pub source: &'static str,
     /// The date the page was read (`YYYY-MM-DD`).
     pub as_of: &'static str,
+    /// The page says the provider retired the model: a call on its own route
+    /// fails, or [`Self::redirects_to`] answers it.
+    pub retired: bool,
+    /// The wire that answers a retired model's name on the provider's own
+    /// route, at that wire's price. `None` on a retired model: its call fails.
+    pub redirects_to: Option<&'static str>,
 }
 
 impl ModelLifecycle {
     /// Explicit constructor — required because [`ModelLifecycle`] is
-    /// `#[non_exhaustive]` (invariant #19).
+    /// `#[non_exhaustive]` (invariant #19). A floor: not retired.
     #[must_use]
     pub const fn new(
         retires_not_before: &'static str,
@@ -171,6 +181,8 @@ impl ModelLifecycle {
             successor,
             source,
             as_of,
+            retired: false,
+            redirects_to: None,
         }
     }
 }
@@ -470,6 +482,16 @@ mod tests {
             data_policy: None,
             strongest: None,
         }
+    }
+
+    /// The interface's word is the catalog's, and only a generative model answers with text.
+    #[test]
+    fn an_interface_has_the_catalogs_word_and_only_one_answers_with_text() {
+        assert_eq!(ModelInterface::Generative.as_str(), "generative");
+        assert_eq!(ModelInterface::Decision.as_str(), "decision");
+        assert!(ModelInterface::Generative.is_generative());
+        assert!(!ModelInterface::Decision.is_generative());
+        assert_eq!(ModelInterface::default(), ModelInterface::Generative);
     }
 
     #[test]

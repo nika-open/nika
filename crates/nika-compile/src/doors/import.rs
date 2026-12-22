@@ -70,8 +70,9 @@ fn settle(step: Step, request: &CompileRequest, out: &mut CompileOutcome) {
             crate::finding(out, DiagnosticKind::Applied, "revision", applied);
         }
         Step::Ask(pending, questions) => {
+            // A revision's choice is asked on its base: it holds no candidate to propose from.
             for question in questions {
-                super::ask(&question, out);
+                super::ask(&question, "", out);
             }
             out.provenance.plan = Some(pending);
         }

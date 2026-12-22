@@ -68,6 +68,7 @@ pub struct ServerLimits {
     default_max_cost_usd: Option<f64>,
     max_compile_requests: usize,
     max_artifact_bytes: u64,
+    silent_caller: Duration,
     job_retention: Option<Duration>,
     unsuccessful_job_retention: Option<Duration>,
     max_queued_per_owner: Option<usize>,
@@ -115,6 +116,7 @@ impl ServerLimits {
             default_max_cost_usd: Some(DEFAULT_MAX_COST_USD),
             max_compile_requests: DEFAULT_MAX_COMPILE_REQUESTS,
             max_artifact_bytes: DEFAULT_MAX_ARTIFACT_BYTES,
+            silent_caller: super::stall::SILENT,
             job_retention: None,
             unsuccessful_job_retention: None,
             max_queued_per_owner: None,
@@ -205,6 +207,13 @@ impl ServerLimits {
         self
     }
 
+    /// End a response its caller stopped reading sooner (the tests of it).
+    #[cfg(test)]
+    pub(crate) const fn with_silent_caller(mut self, silent_caller: Duration) -> Self {
+        self.silent_caller = silent_caller;
+        self
+    }
+
     /// Replace the concurrent authoring (`POST /v1/compile`) ceiling. The next
     /// request beyond it is refused `compile_busy`; nothing queues.
     #[must_use]
@@ -249,6 +258,7 @@ impl ServerLimits {
     pub(crate) const fn valid(self) -> bool {
         self.max_body_bytes != 0
             && !self.request_timeout.is_zero()
+            && !self.silent_caller.is_zero()
             && !self.execution_timeout.is_zero()
             && !self.shutdown_grace.is_zero()
             && self.max_concurrent_jobs != 0
@@ -277,6 +287,11 @@ impl ServerLimits {
 
     pub(crate) const fn request_timeout(self) -> Duration {
         self.request_timeout
+    }
+
+    /// How long a response may wait on a caller that takes nothing of it.
+    pub(crate) const fn silent_caller(self) -> Duration {
+        self.silent_caller
     }
 
     pub(crate) const fn execution_timeout(self) -> Duration {

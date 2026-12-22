@@ -3,8 +3,13 @@
 # distinct angles, all written at once; jq checks each draft's laws (length, every number in the
 # article, the link); a judge picks one draft per channel among those that pass, as a set.
 #
-#   article ── leads ── pairs (jq) ── drafts ×(channels × angles) (one wave) ── laws (jq)
-#           ── judge ── posts (jq) ── save ×2
+#   article ── source (jq) ── leads ── pairs (jq) ── drafts ×(channels × angles) (one wave)
+#           ── laws (jq) ── every_channel ── judge ── posts (jq) ── save ×2
+#
+# Nothing ends green on a hole. `source` refuses a text too short to be an article (a page that
+# only redirects, a failed copy) before any model reads it. A draft cut off or refused is `null`:
+# the judge never sees it, posts.md says how many came back, and a channel with none fails the
+# run. `max_tokens` covers the thinking of a reasoning model as well as its answer.
 #
 # Put the article in in/article.md with its link on a line that starts with "Source:". Run:
 # nika run workflow.nika --max-cost-usd 20 (Codex seat). Outputs: out/repurpose/posts.md and
@@ -32,7 +37,7 @@ const:
     - { id: question, look: "lead with the question this article answers for the reader's own work, then the finding that answers it" }
 
 permits:
-  tools: ["nika:jq", "nika:read", "nika:write"]
+  tools: ["nika:assert", "nika:jq", "nika:read", "nika:write"]
   fs:
     read: ["./in/**"]
     write: ["./out/**"]
@@ -41,9 +46,20 @@ tasks:
   article:
     invoke: { tool: "nika:read", args: { path: "${{ inputs.article }}" } }
 
+  source:
+    with: { t: "${{ tasks.article.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.t }}"
+        expression: |
+          if length < 1000 then error("the article is only \(length) characters long, too short to write from: is it the page itself, or a page that redirects?")
+          elif test("Source: https?://") | not then error("the article has no line that starts with « Source: » and its link")
+          else . end
+
   # One lead finding per channel, all different: the series reads as four posts, not one four times.
   leads:
-    with: { t: "${{ tasks.article.output }}" }
+    with: { t: "${{ tasks.source.output }}" }
     timeout: "4m"
     retry: { max_attempts: 3, backoff_strategy: exponential, backoff_ms: 20000, jitter: true, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
     returns:
@@ -53,6 +69,7 @@ tasks:
             object: { channel: { enum: [linkedin, x, bluesky, newsletter] }, finding: string, why: string }
     infer:
       model: openai/gpt-6-luna
+      max_tokens: 16000
       system: |
         You are the editor of a social media series about one article. Pick the article's strongest
         findings and give each channel a different one to lead with, matched to the channel's
@@ -75,12 +92,12 @@ tasks:
         input: { c: "${{ const.channels }}", a: "${{ const.angles }}", l: "${{ with.l }}" }
         expression: >-
           (.l.leads | map({key: .channel, value: .finding}) | from_entries) as $lead
-          | [.c[] as $c | .a[] | {channel: $c, angle: ., lead: ($lead[$c.id] // ""),
+          | [.c[] as $c | .a[] | {channel: $c, angle: ., lead: ($lead[$c.id] // error("the editor gave no lead for \($c.id)")),
               avoid: [$lead | to_entries[] | select(.key != $c.id) | .value]}]
 
   drafts:
-    with: { p: "${{ tasks.pairs.output }}", t: "${{ tasks.article.output }}" }
-    for_each: { items: "${{ with.p }}", max_parallel: 4, max_items: 16, fail_fast: false }
+    with: { p: "${{ tasks.pairs.output }}", t: "${{ tasks.source.output }}" }
+    for_each: { items: "${{ with.p }}", max_parallel: 4, max_items: 8, fail_fast: false }
     timeout: "6m"
     retry: { max_attempts: 3, backoff_strategy: exponential, backoff_ms: 20000, jitter: true, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
     on_error: { recover: null }
@@ -88,6 +105,7 @@ tasks:
       object:
         parts: { array: string }
     infer:
+      max_tokens: 16000
       system: |
         You write social posts that make people want to read an article. Every number and every
         claim comes from the article, exactly as written there: invent nothing, round nothing,
@@ -106,8 +124,9 @@ tasks:
         ----------
 
   # The laws a writer cannot bend: lengths, every number found in the article, the link present.
+  # A draft that is missing, or holds only blanks, is no draft: `came` leaves it out.
   laws:
-    with: { p: "${{ tasks.pairs.output }}", d: "${{ tasks.drafts.output }}", t: "${{ tasks.article.output }}" }
+    with: { p: "${{ tasks.pairs.output }}", d: "${{ tasks.drafts.output }}", t: "${{ tasks.source.output }}" }
     invoke:
       tool: "nika:jq"
       args:
@@ -115,9 +134,10 @@ tasks:
         expression: >-
           .t as $t
           | ($t | capture("Source: (?<u>https?://[^ \\n)]+)").u) as $link
-          | [[.p, .d] | transpose | to_entries[] | .key as $k | .value[0] as $p | .value[1] as $d
-             | {id: ($k + 1), channel: $p.channel.id, angle: $p.angle.id, parts: ($d.parts // []),
-                broken: (if $d == null then ["no draft"] else
+          | [[.p, .d] | transpose | to_entries[] | .key as $k | .value[0] as $p
+             | {parts: [.value[1].parts // [] | .[] | select(test("\\S"))]} as $d
+             | {id: ($k + 1), channel: $p.channel.id, angle: $p.angle.id, parts: $d.parts,
+                broken: (if $d.parts == [] then ["no draft"] else
                   [($d.parts | length) as $n
                    | (if $p.channel.parts == 1 and $n != 1 then "\($n) posts where one is asked" else empty end),
                      (if $p.channel.parts > 1 and ($n < 4 or $n > $p.channel.parts) then "\($n) posts where 4 to \($p.channel.parts) are asked" else empty end),
@@ -125,9 +145,20 @@ tasks:
                    ($d.parts | join(" ") | [scan("[0-9][0-9,.]*%?")] | map(rtrimstr(".") | rtrimstr(",")) | unique[]
                     | select(. as $n | $t | contains($n) | not) | "the number \(.) is not in the article"),
                    (if ($d.parts | join(" ") | contains($link)) then empty else "no link to the article" end)] end)}]
+          | {drafts: ., came: map(select(.parts != []))}
+          | . + {silent: ([.drafts[].channel] - [.came[].channel] | unique | join(", "))}
+
+  every_channel:
+    with: { l: "${{ tasks.laws.output }}" }
+    invoke:
+      tool: "nika:assert"
+      args:
+        condition: ${{ with.l.silent == "" }}
+        message: "no draft came back for ${{ with.l.silent }}: every answer was empty, cut off or refused. Raise max_tokens in `drafts`, or try another model, and run again"
 
   judge:
-    with: { l: "${{ tasks.laws.output }}", t: "${{ tasks.article.output }}" }
+    after: { every_channel: success }
+    with: { l: "${{ tasks.laws.output }}", t: "${{ tasks.source.output }}" }
     timeout: "6m"
     retry: { max_attempts: 3, backoff_strategy: exponential, backoff_ms: 20000, jitter: true, on_codes: [NIKA-INFER-001, NIKA-INFER-002] }
     returns:
@@ -140,6 +171,7 @@ tasks:
               pick: integer
               why: string
     infer:
+      max_tokens: 32000
       system: |
         You are an editor choosing one draft per channel. For every channel, score every draft from
         1 to 10 on hook (would a follower stop and click), faithful (says what the article says,
@@ -149,7 +181,7 @@ tasks:
         posts may open with the same finding or the same number, and a finding that leads one
         channel should not reappear in another. pick is the id of the chosen draft.
       prompt: |
-        Drafts, with what each breaks: ${{ with.l }}
+        Drafts, with what each breaks: ${{ with.l.came }}
 
         The article:
         ----------
@@ -161,12 +193,15 @@ tasks:
     invoke:
       tool: "nika:jq"
       args:
-        input: { j: "${{ with.j }}", l: "${{ with.l }}" }
+        input: { j: "${{ with.j }}", l: "${{ with.l }}", c: "${{ const.channels }}" }
         expression: >-
-          (.l | map({key: (.id | tostring), value: .}) | from_entries) as $by
-          | [.j.picks[] | $by[.pick | tostring] as $d | select($d != null)
-             | {channel: $d.channel, angle: $d.angle, parts: $d.parts, broken: $d.broken, why}]
+          .l as $l | .j.picks as $picks
+          | [.c[].id as $c | [$l.came[] | select(.channel == $c)] as $came
+             | (first($picks[] | . as $p | $came[] | select(.id == $p.pick) | . + {why: $p.why})
+                // error("the judge picked no draft for \($c)"))
+             | . + {came: ($came | length), asked: ([$l.drafts[] | select(.channel == $c)] | length)}]
           | {posts: ., markdown: (map("## \(.channel)\n\n" + (.parts | join("\n\n---\n\n"))
+              + (if .came < .asked then "\n\n> \(.came) of \(.asked) drafts came back: there was less to choose from." else "" end)
               + (if (.broken | length) > 0 then "\n\n> To fix before posting: \(.broken | join("; "))" else "" end)) | join("\n\n"))}
 
   save_md:
@@ -175,7 +210,7 @@ tasks:
 
   save_json:
     with: { p: "${{ tasks.posts.output }}", l: "${{ tasks.laws.output }}" }
-    invoke: { tool: "nika:write", args: { path: "${{ inputs.out }}/posts.json", content: { chosen: "${{ with.p.posts }}", drafts: "${{ with.l }}" }, create_dirs: true, overwrite: true } }
+    invoke: { tool: "nika:write", args: { path: "${{ inputs.out }}/posts.json", content: { chosen: "${{ with.p.posts }}", drafts: "${{ with.l.drafts }}" }, create_dirs: true, overwrite: true } }
 
 outputs:
   posts: ${{ tasks.posts.output.posts }}

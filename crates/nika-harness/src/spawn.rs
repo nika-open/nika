@@ -671,9 +671,10 @@ impl SpawnedHarness {
                 stop_probe(&mut child).await;
                 return Err(HarnessError::Session {
                     reason: format!(
-                        "adapter `{}`: {purpose} `{command_line}` did not exit in {}s",
+                        "adapter `{}`: {purpose} `{command_line}` did not exit in {}s; {}",
                         self.adapter.id,
-                        crate::probe::deadline().as_secs()
+                        crate::probe::deadline().as_secs(),
+                        crate::probe::DEADLINE_REMEDY
                     ),
                 });
             }
@@ -874,14 +875,23 @@ impl SpawnedHarness {
     /// adapter. A probe that started and did not answer inside the probe
     /// deadline (`NIKA_HARNESS_PROBE_SECS`) is the transient [`HarnessError::Session`].
     pub async fn probe_version(&self) -> Result<Option<(u32, u32)>, HarnessError> {
+        self.probe_seen().await.map(|(version, _)| version)
+    }
+
+    /// [`Self::probe_version`], and whether an `infer:` over ACP is admitted on the adapter that
+    /// answered ([`crate::way_out::admits_infer`]), read from the same `initialize` answer: the
+    /// pin keeps a minor, that admission reads the exact release.
+    pub(crate) async fn probe_seen(&self) -> Result<(Option<(u32, u32)>, bool), HarnessError> {
         if self.adapter.probe_via_handshake {
-            let seen = self.probe_handshake().await?;
+            let initialize = self.probe_handshake().await?;
+            let seen = self.adapter.judge_handshake(&initialize)?;
             self.probe_command_shape().await?;
-            return Ok(seen);
+            let infer = crate::way_out::admits_infer(&self.adapter.id, &initialize);
+            return Ok((seen, infer));
         }
         let Some(pin) = &self.adapter.version_pin else {
             self.probe_command_shape().await?;
-            return Ok(None);
+            return Ok((None, false));
         };
         let out = self
             .run_bounded_probe(&self.adapter.version_args, "version probe")
@@ -895,7 +905,7 @@ impl SpawnedHarness {
         );
         let seen = crate::probe::judge_version(&self.adapter.id, &text, pin)?;
         self.probe_command_shape().await?;
-        Ok(Some(seen))
+        Ok((Some(seen), false))
     }
 
     /// The Codex completion profile, proven on the exact codex the adapter will run before
@@ -1145,7 +1155,7 @@ impl SpawnedHarness {
     /// The child
     /// is killed before any `session/new` — an initialize answer is free of side effects by
     /// construction.
-    async fn probe_handshake(&self) -> Result<Option<(u32, u32)>, HarnessError> {
+    async fn probe_handshake(&self) -> Result<serde_json::Value, HarnessError> {
         // Not a session: the probe starts in Nika's own directory, sends `initialize` alone and
         // ends the process, and codex-acp trusts a directory only at `session/new`. So the
         // Codex seat's project configuration is not judged here; every session's spawn judges
@@ -1163,14 +1173,13 @@ impl SpawnedHarness {
             .kill_on_drop(true)
             .process_group(0);
         let handshake = tokio::time::timeout(crate::probe::deadline(), handshake::roundtrip(cmd));
-        let answered = handshake.await.map_err(|_| {
+        let mut answered = handshake.await.map_err(|_| {
             crate::probe::unanswered(&format!(
                 "adapter `{}`: the initialize handshake",
                 self.adapter.id
             ))
         })??;
-        let result = answered.get("result").unwrap_or(&serde_json::Value::Null);
-        self.adapter.judge_handshake(result)
+        Ok((answered.get_mut("result")).map_or(serde_json::Value::Null, serde_json::Value::take))
     }
 
     /// The judge a session's own `initialize` answer meets when this row's identity is that
@@ -1398,12 +1407,8 @@ impl SpawnedHarness {
         let reading = self.offer_in(scratch.path(), model, timeout);
         let outcome = tokio::time::timeout_at(deadline, reading).await.ok();
         let late = tokio::time::Instant::now() >= deadline;
-        crate::offer::settle_reading(outcome, late, || HarnessError::Unavailable {
-            reason: format!(
-                "adapter `{}`: the session did not report its offer in {}s; it was ended",
-                self.adapter.id,
-                timeout.as_secs()
-            ),
+        crate::offer::settle_reading(outcome, late, || {
+            crate::offer::unreported(&self.adapter.id, timeout)
         })
     }
 

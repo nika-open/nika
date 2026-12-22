@@ -1,0 +1,22 @@
+nika: sign-and-publish
+permits:
+  exec: ["sh"]
+  tools: ["nika:prompt", "nika:jq"]
+  fs:
+    read: ["./login.sh", "./publish.sh", "./finish.sh", "./ok"]
+    write: ["./login.log", "./sent.log", "./done.log"]
+secrets:
+  token:
+    source: env
+    key: SIGN_TOKEN
+    egress:
+      - to: "exec"
+tasks:
+  login:
+    exec: { command: ["sh", "login.sh"], env: { TOKEN: "${{ secrets.token }}" } }
+  publish:
+    after: { login: success }
+    exec: { command: ["sh", "publish.sh"] }
+  finish:
+    after: { publish: success }
+    exec: { command: ["sh", "finish.sh"] }

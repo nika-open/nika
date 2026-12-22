@@ -7,6 +7,7 @@
 //! the response headers of the final answer and of each hop (#2331).
 
 use nika_cap::FetchRedirects;
+use nika_extract::web_link;
 use nika_kernel::io::http::{
     AcceptedStatuses, HttpError, HttpRequest, HttpResponse, RedirectHop, RequestSecrets,
 };
@@ -218,9 +219,9 @@ impl Policy {
 fn links_value(hop: &RedirectHop) -> Value {
     let base = observation_url(&hop.url).unwrap_or_default();
     Value::Array(
-        super::web_link::links_of(&hop.headers, &base)
+        web_link::links_of(&hop.headers, &base)
             .iter()
-            .map(super::web_link::WebLink::to_value)
+            .map(web_link::WebLink::to_value)
             .collect(),
     )
 }
@@ -253,14 +254,14 @@ fn hops(response: &HttpResponse, requested: &str) -> Vec<RedirectHop> {
 }
 
 /// `text` with `secrets` masked in it ([`RequestSecrets::masked`]).
-pub(super) fn masked(secrets: &RequestSecrets, text: String) -> String {
+pub(crate) fn masked(secrets: &RequestSecrets, text: String) -> String {
     secrets.masked(&text).unwrap_or(text)
 }
 
 /// `value` with `secrets` masked in each of its strings, at any depth: a link resolved from a
 /// masked header, whose parser may have rebuilt a secret (a tab or a `\` it drops, a host it
 /// lowercases, a `title*` it decodes), is masked again.
-pub(super) fn masked_value(mut value: Value, secrets: &RequestSecrets) -> Value {
+pub(crate) fn masked_value(mut value: Value, secrets: &RequestSecrets) -> Value {
     fn walk(value: &mut Value, secrets: &RequestSecrets) {
         match value {
             Value::String(text) => {

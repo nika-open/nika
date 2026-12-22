@@ -32,8 +32,8 @@ const ENDPOINT_STEM: &str = "https://generativelanguage.googleapis.com/v1beta/mo
 
 /// The `provider_text` ceiling — gemini's accompanying narration is a
 /// caption, not a payload channel; anything bigger is clamped with a
-/// stable warning (the same philosophy as the 300-char error-message
-/// truncation below).
+/// stable warning (the same philosophy as the bound of an error message
+/// below).
 const MAX_PROVIDER_TEXT: usize = 2_000;
 
 /// Finish reasons that mean « the safety layer declined » (the policy
@@ -125,7 +125,7 @@ async fn one_call<H: HttpPostDyn>(
     let request = wire_request(args, key, body)?;
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
-    parse_response(response.status, &response.body)
+    parse_response(response.status, &response.body, key)
         .map_err(|failure| crate::media::cost::unusable_answer(response.status, failure))
 }
 
@@ -365,9 +365,9 @@ struct CallResult {
 }
 
 /// Parse one `generateContent` response (pure — fixture-testable).
-fn parse_response(status: u16, body: &[u8]) -> Result<CallResult, BuiltinFailure> {
+fn parse_response(status: u16, body: &[u8], key: &Secret) -> Result<CallResult, BuiltinFailure> {
     if !(200..300).contains(&status) {
-        return Err(map_error_status(status, body));
+        return Err(map_error_status(status, body, key));
     }
     let parsed: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
         BuiltinFailure::new(
@@ -382,6 +382,7 @@ fn parse_response(status: u16, body: &[u8]) -> Result<CallResult, BuiltinFailure
         .and_then(|f| f.get("blockReason"))
         .and_then(serde_json::Value::as_str)
     {
+        let reason = wire::without_key(reason, Some(key));
         return Err(BuiltinFailure::new(
             C_POLICY,
             format!("gemini blocked the prompt ({reason}) — adjust the prompt"),
@@ -433,7 +434,7 @@ fn parse_response(status: u16, body: &[u8]) -> Result<CallResult, BuiltinFailure
     }
 
     if images.is_empty() {
-        return Err(no_image_failure(candidate));
+        return Err(no_image_failure(candidate, key));
     }
 
     let usage = usage_of(parsed.get("usageMetadata"));
@@ -480,13 +481,14 @@ fn usage_of(meta: Option<&serde_json::Value>) -> Usage {
 
 /// Map an image-less candidate to the right plane — safety finish reasons
 /// are the policy plane (never retried), everything else is `-004`.
-fn no_image_failure(candidate: &serde_json::Value) -> BuiltinFailure {
+fn no_image_failure(candidate: &serde_json::Value, key: &Secret) -> BuiltinFailure {
     let finish = candidate
         .get("finishReason")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("UNKNOWN");
+    let finish = wire::without_key(finish, Some(key));
     let details = serde_json::json!({ "finish_reason": finish });
-    if POLICY_FINISH.contains(&finish) {
+    if POLICY_FINISH.contains(&finish.as_str()) {
         BuiltinFailure::new(
             C_POLICY,
             format!("gemini declined the generation ({finish}) — adjust the prompt"),
@@ -503,16 +505,14 @@ fn no_image_failure(candidate: &serde_json::Value) -> BuiltinFailure {
 
 /// Map a non-2xx envelope (`{error: {code, message, status}}` — live-probed
 /// shape) to the spec error planes.
-fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+fn map_error_status(status: u16, body: &[u8], key: &Secret) -> BuiltinFailure {
+    let envelope = wire::refusal(body, Some(key));
     let error = envelope.get("error").cloned().unwrap_or_default();
-    let message: String = error
+    let said = error
         .get("message")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("no error message")
-        .chars()
-        .take(300)
-        .collect();
+        .unwrap_or("no error message");
+    let message = nika_cap::jq_error_within_bound(said);
     let grpc_status = error
         .get("status")
         .and_then(serde_json::Value::as_str)
@@ -667,7 +667,7 @@ mod tests {
                 revised_prompt: None,
                 seed: None,
             });
-            batch.usage = parse_response(200, &ok_response(&b64))
+            batch.usage = parse_response(200, &ok_response(&b64), &key())
                 .expect("parses")
                 .usage;
             answered_so_far(&args, &batch)
@@ -763,7 +763,7 @@ mod tests {
                 ]
             }
         });
-        let call = parse_response(200, body.to_string().as_bytes()).expect("parses");
+        let call = parse_response(200, body.to_string().as_bytes(), &key()).expect("parses");
         assert_eq!(call.usage.output_image_tokens, Some(1120));
         assert_eq!(call.usage.output_text_tokens, Some(10));
         assert_eq!(call.usage.input_text_tokens, Some(12));
@@ -773,7 +773,7 @@ mod tests {
             "candidates": body["candidates"].clone(),
             "usageMetadata": { "candidatesTokenCount": 1120 }
         });
-        let call = parse_response(200, without.to_string().as_bytes()).expect("parses");
+        let call = parse_response(200, without.to_string().as_bytes(), &key()).expect("parses");
         assert_eq!(call.usage.output_image_tokens, None, "no details, no split");
     }
 

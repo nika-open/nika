@@ -7,6 +7,10 @@
 //! Every contract — codes · defaults · the exactly-one-output law — is
 //! cited from `nika-spec stdlib/builtins-v0.1.md`, never restated.
 
+use jiff::civil::DateTime;
+use jiff::fmt::strtime::{self, BrokenDownTime};
+use jiff::fmt::temporal::Pieces;
+use jiff::tz::{Offset, TimeZone};
 use nika_kernel::io::clock::ClockDyn;
 
 use crate::{Args, BuiltinFailure, BuiltinOutcome, opt_str, req_str};
@@ -64,10 +68,45 @@ pub(crate) fn date<C: ClockDyn>(clock: &C, args: &Args) -> BuiltinOutcome {
     }
 }
 
-fn parse_ts(args: &Args, key: &str) -> Result<jiff::Timestamp, BuiltinFailure> {
-    req_str(args, key, DATE_CODE)?
-        .parse()
-        .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("`{key}:` unparseable: {e}")))
+/// The instant an argument names, as its date and time in UTC.
+///
+/// Not a [`jiff::Timestamp`], whose range stops 26 hours before the end of year 9999:
+/// `9999-12-31T23:59:59Z`, the usual « no end date », has none (#2425). A day of UTC is 24 hours,
+/// so its dates and times count as its instants do.
+fn read_instant(args: &Args, key: &str) -> Result<DateTime, BuiltinFailure> {
+    let text = req_str(args, key, DATE_CODE)?;
+    match text.parse::<jiff::Timestamp>() {
+        Ok(instant) => Ok(Offset::UTC.to_datetime(instant)),
+        Err(e) => late_instant(text)
+            .ok_or_else(|| BuiltinFailure::new(DATE_CODE, format!("`{key}:` unparseable: {e}"))),
+    }
+}
+
+/// The date and time in UTC of an ISO 8601 instant no [`jiff::Timestamp`] holds; `None` for a
+/// text that is no instant, and for one past the end of year 9999 in UTC.
+fn late_instant(text: &str) -> Option<DateTime> {
+    let pieces = Pieces::parse(text).ok()?;
+    let local = DateTime::from_parts(pieces.date(), pieces.time()?);
+    without_offset(local, pieces.to_numeric_offset()?)
+}
+
+/// A date and time at `offset`, in UTC.
+fn without_offset(local: DateTime, offset: Offset) -> Option<DateTime> {
+    let ahead = jiff::SignedDuration::from_secs(offset.seconds().into());
+    local.checked_sub(ahead).ok()
+}
+
+/// A date and time in UTC as the instant it is, `Z` at its end.
+fn instant_text(at: DateTime) -> serde_json::Value {
+    let text = Offset::UTC
+        .to_timestamp(at)
+        .map_or_else(|_| format!("{at}Z"), |instant| instant.to_string());
+    serde_json::Value::String(text)
+}
+
+/// The zone of a call: its `tz:`, UTC without one.
+fn zone_of(args: &Args) -> Result<TimeZone, BuiltinFailure> {
+    opt_str(args, "tz", DATE_CODE)?.map_or(Ok(TimeZone::UTC), bundled_tz)
 }
 
 /// Resolve an IANA zone name from the BUNDLED tzdb (`jiff-tzdb`), never
@@ -81,10 +120,13 @@ fn parse_ts(args: &Args, key: &str) -> Result<jiff::Timestamp, BuiltinFailure> {
 /// `nika:date` host-independent and deterministic: the same workflow on
 /// any machine yields the same offset (the tzdb is frozen at build, re-
 /// vendored each release). Zero system read.
-fn bundled_tz(name: &str) -> Result<jiff::tz::TimeZone, BuiltinFailure> {
+fn bundled_tz(name: &str) -> Result<TimeZone, BuiltinFailure> {
     let (canonical, tzif) = jiff_tzdb::get(name)
         .ok_or_else(|| BuiltinFailure::new(DATE_CODE, format!("unknown `tz:` `{name}`")))?;
-    jiff::tz::TimeZone::tzif(canonical, tzif)
+    if canonical == "UTC" {
+        return Ok(TimeZone::UTC);
+    }
+    TimeZone::tzif(canonical, tzif)
         .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("bad `tz:` `{name}`: {e}")))
 }
 
@@ -97,7 +139,7 @@ fn date_now<C: ClockDyn>(clock: &C, args: &Args) -> BuiltinOutcome {
         None => Ok(serde_json::Value::String(now.to_string())),
         Some(tz) => {
             let zoned = now.to_zoned(bundled_tz(tz)?);
-            let text = jiff::fmt::strtime::format("%Y-%m-%dT%H:%M:%S%.f%:z", &zoned)
+            let text = strtime::format("%Y-%m-%dT%H:%M:%S%.f%:z", &zoned)
                 .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("render failed: {e}")))?;
             Ok(serde_json::Value::String(text))
         }
@@ -111,29 +153,34 @@ fn date_now<C: ClockDyn>(clock: &C, args: &Args) -> BuiltinOutcome {
 /// and rejects weeks/days/months/years. Routing through `Zoned` makes BOTH
 /// clock and calendar units work and is DST-aware (`add 2 weeks` lands on
 /// the civil-correct instant across a DST boundary). The result converts
-/// back to a `Timestamp` for the canonical ISO 8601 (`Z`) output.
+/// back to a `Timestamp` for the canonical ISO 8601 (`Z`) output. In UTC,
+/// the last hours of year 9999, which have no `Timestamp`, are counted on
+/// the date and time themselves (#2425).
 fn date_shift(op: &str, args: &Args) -> BuiltinOutcome {
-    let zoned = date_shift_base_zoned(args)?;
+    let base = read_instant(args, "base")?;
+    let zone = zone_of(args)?;
     let span: jiff::Span = req_str(args, "duration", DATE_CODE)?
         .parse()
         .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("`duration:` unparseable: {e}")))?;
-    let out = if op == "add" {
-        zoned.checked_add(span)
-    } else {
-        zoned.checked_sub(span)
-    }
-    .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("{op} overflow: {e}")))?;
-    Ok(serde_json::Value::String(out.timestamp().to_string()))
-}
-
-/// The `base:` instant zoned for calendar-aware shifting — `tz:` (IANA ·
-/// default UTC), mirroring [`date_format`]'s zone resolution.
-fn date_shift_base_zoned(args: &Args) -> Result<jiff::Zoned, BuiltinFailure> {
-    let ts = parse_ts(args, "base")?;
-    match opt_str(args, "tz", DATE_CODE)? {
-        None => Ok(ts.to_zoned(jiff::tz::TimeZone::UTC)),
-        Some(tz) => Ok(ts.to_zoned(bundled_tz(tz)?)),
-    }
+    let add = op == "add";
+    let in_utc = zone == TimeZone::UTC;
+    let zoned = Offset::UTC.to_timestamp(base).and_then(|instant| {
+        let from = instant.to_zoned(zone);
+        let to = if add {
+            from.checked_add(span)
+        } else {
+            from.checked_sub(span)
+        };
+        to.map(|to| Offset::UTC.to_datetime(to.timestamp()))
+    });
+    zoned
+        .or_else(|e| match (in_utc, add) {
+            (true, true) => base.checked_add(span),
+            (true, false) => base.checked_sub(span),
+            (false, _) => Err(e),
+        })
+        .map(instant_text)
+        .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("{op} overflow: {e}")))
 }
 
 /// `op: format { input, format, tz }` — render an instant through the
@@ -142,15 +189,23 @@ fn date_shift_base_zoned(args: &Args) -> Result<jiff::Zoned, BuiltinFailure> {
 /// silently hardcoded UTC (a Paris-display request got UTC fields with
 /// no error · the ambition-audit #5 fix).
 fn date_format(args: &Args) -> BuiltinOutcome {
-    let ts = parse_ts(args, "input")?;
+    let at = read_instant(args, "input")?;
     let fmt = req_str(args, "format", DATE_CODE)?;
-    let zoned = match opt_str(args, "tz", DATE_CODE)? {
-        None => ts.to_zoned(jiff::tz::TimeZone::UTC),
-        Some(tz) => ts.to_zoned(bundled_tz(tz)?),
+    let zone = zone_of(args)?;
+    let text = match Offset::UTC.to_timestamp(at) {
+        Ok(instant) => strtime::format(fmt, &instant.to_zoned(zone)),
+        Err(_) if zone == TimeZone::UTC => {
+            let mut fields = BrokenDownTime::from(at);
+            fields.set_offset(Some(Offset::UTC));
+            fields.to_string(fmt)
+        }
+        Err(e) => {
+            let why = format!("`input:` is in the last hours of year 9999, read in UTC only: {e}");
+            return Err(BuiltinFailure::new(DATE_CODE, why));
+        }
     };
-    let text = jiff::fmt::strtime::format(fmt, &zoned)
-        .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("`format:` failed: {e}")))?;
-    Ok(serde_json::Value::String(text))
+    text.map(serde_json::Value::String)
+        .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("`format:` failed: {e}")))
 }
 
 /// `op: parse { input, format }` — strftime → ISO 8601 instant. An
@@ -158,24 +213,32 @@ fn date_format(args: &Args) -> BuiltinOutcome {
 fn date_parse(args: &Args) -> BuiltinOutcome {
     let input = req_str(args, "input", DATE_CODE)?;
     let fmt = req_str(args, "format", DATE_CODE)?;
-    let broken = jiff::fmt::strtime::parse(fmt, input)
+    let fields = strtime::parse(fmt, input)
         .map_err(|e| BuiltinFailure::new(DATE_CODE, format!("`parse` failed: {e}")))?;
-    let ts = broken.to_timestamp().or_else(|_| {
-        broken
-            .to_datetime()
-            .and_then(|dt| dt.to_zoned(jiff::tz::TimeZone::UTC))
-            .map(|z| z.timestamp())
-    });
-    let ts =
-        ts.map_err(|e| BuiltinFailure::new(DATE_CODE, format!("parsed fields incomplete: {e}")))?;
-    Ok(serde_json::Value::String(ts.to_string()))
+    if let Ok(instant) = fields.to_timestamp() {
+        return Ok(serde_json::Value::String(instant.to_string()));
+    }
+    let incomplete = |e| BuiltinFailure::new(DATE_CODE, format!("parsed fields incomplete: {e}"));
+    let local = fields.to_datetime().map_err(incomplete)?;
+    // A text that names its zone (`%Q`) is read there, never as UTC.
+    if let Some(name) = fields.iana_time_zone() {
+        let zoned = local.to_zoned(bundled_tz(name)?).map_err(incomplete)?;
+        return Ok(serde_json::Value::String(zoned.timestamp().to_string()));
+    }
+    // An instant in the last hours of year 9999 has no `Timestamp`, and keeps its offset.
+    without_offset(local, fields.offset().unwrap_or(Offset::UTC))
+        .map(instant_text)
+        .ok_or_else(|| {
+            let why = format!("`input:` `{input}` is past the end of year 9999 in UTC");
+            BuiltinFailure::new(DATE_CODE, why)
+        })
 }
 
 /// `op: diff { start, end, unit }` — an integer in `unit:` (seconds
 /// default · negative when `end` precedes `start`).
 fn date_diff(args: &Args) -> BuiltinOutcome {
-    let start = parse_ts(args, "start")?;
-    let end = parse_ts(args, "end")?;
+    let start = read_instant(args, "start")?;
+    let end = read_instant(args, "end")?;
     let dur = end.duration_since(start);
     let unit = opt_str(args, "unit", DATE_CODE)?.unwrap_or("seconds");
     let value = match unit {
@@ -266,6 +329,122 @@ mod tests {
         assert_eq!(diff, serde_json::json!(60));
 
         assert!(date(&clock, &args(serde_json::json!({ "op": "warp" }))).is_err());
+    }
+
+    /// #2425 · `9999-12-31T23:59:59Z`, the usual « no end date », is an instant every op reads.
+    #[test]
+    fn the_end_of_year_9999_is_an_instant() {
+        let clock = nika_kernel_mock::MockClock::new();
+        let run =
+            |call: serde_json::Value| date(&clock, &args(call)).map_err(|f| (f.code, f.message));
+        let end = "9999-12-31T23:59:59Z";
+        for (call, answer) in [
+            (
+                serde_json::json!({
+                    "op": "diff", "start": "2026-12-01T00:00:00Z", "end": end, "unit": "days"
+                }),
+                serde_json::json!(2_912_108),
+            ),
+            (
+                serde_json::json!({
+                    "op": "diff", "start": "9999-12-31T23:59:59.5+02:00", "end": end
+                }),
+                serde_json::json!(7199),
+            ),
+            (
+                serde_json::json!({
+                    "op": "format", "input": end, "format": "%A %d/%m/%Y %H:%M:%S %:z"
+                }),
+                serde_json::json!("Friday 31/12/9999 23:59:59 +00:00"),
+            ),
+            (
+                serde_json::json!({ "op": "format", "input": end, "format": "%F", "tz": "UTC" }),
+                serde_json::json!("9999-12-31"),
+            ),
+            (
+                serde_json::json!({
+                    "op": "parse", "input": "31/12/9999 23:59:59", "format": "%d/%m/%Y %H:%M:%S"
+                }),
+                serde_json::json!(end),
+            ),
+            (
+                serde_json::json!({ "op": "subtract", "base": end, "duration": "P1Y2DT1H" }),
+                serde_json::json!("9998-12-29T22:59:59Z"),
+            ),
+            (
+                serde_json::json!({
+                    "op": "add", "base": "9999-12-01T00:00:00Z", "duration": "P30DT12H"
+                }),
+                serde_json::json!("9999-12-31T12:00:00Z"),
+            ),
+        ] {
+            assert_eq!(run(call.clone()), Ok(answer), "{call}");
+        }
+        for (call, says) in [
+            (
+                serde_json::json!({ "op": "add", "base": end, "duration": "PT1S" }),
+                "add overflow",
+            ),
+            (
+                serde_json::json!({
+                    "op": "diff", "start": end, "end": "9999-12-31T23:59:59-01:00"
+                }),
+                "`end:` unparseable",
+            ),
+            (
+                serde_json::json!({
+                    "op": "format", "input": end, "format": "%F", "tz": "America/New_York"
+                }),
+                "read in UTC only",
+            ),
+        ] {
+            let refused = run(call.clone()).expect_err("refused");
+            assert_eq!(refused.0, DATE_CODE, "{call}");
+            assert!(refused.1.contains(says), "{call}: {refused:?}");
+        }
+    }
+
+    /// #2425 · `op: parse` gave two instants with success that the text does not name: the zone
+    /// it names was read as UTC, and an offset late in year 9999 was dropped.
+    #[test]
+    fn a_parsed_text_keeps_its_zone_and_its_offset() {
+        let clock = nika_kernel_mock::MockClock::new();
+        let parse = |input: &str, format: &str| {
+            date(
+                &clock,
+                &args(serde_json::json!({ "op": "parse", "input": input, "format": format })),
+            )
+        };
+        let zoned = "%d/%m/%Y %H:%M %Q";
+        for (input, format, instant) in [
+            (
+                "28/07/2026 10:30 Europe/Paris",
+                zoned,
+                "2026-07-28T08:30:00Z",
+            ),
+            (
+                "28/02/2026 10:30 Europe/Paris",
+                zoned,
+                "2026-02-28T09:30:00Z",
+            ),
+            ("28/07/2026 10:30 +0200", zoned, "2026-07-28T08:30:00Z"),
+            (
+                "9999-12-30 21:00 -0500",
+                "%Y-%m-%d %H:%M %z",
+                "9999-12-31T02:00:00Z",
+            ),
+        ] {
+            assert_eq!(
+                parse(input, format).expect("read"),
+                serde_json::json!(instant),
+                "{input}"
+            );
+        }
+        let unknown = parse("28/07/2026 10:30 Mars/Olympus", zoned);
+        assert!(
+            matches!(&unknown, Err(f) if f.code == DATE_CODE && f.message.contains("Mars/Olympus")),
+            "{unknown:?}"
+        );
     }
 
     #[test]

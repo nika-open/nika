@@ -1,0 +1,93 @@
+# Recipe · rows of a table, grouped, one document per group. No model: every figure and every
+# sentence is computed from the rows.
+#
+#   text ── rows ──┬─ documents ─┬─ save ×N
+#   now ───────────┘             └─ recap
+#
+# `documents` does the work in one `nika:jq`: it filters the rows, groups them, adds up in cents
+# and builds each text with its path. A value that is not an amount, or a `paid` that is neither
+# blank nor a date, stops the run, nothing written. A model here would cost a call per group and could change a figure.
+#
+# Every run writes its own folder, named by the day and the time. In a folder reused from one run
+# to the next, the document of a group that is gone stays beside the new ones and nothing says so.
+#
+# Adapt: `table` and `permits.fs.read`; in `documents`, the filter (`select`), the group
+# (`group_by`) and the text; `max_items`; `zone`, the person's time zone.
+# Rehearse: nika run workflow.nika --max-cost-usd 0.10 (no model; the files are really written).
+nika: group-documents
+
+const:
+  table: "./in/invoices.csv"
+  out: "./out/group-documents"
+  zone: "Europe/Paris"
+
+permits:
+  tools: ["nika:convert", "nika:date", "nika:jq", "nika:read", "nika:write"]
+  fs:
+    read: ["./in/invoices.csv"]
+    write: ["./out/group-documents/**"]
+
+tasks:
+  text:
+    invoke:
+      tool: "nika:read"
+      args: { path: "${{ const.table }}" }
+
+  now:
+    invoke:
+      tool: "nika:date"
+      args: { op: now, tz: "${{ const.zone }}" }
+
+  rows:
+    with:
+      text: ${{ tasks.text.output }}
+    invoke:
+      tool: "nika:convert"
+      args: { input: "${{ with.text }}", from: csv, to: json }
+
+  documents:
+    with:
+      rows: ${{ tasks.rows.output }}
+      now: ${{ tasks.now.output }}
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: { rows: "${{ with.rows }}", now: "${{ with.now }}", out: "${{ const.out }}" }
+        expression: |
+          def cents: if test("^[0-9]+([.][0-9]{1,2})?$") then tonumber * 100 | round else error("not an amount: \(.)") end;
+          def paid: if .paid | test("^\\s*$") then false elif .paid | test("^\\s*[0-9]{4}-[0-9]{2}-[0-9]{2}\\s*$") then true
+            else error("invoice \(.invoice): paid is « \(.paid) », neither blank nor a date like 2026-12-02") end;
+          def money: tostring | (if length < 3 then ("00" + .)[-3:] else . end) | .[:-2] + "." + .[-2:];
+          def slug: ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-|-$"; "");
+          "\(.out)/\(.now[0:19] | gsub(":"; "") | gsub("T"; "_"))" as $folder
+          | [.rows[] | . + {cents: (.amount | cents), customer: (.customer | trim)} | select(paid | not)]
+          | group_by(.customer) | to_entries
+          | map((.key + 1) as $n | .value
+              | {name: .[0].customer, count: length, total: (map(.cents) | add | money),
+                 lines: (map("- \(.invoice): \(.cents | money)") | join("\n"))}
+              | {name, count, total, path: "\($folder)/\($n)-\(.name | slug).md",
+                 text: "# \(.name)\n\nStill to pay:\n\n\(.lines)\n\nTotal: \(.total)\n"})
+          | {folder: $folder, documents: .,
+             recap: "# \(length) documents\n\n\(map("- \(.name): \(.total) (\(.count) row(s))") | join("\n"))\n"}
+
+  save:
+    with:
+      d: ${{ tasks.documents.output }}
+    for_each:
+      items: ${{ with.d.documents }}
+      max_parallel: 8
+      max_items: 200
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ item.path }}", content: "${{ item.text }}", create_dirs: true }
+
+  recap:
+    with:
+      d: ${{ tasks.documents.output }}
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ with.d.folder }}/recap.md", content: "${{ with.d.recap }}", create_dirs: true }
+
+outputs:
+  folder: ${{ tasks.documents.output.folder }}
+  recap: ${{ tasks.documents.output.recap }}

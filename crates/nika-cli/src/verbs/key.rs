@@ -25,10 +25,11 @@ pub enum KeyAction {
     /// Retire the current public key to the ledger and mint a fresh one
     /// (old journals stay verifiable against the retired pubs).
     Rotate,
-    /// Make dev builds and `nika serve` sign with the key a signed release
-    /// signs with: the keychain pair goes to ~/.nika/keys (0600), the file
-    /// key it replaces is retired (its journals stay verifiable). Run it from
-    /// a signed release, on a terminal.
+    /// Copy the OS keychain's run key to ~/.nika/keys (0600), which `nika
+    /// serve` and the runs that do not open the keychain sign with; the file
+    /// key it replaces is retired (its journals stay verifiable). It needs a
+    /// process that opens the keychain, on a terminal: `nika doctor` says
+    /// whether this copy does.
     Align,
 }
 

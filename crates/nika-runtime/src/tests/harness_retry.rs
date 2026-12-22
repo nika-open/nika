@@ -179,9 +179,10 @@ async fn an_unanswered_identity_probe_is_retried_by_a_plain_retry() {
     );
     assert!(error.transient);
     assert!(
-        error
-            .message
-            .ends_with("version probe `/bin/sh -c exec sleep 600` did not answer in 30s"),
+        error.message.ends_with(
+            "version probe `/bin/sh -c exec sleep 600` did not answer in 30s; \
+             `NIKA_HARNESS_PROBE_SECS` sets this wait, up to 600 seconds"
+        ),
         "{}",
         error.message
     );

@@ -74,6 +74,9 @@ fn yaml_safe_json(token: &str) -> String {
 /// typed declaration), or `None` when its presentation is outside this bounded slice; with
 /// whether it is an indentless block sequence (its `-` at its key's own column).
 fn literal_range(source: &str, path: &[&str]) -> Option<(usize, usize, bool)> {
+    // The source bounds every YAML reader shares hold before the loader
+    // recurses: a source past them has no bounded edit.
+    nika_vocab::source_bounds::check(source).ok()?;
     let options = LoaderOptions::default()
         .error_on_duplicate_keys(true)
         .prevent_coercion(true);

@@ -87,8 +87,8 @@ dropping a read, splitting the job or a gate; do not add a gate on your
 own (the authoring skill's `references/job-anatomy.md`, « Approve once,
 then let it run »).
 
-**8 · Say what a cost cap does to an MCP call.** 0.127.0 ships no MCP price,
-so a cost cap (`--max-cost-usd`, the project's `ceiling:`, a beat's
+**8 · Say what a cost cap does to an MCP call.** The engine ships no
+MCP price, so a cost cap (`--max-cost-usd`, the project's `ceiling:`, a beat's
 `plafond:`) does not count these calls. `nika run` names them before it
 starts (not those of a server granted no network), and a service that bills
 per call bills on top of the cap. Keep the

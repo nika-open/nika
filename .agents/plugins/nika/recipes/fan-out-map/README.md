@@ -8,4 +8,4 @@
 
 **Limits.** `max_parallel` absent means unbounded; a fan over a billed MCP tool is not priced by the engine.
 
-**Evidence.** `nika check --json --native-strict` clean on nika 0.128.0. Rehearsal: passes end to end (3 items, 4 tasks); an empty list skips the fan and some_answered fails, the report is still written. Measured: no live run yet.
+**Evidence.** `nika check --json --native-strict` clean. Rehearsal: passes end to end (3 items, 4 tasks); an empty list skips the fan and some_answered fails, the report is still written. Measured: no live run yet.

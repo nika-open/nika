@@ -22,6 +22,9 @@
 use nika_migrate::{has_bare_exec, has_needs_key, rewrite_needs, wrap_bare_exec};
 use nika_schema::SchemaError;
 
+mod place;
+mod plain_colon;
+
 // Preserve the host's existing report paths; all repair decisions stay in this module.
 pub use nika_display::repair_render::{
     Refusal, Repair, StopNotes, render_refusals, render_stops, summary,
@@ -54,9 +57,10 @@ pub fn judge_round(before: &str, after: &str, attempted: Vec<String>) -> Option<
 /// repair costs one round; this bounds pathological inputs.
 pub const MAX_ROUNDS: usize = 16;
 
-/// One round's DEAD-FORM arm — W1 · W2 · C2 · R5 · D1. `Some(true)` =
+/// One round's PARSE arm — the dead forms (W1 · W2 · C2 · R5 · D1) and a
+/// one-line text YAML reads as a second key. `Some(true)` =
 /// applied (the round restarts — the re-parse is the proof) ·
-/// `Some(false)` = STOP or nothing mechanical · `None` = not dead-form.
+/// `Some(false)` = STOP or nothing mechanical · `None` = no arm for it.
 pub fn apply_dead_form_arm(
     err: &SchemaError,
     source: &mut String,
@@ -145,6 +149,13 @@ pub fn apply_dead_form_arm(
         // 0.102 implicit shell migrates — `shell:` verbatim, or the
         // argv flow form for provably-inert tokens.
         SchemaError::D1StringCommand { .. } => Some(apply_d1_split(source, repairs, stop_notes)),
+        // The PARSE-001 a newcomer meets first (#1608): `prompt: Note: here`.
+        SchemaError::YamlSyntax {
+            span: Some(span), ..
+        } => {
+            let site = usize::try_from(span.start.0).unwrap_or(usize::MAX);
+            Some(plain_colon::apply(source, site, repairs, stop_notes))
+        }
         _ => None,
     }
 }

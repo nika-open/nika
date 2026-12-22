@@ -239,6 +239,11 @@ where
     // ── edit inputs (permit-gated reads · the mirror of the save boundary) ─
     let inputs = read_edit_inputs((fs, read_fs), boundary, &args, emitter).await?;
 
+    // ── the output folder, before the call is paid (a call the engine serves writes no file) ─
+    if args.engine_draw.is_none() {
+        (boundary.enforce_output_folder(fs, &args.output_dir)).await?;
+    }
+
     // ── provider call ────────────────────────────────────────────────────
     let batch = call_provider(http, keys, &args, &inputs, clock, emitter, started).await?;
     let ProviderBatch {

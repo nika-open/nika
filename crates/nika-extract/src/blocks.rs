@@ -25,7 +25,7 @@
 //! constants, never tuned here.
 
 use ego_tree::iter::Edge;
-use scraper::{Html, Node};
+use scraper::Node;
 
 /// Subtrees that never contribute text (same set as `html.rs`).
 const SKIP_TAGS: &[&str] = &["script", "style", "noscript", "template", "select"];
@@ -90,7 +90,7 @@ fn is_content_degenerate(block: Block) -> bool {
 /// depth); `<a>` toggles anchor counting WITHOUT flushing the block;
 /// every other element boundary flushes.
 fn segment(body: &str) -> Vec<(Block, String)> {
-    let doc = Html::parse_document(body);
+    let doc = crate::html::document(body);
     let mut blocks: Vec<(Block, String)> = Vec::new();
     let mut current = Block::default();
     let mut text = String::new();

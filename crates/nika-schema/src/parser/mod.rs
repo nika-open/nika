@@ -103,8 +103,8 @@ pub fn parse(yaml: &str, file_id: FileId, mode: ParseMode) -> Result<RawWorkflow
     let (yaml, origin) = strip_bom(yaml);
     // Pre-parse resource guards (the untrusted-input bounds — see the
     // security note on `CharToByte::new`). marked-yaml allocates the
-    // whole node tree up-front and its block parser recurses per
-    // indentation level, so BOTH bounds must precede it.
+    // whole node tree up-front and its loader recurses per nesting
+    // level, so every bound must precede it.
     check_source_bounds(yaml)?;
 
     // Char-to-byte translation table: marked-yaml reports character
@@ -255,31 +255,6 @@ fn load_error_to_schema(
 /// (`env:` · `secrets:` · `with:` · `output:` blocks).
 pub(super) type SpannedEntries<T> = Vec<(Spanned<String>, Spanned<T>)>;
 
-/// Maximum workflow source size — 4 MiB. marked-yaml allocates the
-/// whole node tree up-front, so this bounds parse-time memory. A
-/// hand-written workflow (even with inline JSON Schemas and long
-/// prompts) is kilobytes; 4 MiB is a memory-safety bound, not a policy
-/// limit — far above any real file, loud below the `u32::MAX` span
-/// ceiling (which stays a separate span-correctness guard).
-const MAX_SOURCE_BYTES: usize = 4 * 1024 * 1024;
-
-/// Maximum leading-space indentation accepted per line — ~512 block
-/// nesting levels at 2 spaces/level, a 4–6× margin under the empirical
-/// marked-yaml stack-overflow point (~3000 levels / 8 MB stack) and
-/// generous for real files (block-scalar CONTENT with >1 KB of leading
-/// spaces is not a workflow).
-const MAX_INDENT_BYTES: usize = 1024;
-
-/// Maximum COMPACT block nesting per line: the leading run of block
-/// indicators (`- ` a sequence entry, `? ` an explicit key, `: ` its
-/// value) opens one YAML level EACH with ZERO leading spaces, so the
-/// indent guard above never counts them, and the loader (yaml-rust2's
-/// `Parser::load`) recurses one frame per level. 512 levels mirrors the
-/// indent budget with a 4×+ margin under the empirical stack limit
-/// (~3000 levels / 8 MB stack); a real workflow never chains these
-/// indicators on one line.
-const MAX_COMPACT_BLOCK_RUN: usize = 512;
-
 /// The dead envelope forms — W1 « the map » (a stray top-level
 /// `description:`) + C2 « the E-split » (the pre-C2 `vars:`/`env:`
 /// fields) — each refused with its SPECIFIC classification teaching
@@ -312,36 +287,6 @@ fn refuse_dead_envelope_forms(
     Ok(())
 }
 
-/// Count the leading run of compact block indicators — `- `, `? ` or
-/// `: ` (the indicator + at least one space or tab) repeated, in any
-/// mix, after any leading spaces and tabs. Each is one nesting level in
-/// YAML's compact form; an indicator at EOL opens a level too, so it
-/// counts as the final one. An indicator glued to text (`-1`, `?x`,
-/// `:x`) is a plain scalar and ends the run.
-fn compact_block_run(rest: &str) -> usize {
-    let blank = |b: &u8| matches!(b, b' ' | b'\t');
-    let mut n = 0;
-    let mut b = rest.trim_start_matches([' ', '\t']).as_bytes();
-    loop {
-        if !matches!(b.first(), Some(b'-' | b'?' | b':')) {
-            return n;
-        }
-        match b.get(1) {
-            Some(next) if blank(next) => {
-                n += 1;
-                // skip the indicator + all following blanks to the next one
-                b = &b[1..];
-                while b.first().is_some_and(blank) {
-                    b = &b[1..];
-                }
-            }
-            // An indicator at end of line — the last level.
-            None => return n + 1,
-            _ => return n,
-        }
-    }
-}
-
 /// The de-commented editor modeline (the copy-fidelity class · #323): an
 /// early line reading `$schema=…` or `yaml-language-server: …` WITHOUT its
 /// `#` prefix. Only consulted when the document already failed to parse —
@@ -351,8 +296,9 @@ fn compact_block_run(rest: &str) -> usize {
 fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Option<(Span, u32)> {
     let origin = char_to_byte.spanned(0);
     for (i, (start, line)) in position::yaml_lines(yaml).take(8).enumerate() {
-        // Head-of-file offsets: bounded by 8 lines of a MAX_SOURCE_BYTES
-        // (4 MiB) document — u32 holds by construction.
+        // Head-of-file offsets: bounded by 8 lines of a document under
+        // `source_bounds::MAX_SOURCE_BYTES` (4 MiB) — u32 holds by
+        // construction.
         let offset = origin + u32::try_from(start).ok()?;
         let len = u32::try_from(line.len()).ok()?;
         let trimmed = line.trim_start();
@@ -370,53 +316,17 @@ fn broken_modeline(yaml: &str, file: FileId, char_to_byte: &CharToByte) -> Optio
     None
 }
 
-/// The pre-parse resource guards — byte size, indentation depth and the
-/// compact block run of each line, all LOUD and all before the YAML
-/// loader allocates/recurses. One O(n) pass over the lines the reader
-/// scans.
+/// The pre-parse resource guards — byte size, then each line's
+/// indentation and compact block run, then the whole document's nesting,
+/// all LOUD and all before the YAML loader allocates/recurses. Every YAML
+/// reader of the engine passes the same door
+/// ([`nika_vocab::source_bounds`]); here a refusal is a YAML syntax error
+/// carrying the bound's own message.
 fn check_source_bounds(source: &str) -> Result<(), SchemaError> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(SchemaError::YamlSyntax {
-            message: format!(
-                "workflow source is {} bytes (max {MAX_SOURCE_BYTES}) — \
-                 rejected (memory-safety bound)",
-                source.len()
-            ),
-            span: None,
-        });
-    }
-    // The lines the reader scans: a lone `\r` ends a line for it as `\n`
-    // and `\r\n` do, so the bounds split there too.
-    for (line_no, (_, line)) in position::yaml_lines(source).enumerate() {
-        let indent = line.bytes().take_while(|&b| b == b' ').count();
-        if indent > MAX_INDENT_BYTES {
-            return Err(SchemaError::YamlSyntax {
-                message: format!(
-                    "line {} is indented {indent} spaces (max {MAX_INDENT_BYTES}) — \
-                     nesting this deep is rejected (stack-safety bound)",
-                    line_no + 1
-                ),
-                span: None,
-            });
-        }
-        // Compact block depth: a leading run of `- `, `? ` and `: `
-        // indicators nests one level EACH with no indentation, so the
-        // indent guard misses it. Count the run after leading blanks and
-        // cap it before the loader recurses.
-        let levels = compact_block_run(&line[indent..]);
-        if levels > MAX_COMPACT_BLOCK_RUN {
-            return Err(SchemaError::YamlSyntax {
-                message: format!(
-                    "line {} opens {levels} compact block levels (`- `, `? ` or \
-                     `: `, max {MAX_COMPACT_BLOCK_RUN}) — nesting this deep is \
-                     rejected (stack-safety bound)",
-                    line_no + 1
-                ),
-                span: None,
-            });
-        }
-    }
-    Ok(())
+    nika_vocab::source_bounds::check(source).map_err(|breach| SchemaError::YamlSyntax {
+        message: breach.message().to_owned(),
+        span: None,
+    })
 }
 
 /// Per-parse context threaded through the submodules.
@@ -776,6 +686,7 @@ pub(super) fn validate_task_id(id: &Spanned<String>) -> Result<(), SchemaError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nika_vocab::source_bounds::{MAX_COMPACT_BLOCK_RUN, MAX_INDENT_BYTES, MAX_SOURCE_BYTES};
 
     fn fid() -> FileId {
         FileId::new(0)
@@ -1335,7 +1246,9 @@ tasks:
     //
     // These exercise the pre-parse guard DIRECTLY (the test module sees it
     // via `use super::*`), so the byte/indent boundary math is exact —
-    // no YAML-envelope overhead muddies the count. They pin every `>`/`>=`
+    // no YAML-envelope overhead muddies the count. The guards live in
+    // `nika_vocab::source_bounds`, shared by every YAML reader; these pin
+    // them end to end through the parser's own refusal. They pin every `>`/`>=`
     // boundary and the `MAX_SOURCE_BYTES = 4 * 1024 * 1024` arithmetic so a
     // flipped operator or a `*`→`+` arithmetic mutation flips an
     // accept/reject and FAILS here.
@@ -1460,37 +1373,6 @@ tasks:
     }
 
     #[test]
-    fn compact_block_run_counts_only_leading_indicators() {
-        // A `-` inside a value (`key: a-b`) or a lone list item (`- one`)
-        // is not a nesting run — the cap must not false-fire on real YAML.
-        assert_eq!(super::compact_block_run("- one"), 1);
-        assert_eq!(super::compact_block_run("key: a-b-c"), 0);
-        assert_eq!(super::compact_block_run("- - - x"), 3);
-        assert_eq!(super::compact_block_run("-"), 1); // dash at EOL is a level
-        assert_eq!(super::compact_block_run(""), 0);
-        // An explicit key, its value, and any mix with entries count too.
-        assert_eq!(super::compact_block_run("? a"), 1);
-        assert_eq!(super::compact_block_run(": b"), 1);
-        assert_eq!(super::compact_block_run("- ? : - x"), 4);
-        assert_eq!(super::compact_block_run("?"), 1);
-        assert_eq!(super::compact_block_run("- key: value"), 1);
-        // An indicator glued to text is a plain scalar, never a level.
-        assert_eq!(super::compact_block_run("-1"), 0);
-        assert_eq!(super::compact_block_run("?x"), 0);
-        assert_eq!(super::compact_block_run(":x"), 0);
-        assert_eq!(super::compact_block_run("- ?x"), 1);
-        // A tab separates indicators as a space does, and leading blanks
-        // (spaces or tabs) come before the run, never inside its count.
-        assert_eq!(super::compact_block_run("-\t? - x"), 3);
-        assert_eq!(super::compact_block_run("- \t? x"), 2);
-        assert_eq!(super::compact_block_run("\t- - x"), 2);
-        assert_eq!(super::compact_block_run(" \t ? x"), 1);
-        assert_eq!(super::compact_block_run("\tkey: - x"), 0);
-        // A normal short workflow list never trips it.
-        check_source_bounds("tasks:\n  a:\n  b:\n").expect("a real 2-item list is fine");
-    }
-
-    #[test]
     fn indent_at_exactly_max_is_accepted() {
         // `indent > MAX_INDENT_BYTES` boundary (parser:188), accept side.
         // A line indented EXACTLY MAX_INDENT_BYTES spaces passes. This is
@@ -1544,6 +1426,7 @@ tasks:
         // that collapsed to 0 via arithmetic mutation would fail here).
         check_source_bounds("").expect("empty source passes");
         check_source_bounds("nika: w\n").expect("a normal file passes");
+        check_source_bounds("tasks:\n  a:\n  b:\n").expect("a real 2-item list is fine");
         check_source_bounds(&format!("{}k: v", " ".repeat(MAX_INDENT_BYTES - 1)))
             .expect("just under the indent cap passes");
     }

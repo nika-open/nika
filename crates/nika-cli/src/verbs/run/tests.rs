@@ -781,6 +781,7 @@ fn clean_gate_renders_the_report_that_refused_without_rechecking_files() {
         true,
         plain_theme(),
         (false, None, None),
+        false,
     );
     assert!(matches!(result, Err(code) if code == exit::FILE));
 }
@@ -867,6 +868,31 @@ fn a_changed_guarded_file_is_an_operator_fix() {
     assert_eq!(error.code, "NIKA-1713");
     assert_eq!(error.message, format!("NIKA-1713 · {detail}"));
     assert_eq!(error.task, None);
+}
+
+/// A project file above the run that does not read is the person's file to fix: the error's own
+/// text and the ENVIRONMENT exit, never the contract-breach envelope, and the outcome keeps its
+/// codes. The refusal beside it under the same code keeps the envelope.
+#[test]
+fn a_project_file_that_does_not_read_is_an_operator_fix() {
+    let refused = super::RuntimeError::ProjectFileUnread {
+        detail: "the project file `/p/nika.yaml` above this run cannot be read (line 2 · x)"
+            .to_owned(),
+    };
+    let said = refused.to_string();
+    assert!(super::operator_can_fix(&refused), "{said}");
+    let (code, outcome) = super::map_run_result(Err(refused), || None);
+    assert_eq!(code, exit::ENV);
+    let error = outcome
+        .settlement
+        .error
+        .expect("the refusal names its error");
+    assert_eq!(error.message, said);
+    assert!(!super::operator_can_fix(
+        &super::RuntimeError::CredentialStoreReached {
+            detail: String::new(),
+        }
+    ));
 }
 
 /// One exit for NIKA-1713 on both paths: a run whose terminal frame refused it

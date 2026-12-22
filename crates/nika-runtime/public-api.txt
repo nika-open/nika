@@ -1,12 +1,15 @@
 pub mod nika_runtime
+pub use nika_runtime::AnswerUnused
 pub use nika_runtime::CreatedFile
 pub use nika_runtime::DataflowError
 pub use nika_runtime::DeterministicStamper
 pub use nika_runtime::EngineIdentity
 pub use nika_runtime::EventSink
 pub use nika_runtime::InputOrigin
+pub use nika_runtime::KnownValues
 pub use nika_runtime::MACHINE_PROTOCOL_VERSION
 pub use nika_runtime::MACHINE_SNAPSHOT_FORMAT_VERSION
+pub use nika_runtime::MAX_KNOWN_BYTES
 pub use nika_runtime::McpConnection
 pub use nika_runtime::McpPlane
 pub use nika_runtime::McpPrice
@@ -14,8 +17,14 @@ pub use nika_runtime::McpReading
 pub use nika_runtime::McpRunScope
 pub use nika_runtime::McpTransport
 pub use nika_runtime::McpUnread
+pub use nika_runtime::MissedSlots
+pub use nika_runtime::ModelSteps
 pub use nika_runtime::NoSecrets
+pub use nika_runtime::RunFacts
 pub use nika_runtime::RuntimeError
+pub use nika_runtime::SampleBook
+pub use nika_runtime::SampleRefusal
+pub use nika_runtime::ScheduledForSource
 pub use nika_runtime::SecretResolveError
 pub use nika_runtime::Stamper
 pub use nika_runtime::SystemStamper
@@ -23,6 +32,8 @@ pub use nika_runtime::TaskErrorRecord
 pub use nika_runtime::TaskRecord
 pub use nika_runtime::TaskStatus
 pub use nika_runtime::TerminalCause
+pub use nika_runtime::UNUSED_ANSWERS_FIELD
+pub use nika_runtime::UnusedSample
 pub use nika_runtime::ValueBound
 pub use nika_runtime::VecSink
 pub use nika_runtime::WorkflowSecretResolver
@@ -39,384 +50,21 @@ pub use nika_runtime::sandbox_select
 pub use nika_runtime::scope_to_task
 pub use nika_runtime::source_is_runtime_resolvable
 pub mod nika_runtime::approval
+pub use nika_runtime::approval::APPROVAL_CODE
+pub use nika_runtime::approval::APPROVAL_MAX_TICKETS_PER_RUN
+pub use nika_runtime::approval::APPROVAL_TTL_SECONDS
+pub use nika_runtime::approval::ApprovalDecision
+pub use nika_runtime::approval::ApprovalTicket
+pub use nika_runtime::approval::PausedApproval
+pub use nika_runtime::approval::Released
 pub mod nika_runtime::approval::standing
-#[non_exhaustive] pub enum nika_runtime::approval::standing::StandingAdmission
-#[non_exhaustive] pub nika_runtime::approval::standing::StandingAdmission::Bound
-pub nika_runtime::approval::standing::StandingAdmission::Bound::env: alloc::vec::Vec<alloc::string::String>
-pub nika_runtime::approval::standing::StandingAdmission::Bound::inventory: alloc::string::String
-pub nika_runtime::approval::standing::StandingAdmission::Bound::workflow: alloc::string::String
-pub nika_runtime::approval::standing::StandingAdmission::Bound::world: alloc::string::String
-pub nika_runtime::approval::standing::StandingAdmission::Unavailable(alloc::string::String)
-impl nika_runtime::approval::standing::StandingAdmission
-pub fn nika_runtime::approval::standing::StandingAdmission::bound(world: impl core::convert::Into<alloc::string::String>, inventory: impl core::convert::Into<alloc::string::String>, workflow: impl core::convert::Into<alloc::string::String>) -> Self
-pub fn nika_runtime::approval::standing::StandingAdmission::unavailable(why: impl core::convert::Into<alloc::string::String>) -> Self
-pub fn nika_runtime::approval::standing::StandingAdmission::with_env(self, names: alloc::vec::Vec<alloc::string::String>) -> Self
-impl core::clone::Clone for nika_runtime::approval::standing::StandingAdmission
-pub fn nika_runtime::approval::standing::StandingAdmission::clone(&self) -> nika_runtime::approval::standing::StandingAdmission
-impl core::cmp::Eq for nika_runtime::approval::standing::StandingAdmission
-impl core::cmp::PartialEq for nika_runtime::approval::standing::StandingAdmission
-pub fn nika_runtime::approval::standing::StandingAdmission::eq(&self, other: &nika_runtime::approval::standing::StandingAdmission) -> bool
-impl core::fmt::Debug for nika_runtime::approval::standing::StandingAdmission
-pub fn nika_runtime::approval::standing::StandingAdmission::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::approval::standing::StandingAdmission
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::standing::StandingAdmission
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::standing::StandingAdmission where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::standing::StandingAdmission where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::From<T>
-pub fn nika_runtime::approval::standing::StandingAdmission::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::Into<T>
-pub type nika_runtime::approval::standing::StandingAdmission::Error = core::convert::Infallible
-pub fn nika_runtime::approval::standing::StandingAdmission::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::standing::StandingAdmission where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::standing::StandingAdmission::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::standing::StandingAdmission::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
-pub type nika_runtime::approval::standing::StandingAdmission::Owned = T
-pub fn nika_runtime::approval::standing::StandingAdmission::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::standing::StandingAdmission::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::standing::StandingAdmission where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::standing::StandingAdmission::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::standing::StandingAdmission
-pub fn nika_runtime::approval::standing::StandingAdmission::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::standing::StandingAdmission where T: core::clone::Clone
-pub fn nika_runtime::approval::standing::StandingAdmission::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::standing::StandingAdmission where T: 'static
-pub fn nika_runtime::approval::standing::StandingAdmission::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::standing::StandingAdmission where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingAdmission::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::standing::StandingAdmission::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::standing::StandingAdmission
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing::StandingAdmission
-impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingAdmission
-pub type nika_runtime::approval::standing::StandingAdmission::Output = T
-#[non_exhaustive] pub struct nika_runtime::approval::standing::StandingConsent
-impl nika_runtime::approval::standing::StandingConsent
-pub fn nika_runtime::approval::standing::StandingConsent::new(lookup: nika_runtime::approval::standing::StandingLookup) -> Self
-impl core::clone::Clone for nika_runtime::approval::standing::StandingConsent
-pub fn nika_runtime::approval::standing::StandingConsent::clone(&self) -> nika_runtime::approval::standing::StandingConsent
-impl core::fmt::Debug for nika_runtime::approval::standing::StandingConsent
-pub fn nika_runtime::approval::standing::StandingConsent::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::standing::StandingConsent
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::standing::StandingConsent where U: core::convert::From<T>
-pub fn nika_runtime::approval::standing::StandingConsent::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::standing::StandingConsent where U: core::convert::Into<T>
-pub type nika_runtime::approval::standing::StandingConsent::Error = core::convert::Infallible
-pub fn nika_runtime::approval::standing::StandingConsent::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::standing::StandingConsent where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::standing::StandingConsent::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::standing::StandingConsent::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::standing::StandingConsent where T: core::clone::Clone
-pub type nika_runtime::approval::standing::StandingConsent::Owned = T
-pub fn nika_runtime::approval::standing::StandingConsent::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::standing::StandingConsent::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::standing::StandingConsent where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingConsent::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::standing::StandingConsent where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingConsent::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::standing::StandingConsent where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingConsent::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::standing::StandingConsent where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::standing::StandingConsent::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::standing::StandingConsent
-pub fn nika_runtime::approval::standing::StandingConsent::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::standing::StandingConsent where T: core::clone::Clone
-pub fn nika_runtime::approval::standing::StandingConsent::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::standing::StandingConsent where T: 'static
-pub fn nika_runtime::approval::standing::StandingConsent::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::standing::StandingConsent where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingConsent::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::standing::StandingConsent::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::standing::StandingConsent
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing::StandingConsent
-impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingConsent
-pub type nika_runtime::approval::standing::StandingConsent::Output = T
-#[non_exhaustive] pub struct nika_runtime::approval::standing::StandingHit
-pub nika_runtime::approval::standing::StandingHit::effect_level: alloc::string::String
-pub nika_runtime::approval::standing::StandingHit::expires_in_seconds: core::option::Option<u64>
-pub nika_runtime::approval::standing::StandingHit::record: alloc::string::String
-pub nika_runtime::approval::standing::StandingHit::runs: core::option::Option<(u32, u32)>
-pub nika_runtime::approval::standing::StandingHit::started_by: alloc::string::String
-pub nika_runtime::approval::standing::StandingHit::world_hash: alloc::string::String
-impl nika_runtime::approval::standing::StandingHit
-pub fn nika_runtime::approval::standing::StandingHit::new(record: impl core::convert::Into<alloc::string::String>, world_hash: impl core::convert::Into<alloc::string::String>, expires_in_seconds: core::option::Option<u64>, effect_level: impl core::convert::Into<alloc::string::String>) -> Self
-pub fn nika_runtime::approval::standing::StandingHit::with_runs(self, used: u32, limit: u32) -> Self
-pub fn nika_runtime::approval::standing::StandingHit::with_started_by(self, who: &str) -> Self
-impl core::clone::Clone for nika_runtime::approval::standing::StandingHit
-pub fn nika_runtime::approval::standing::StandingHit::clone(&self) -> nika_runtime::approval::standing::StandingHit
-impl core::cmp::Eq for nika_runtime::approval::standing::StandingHit
-impl core::cmp::PartialEq for nika_runtime::approval::standing::StandingHit
-pub fn nika_runtime::approval::standing::StandingHit::eq(&self, other: &nika_runtime::approval::standing::StandingHit) -> bool
-impl core::fmt::Debug for nika_runtime::approval::standing::StandingHit
-pub fn nika_runtime::approval::standing::StandingHit::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::approval::standing::StandingHit
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::standing::StandingHit
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::standing::StandingHit where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::standing::StandingHit where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::standing::StandingHit where U: core::convert::From<T>
-pub fn nika_runtime::approval::standing::StandingHit::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::standing::StandingHit where U: core::convert::Into<T>
-pub type nika_runtime::approval::standing::StandingHit::Error = core::convert::Infallible
-pub fn nika_runtime::approval::standing::StandingHit::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::standing::StandingHit where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::standing::StandingHit::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::standing::StandingHit::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::standing::StandingHit where T: core::clone::Clone
-pub type nika_runtime::approval::standing::StandingHit::Owned = T
-pub fn nika_runtime::approval::standing::StandingHit::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::standing::StandingHit::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::standing::StandingHit where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::standing::StandingHit where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::standing::StandingHit where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::standing::StandingHit where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::standing::StandingHit::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::standing::StandingHit
-pub fn nika_runtime::approval::standing::StandingHit::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::standing::StandingHit where T: core::clone::Clone
-pub fn nika_runtime::approval::standing::StandingHit::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::standing::StandingHit where T: 'static
-pub fn nika_runtime::approval::standing::StandingHit::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::standing::StandingHit where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingHit::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::standing::StandingHit::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::standing::StandingHit
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing::StandingHit
-impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingHit
-pub type nika_runtime::approval::standing::StandingHit::Output = T
-#[non_exhaustive] pub struct nika_runtime::approval::standing::StandingQuery
-pub nika_runtime::approval::standing::StandingQuery::shown_hash: alloc::string::String
-pub nika_runtime::approval::standing::StandingQuery::step: alloc::string::String
-impl nika_runtime::approval::standing::StandingQuery
-pub fn nika_runtime::approval::standing::StandingQuery::new(step: impl core::convert::Into<alloc::string::String>, shown_hash: impl core::convert::Into<alloc::string::String>) -> Self
-impl core::clone::Clone for nika_runtime::approval::standing::StandingQuery
-pub fn nika_runtime::approval::standing::StandingQuery::clone(&self) -> nika_runtime::approval::standing::StandingQuery
-impl core::cmp::Eq for nika_runtime::approval::standing::StandingQuery
-impl core::cmp::PartialEq for nika_runtime::approval::standing::StandingQuery
-pub fn nika_runtime::approval::standing::StandingQuery::eq(&self, other: &nika_runtime::approval::standing::StandingQuery) -> bool
-impl core::fmt::Debug for nika_runtime::approval::standing::StandingQuery
-pub fn nika_runtime::approval::standing::StandingQuery::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::approval::standing::StandingQuery
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::standing::StandingQuery
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::standing::StandingQuery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::standing::StandingQuery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::standing::StandingQuery where U: core::convert::From<T>
-pub fn nika_runtime::approval::standing::StandingQuery::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::standing::StandingQuery where U: core::convert::Into<T>
-pub type nika_runtime::approval::standing::StandingQuery::Error = core::convert::Infallible
-pub fn nika_runtime::approval::standing::StandingQuery::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::standing::StandingQuery where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::standing::StandingQuery::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::standing::StandingQuery::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::standing::StandingQuery where T: core::clone::Clone
-pub type nika_runtime::approval::standing::StandingQuery::Owned = T
-pub fn nika_runtime::approval::standing::StandingQuery::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::standing::StandingQuery::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::standing::StandingQuery where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::standing::StandingQuery where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::standing::StandingQuery where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::standing::StandingQuery where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::standing::StandingQuery::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::standing::StandingQuery
-pub fn nika_runtime::approval::standing::StandingQuery::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::standing::StandingQuery where T: core::clone::Clone
-pub fn nika_runtime::approval::standing::StandingQuery::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::standing::StandingQuery where T: 'static
-pub fn nika_runtime::approval::standing::StandingQuery::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::standing::StandingQuery where T: ?core::marker::Sized
-pub fn nika_runtime::approval::standing::StandingQuery::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::standing::StandingQuery::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::standing::StandingQuery
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::standing::StandingQuery
-impl<T> typenum::type_operators::Same for nika_runtime::approval::standing::StandingQuery
-pub type nika_runtime::approval::standing::StandingQuery::Output = T
-pub const nika_runtime::approval::standing::SOURCE: &str
+pub use nika_runtime::approval::standing::SOURCE
+pub use nika_runtime::approval::standing::StandingAdmission
+pub use nika_runtime::approval::standing::StandingConsent
+pub use nika_runtime::approval::standing::StandingHit
+pub use nika_runtime::approval::standing::StandingLookup
+pub use nika_runtime::approval::standing::StandingQuery
 pub fn nika_runtime::approval::standing::has_standing_gate(wf: &nika_schema::raw::workflow::RawWorkflow) -> bool
-pub type nika_runtime::approval::standing::StandingLookup = alloc::sync::Arc<(dyn core::ops::function::Fn(&nika_runtime::approval::standing::StandingQuery) -> core::option::Option<nika_runtime::approval::standing::StandingHit> + core::marker::Send + core::marker::Sync)>
-#[non_exhaustive] pub enum nika_runtime::approval::ApprovalDecision
-pub nika_runtime::approval::ApprovalDecision::Allow
-pub nika_runtime::approval::ApprovalDecision::Dedup
-pub nika_runtime::approval::ApprovalDecision::Deny
-pub nika_runtime::approval::ApprovalDecision::Pending
-impl nika_runtime::approval::ApprovalDecision
-pub const fn nika_runtime::approval::ApprovalDecision::as_str(self) -> &'static str
-impl core::clone::Clone for nika_runtime::approval::ApprovalDecision
-pub fn nika_runtime::approval::ApprovalDecision::clone(&self) -> nika_runtime::approval::ApprovalDecision
-impl core::cmp::Eq for nika_runtime::approval::ApprovalDecision
-impl core::cmp::PartialEq for nika_runtime::approval::ApprovalDecision
-pub fn nika_runtime::approval::ApprovalDecision::eq(&self, other: &nika_runtime::approval::ApprovalDecision) -> bool
-impl core::fmt::Debug for nika_runtime::approval::ApprovalDecision
-pub fn nika_runtime::approval::ApprovalDecision::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_runtime::approval::ApprovalDecision
-impl core::marker::StructuralPartialEq for nika_runtime::approval::ApprovalDecision
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::ApprovalDecision
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::ApprovalDecision where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::ApprovalDecision where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::ApprovalDecision where U: core::convert::From<T>
-pub fn nika_runtime::approval::ApprovalDecision::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::ApprovalDecision where U: core::convert::Into<T>
-pub type nika_runtime::approval::ApprovalDecision::Error = core::convert::Infallible
-pub fn nika_runtime::approval::ApprovalDecision::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::ApprovalDecision where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::ApprovalDecision::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::ApprovalDecision::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::ApprovalDecision where T: core::clone::Clone
-pub type nika_runtime::approval::ApprovalDecision::Owned = T
-pub fn nika_runtime::approval::ApprovalDecision::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::ApprovalDecision::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::ApprovalDecision where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::ApprovalDecision where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::ApprovalDecision where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::ApprovalDecision where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::ApprovalDecision::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::ApprovalDecision
-pub fn nika_runtime::approval::ApprovalDecision::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::ApprovalDecision where T: core::clone::Clone
-pub fn nika_runtime::approval::ApprovalDecision::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::ApprovalDecision where T: 'static
-pub fn nika_runtime::approval::ApprovalDecision::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_runtime::approval::ApprovalDecision where T: core::marker::Copy
-pub fn nika_runtime::approval::ApprovalDecision::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::ApprovalDecision where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalDecision::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::ApprovalDecision::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::ApprovalDecision
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::ApprovalDecision
-impl<T> typenum::type_operators::Same for nika_runtime::approval::ApprovalDecision
-pub type nika_runtime::approval::ApprovalDecision::Output = T
-#[non_exhaustive] pub struct nika_runtime::approval::ApprovalTicket
-pub nika_runtime::approval::ApprovalTicket::content_hash: alloc::string::String
-pub nika_runtime::approval::ApprovalTicket::decision: nika_runtime::approval::ApprovalDecision
-pub nika_runtime::approval::ApprovalTicket::minted_at_ms: i64
-pub nika_runtime::approval::ApprovalTicket::run_nonce: alloc::string::String
-pub nika_runtime::approval::ApprovalTicket::step: alloc::string::String
-pub nika_runtime::approval::ApprovalTicket::ttl_seconds: u32
-impl nika_runtime::approval::ApprovalTicket
-pub fn nika_runtime::approval::ApprovalTicket::digest(&self) -> core::option::Option<alloc::string::String>
-pub fn nika_runtime::approval::ApprovalTicket::is_expired(&self, now_ms: i64) -> bool
-pub fn nika_runtime::approval::ApprovalTicket::new(content_hash: alloc::string::String, run_nonce: alloc::string::String, step: alloc::string::String, minted_at_ms: i64, ttl_seconds: u32) -> Self
-pub fn nika_runtime::approval::ApprovalTicket::ttl_remaining_seconds(&self, now_ms: i64) -> i64
-impl core::clone::Clone for nika_runtime::approval::ApprovalTicket
-pub fn nika_runtime::approval::ApprovalTicket::clone(&self) -> nika_runtime::approval::ApprovalTicket
-impl core::cmp::Eq for nika_runtime::approval::ApprovalTicket
-impl core::cmp::PartialEq for nika_runtime::approval::ApprovalTicket
-pub fn nika_runtime::approval::ApprovalTicket::eq(&self, other: &nika_runtime::approval::ApprovalTicket) -> bool
-impl core::fmt::Debug for nika_runtime::approval::ApprovalTicket
-pub fn nika_runtime::approval::ApprovalTicket::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::approval::ApprovalTicket
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::ApprovalTicket
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::ApprovalTicket where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::ApprovalTicket where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::ApprovalTicket where U: core::convert::From<T>
-pub fn nika_runtime::approval::ApprovalTicket::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::ApprovalTicket where U: core::convert::Into<T>
-pub type nika_runtime::approval::ApprovalTicket::Error = core::convert::Infallible
-pub fn nika_runtime::approval::ApprovalTicket::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::ApprovalTicket where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::ApprovalTicket::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::ApprovalTicket::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::ApprovalTicket where T: core::clone::Clone
-pub type nika_runtime::approval::ApprovalTicket::Owned = T
-pub fn nika_runtime::approval::ApprovalTicket::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::ApprovalTicket::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::ApprovalTicket where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::ApprovalTicket where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::ApprovalTicket where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::ApprovalTicket where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::ApprovalTicket::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::ApprovalTicket
-pub fn nika_runtime::approval::ApprovalTicket::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::ApprovalTicket where T: core::clone::Clone
-pub fn nika_runtime::approval::ApprovalTicket::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::ApprovalTicket where T: 'static
-pub fn nika_runtime::approval::ApprovalTicket::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::ApprovalTicket where T: ?core::marker::Sized
-pub fn nika_runtime::approval::ApprovalTicket::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::ApprovalTicket::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::ApprovalTicket
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::ApprovalTicket
-impl<T> typenum::type_operators::Same for nika_runtime::approval::ApprovalTicket
-pub type nika_runtime::approval::ApprovalTicket::Output = T
-#[non_exhaustive] pub struct nika_runtime::approval::PausedApproval
-pub nika_runtime::approval::PausedApproval::ticket: nika_runtime::approval::ApprovalTicket
-pub nika_runtime::approval::PausedApproval::trace_nonce: alloc::string::String
-impl nika_runtime::approval::PausedApproval
-pub fn nika_runtime::approval::PausedApproval::new(ticket: nika_runtime::approval::ApprovalTicket, trace_nonce: alloc::string::String) -> Self
-pub fn nika_runtime::approval::PausedApproval::with_durable_claim_root(self, root: &std::path::Path) -> core::io::error::Result<Self>
-impl core::clone::Clone for nika_runtime::approval::PausedApproval
-pub fn nika_runtime::approval::PausedApproval::clone(&self) -> nika_runtime::approval::PausedApproval
-impl core::cmp::Eq for nika_runtime::approval::PausedApproval
-impl core::cmp::PartialEq for nika_runtime::approval::PausedApproval
-pub fn nika_runtime::approval::PausedApproval::eq(&self, other: &Self) -> bool
-impl core::fmt::Debug for nika_runtime::approval::PausedApproval
-pub fn nika_runtime::approval::PausedApproval::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_runtime::approval::PausedApproval
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::approval::PausedApproval where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::approval::PausedApproval where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::approval::PausedApproval where U: core::convert::From<T>
-pub fn nika_runtime::approval::PausedApproval::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::approval::PausedApproval where U: core::convert::Into<T>
-pub type nika_runtime::approval::PausedApproval::Error = core::convert::Infallible
-pub fn nika_runtime::approval::PausedApproval::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::approval::PausedApproval where U: core::convert::TryFrom<T>
-pub type nika_runtime::approval::PausedApproval::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::approval::PausedApproval::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::approval::PausedApproval where T: core::clone::Clone
-pub type nika_runtime::approval::PausedApproval::Owned = T
-pub fn nika_runtime::approval::PausedApproval::clone_into(&self, target: &mut T)
-pub fn nika_runtime::approval::PausedApproval::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::approval::PausedApproval where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::approval::PausedApproval where T: ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::approval::PausedApproval where T: ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::approval::PausedApproval where T: core::clone::Clone
-pub unsafe fn nika_runtime::approval::PausedApproval::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::approval::PausedApproval
-pub fn nika_runtime::approval::PausedApproval::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::approval::PausedApproval where T: core::clone::Clone
-pub fn nika_runtime::approval::PausedApproval::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::approval::PausedApproval where T: 'static
-pub fn nika_runtime::approval::PausedApproval::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::approval::PausedApproval where T: ?core::marker::Sized
-pub fn nika_runtime::approval::PausedApproval::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::approval::PausedApproval::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::approval::PausedApproval
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::approval::PausedApproval
-impl<T> typenum::type_operators::Same for nika_runtime::approval::PausedApproval
-pub type nika_runtime::approval::PausedApproval::Output = T
-pub const nika_runtime::approval::APPROVAL_CODE: &str
-pub const nika_runtime::approval::APPROVAL_MAX_TICKETS_PER_RUN: u32
-pub const nika_runtime::approval::APPROVAL_TTL_SECONDS: u32
 pub mod nika_runtime::child
 #[non_exhaustive] pub struct nika_runtime::child::ChildCall
 pub nika_runtime::child::ChildCall::args: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
@@ -424,7 +72,7 @@ pub nika_runtime::child::ChildCall::deadline: core::option::Option<core::time::D
 pub nika_runtime::child::ChildCall::depth: u32
 pub nika_runtime::child::ChildCall::parent_permits: core::option::Option<nika_cap::permits::Permits>
 pub nika_runtime::child::ChildCall::remaining_budget_usd: core::option::Option<f64>
-pub nika_runtime::child::ChildCall::run_facts: nika_runtime::RunFacts
+pub nika_runtime::child::ChildCall::run_facts: nika_runtime_laws::run_facts::RunFacts
 pub nika_runtime::child::ChildCall::stop: nika_runtime::child::ChildStop
 pub nika_runtime::child::ChildCall::target: alloc::string::String
 impl nika_runtime::child::ChildCall
@@ -432,7 +80,7 @@ pub fn nika_runtime::child::ChildCall::new(target: impl core::convert::Into<allo
 pub fn nika_runtime::child::ChildCall::with_deadline(self, deadline: core::option::Option<core::time::Duration>) -> Self
 pub fn nika_runtime::child::ChildCall::with_parent_permits(self, permits: core::option::Option<nika_cap::permits::Permits>) -> Self
 pub fn nika_runtime::child::ChildCall::with_remaining_budget_usd(self, remaining: core::option::Option<f64>) -> Self
-pub fn nika_runtime::child::ChildCall::with_run_facts(self, facts: nika_runtime::RunFacts) -> Self
+pub fn nika_runtime::child::ChildCall::with_run_facts(self, facts: nika_runtime_laws::run_facts::RunFacts) -> Self
 pub fn nika_runtime::child::ChildCall::with_stop(self, stop: nika_runtime::child::ChildStop) -> Self
 impl core::clone::Clone for nika_runtime::child::ChildCall
 pub fn nika_runtime::child::ChildCall::clone(&self) -> nika_runtime::child::ChildCall
@@ -478,6 +126,7 @@ pub nika_runtime::child::ChildOutcome::failure: core::option::Option<(alloc::str
 pub nika_runtime::child::ChildOutcome::ok: bool
 pub nika_runtime::child::ChildOutcome::outputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub nika_runtime::child::ChildOutcome::paused: core::option::Option<nika_runtime::WorkflowPause>
+pub nika_runtime::child::ChildOutcome::stopped: bool
 pub nika_runtime::child::ChildOutcome::trace: core::option::Option<nika_runtime::child::ChildRunSummary>
 pub nika_runtime::child::ChildOutcome::unpriced_calls: u32
 impl core::clone::Clone for nika_runtime::child::ChildOutcome
@@ -841,7 +490,7 @@ pub nika_runtime::config::RuntimeConfig::sandbox_backend: core::option::Option<a
 pub nika_runtime::config::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::config::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::config::RuntimeConfig::sandbox_waived: bool
-pub nika_runtime::config::RuntimeConfig::standing_admission: core::option::Option<nika_runtime::approval::standing::StandingAdmission>
+pub nika_runtime::config::RuntimeConfig::standing_admission: core::option::Option<nika_runtime_laws::approval::standing::StandingAdmission>
 pub nika_runtime::config::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::config::RuntimeConfig::state_record: core::option::Option<alloc::sync::Arc<nika_builtin::permits::state_record::StateRecord>>
 pub nika_runtime::config::RuntimeConfig::state_roots: alloc::vec::Vec<std::path::PathBuf>
@@ -859,7 +508,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
-pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime::approval::standing::StandingAdmission) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime_laws::approval::standing::StandingAdmission) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_state_record(self, record: alloc::sync::Arc<nika_builtin::permits::state_record::StateRecord>) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_state_roots(self, roots: alloc::vec::Vec<std::path::PathBuf>) -> Self
@@ -990,7 +639,16 @@ pub fn nika_runtime::proof::ir::merkle_by_task(wf: &nika_schema::raw::workflow::
 pub fn nika_runtime::proof::ir::semantic_ir_hash(wf: &nika_schema::raw::workflow::RawWorkflow) -> core::option::Option<nika_proof::SemanticHash>
 pub fn nika_runtime::proof::ir::task_semantic_hash(task: &nika_schema::raw::task::RawTask) -> core::option::Option<nika_proof::SemanticHash>
 pub mod nika_runtime::resume
+pub use nika_runtime::resume::PriorRecovery
+pub use nika_runtime::resume::PriorSuccess
+pub use nika_runtime::resume::ResumePlan
 pub use nika_runtime::resume::fields
+pub use nika_runtime::resume::read_carried
+pub use nika_runtime::resume::read_carried_tasks
+pub use nika_runtime::resume::referenced_upstreams
+pub use nika_runtime::resume::withdraw
+pub use nika_runtime::resume::withheld_len
+pub use nika_runtime::resume::withholds_bytes
 #[non_exhaustive] pub enum nika_runtime::resume::ResumeUnverified
 pub nika_runtime::resume::ResumeUnverified::Declared(alloc::string::String)
 pub nika_runtime::resume::ResumeUnverified::Unchained(alloc::string::String)
@@ -1043,118 +701,6 @@ impl<T> tracing::instrument::Instrument for nika_runtime::resume::ResumeUnverifi
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::resume::ResumeUnverified
 impl<T> typenum::type_operators::Same for nika_runtime::resume::ResumeUnverified
 pub type nika_runtime::resume::ResumeUnverified::Output = T
-#[non_exhaustive] pub struct nika_runtime::resume::PriorRecovery
-pub nika_runtime::resume::PriorRecovery::attempts: u32
-pub nika_runtime::resume::PriorRecovery::def_hash_core: core::option::Option<alloc::string::String>
-pub nika_runtime::resume::PriorRecovery::failed: bool
-pub nika_runtime::resume::PriorRecovery::items: core::option::Option<alloc::string::String>
-pub nika_runtime::resume::PriorRecovery::output_held: bool
-pub nika_runtime::resume::PriorRecovery::recipe: u32
-pub nika_runtime::resume::PriorRecovery::recover_identity: core::option::Option<alloc::string::String>
-pub nika_runtime::resume::PriorRecovery::recovered_from: nika_dataflow::record::TaskErrorRecord
-pub nika_runtime::resume::PriorRecovery::rows: alloc::vec::Vec<usize>
-impl nika_runtime::resume::PriorRecovery
-pub fn nika_runtime::resume::PriorRecovery::into_failed(self) -> Self
-pub fn nika_runtime::resume::PriorRecovery::new(recovered_from: nika_dataflow::record::TaskErrorRecord, attempts: u32) -> Self
-pub fn nika_runtime::resume::PriorRecovery::with_def_hash_core(self, hash: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_runtime::resume::PriorRecovery::with_output_held(self, held: bool) -> Self
-pub fn nika_runtime::resume::PriorRecovery::with_recipe(self, recipe: u32) -> Self
-pub fn nika_runtime::resume::PriorRecovery::with_recover_identity(self, identity: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_runtime::resume::PriorRecovery::with_rows(self, rows: alloc::vec::Vec<usize>, items: core::option::Option<alloc::string::String>) -> Self
-impl core::clone::Clone for nika_runtime::resume::PriorRecovery
-pub fn nika_runtime::resume::PriorRecovery::clone(&self) -> nika_runtime::resume::PriorRecovery
-impl core::cmp::Eq for nika_runtime::resume::PriorRecovery
-impl core::cmp::PartialEq for nika_runtime::resume::PriorRecovery
-pub fn nika_runtime::resume::PriorRecovery::eq(&self, other: &nika_runtime::resume::PriorRecovery) -> bool
-impl core::fmt::Debug for nika_runtime::resume::PriorRecovery
-pub fn nika_runtime::resume::PriorRecovery::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::resume::PriorRecovery
-impl<D> owo_colors::OwoColorize for nika_runtime::resume::PriorRecovery
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::resume::PriorRecovery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::resume::PriorRecovery where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::resume::PriorRecovery where U: core::convert::From<T>
-pub fn nika_runtime::resume::PriorRecovery::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::resume::PriorRecovery where U: core::convert::Into<T>
-pub type nika_runtime::resume::PriorRecovery::Error = core::convert::Infallible
-pub fn nika_runtime::resume::PriorRecovery::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::resume::PriorRecovery where U: core::convert::TryFrom<T>
-pub type nika_runtime::resume::PriorRecovery::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::resume::PriorRecovery::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
-pub type nika_runtime::resume::PriorRecovery::Owned = T
-pub fn nika_runtime::resume::PriorRecovery::clone_into(&self, target: &mut T)
-pub fn nika_runtime::resume::PriorRecovery::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::resume::PriorRecovery where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
-pub unsafe fn nika_runtime::resume::PriorRecovery::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::resume::PriorRecovery
-pub fn nika_runtime::resume::PriorRecovery::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::resume::PriorRecovery where T: core::clone::Clone
-pub fn nika_runtime::resume::PriorRecovery::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::resume::PriorRecovery where T: 'static
-pub fn nika_runtime::resume::PriorRecovery::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::resume::PriorRecovery where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorRecovery::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::resume::PriorRecovery::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::resume::PriorRecovery
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::resume::PriorRecovery
-impl<T> typenum::type_operators::Same for nika_runtime::resume::PriorRecovery
-pub type nika_runtime::resume::PriorRecovery::Output = T
-#[non_exhaustive] pub struct nika_runtime::resume::PriorSuccess
-pub nika_runtime::resume::PriorSuccess::approval_shown_hash: core::option::Option<alloc::string::String>
-pub nika_runtime::resume::PriorSuccess::def_hash: alloc::string::String
-pub nika_runtime::resume::PriorSuccess::input_hash: alloc::string::String
-pub nika_runtime::resume::PriorSuccess::output: serde_json::value::Value
-pub nika_runtime::resume::PriorSuccess::recovery: core::option::Option<nika_runtime::resume::PriorRecovery>
-impl nika_runtime::resume::PriorSuccess
-pub fn nika_runtime::resume::PriorSuccess::new(def_hash: alloc::string::String, input_hash: alloc::string::String, output: serde_json::value::Value) -> Self
-pub fn nika_runtime::resume::PriorSuccess::with_approval_shown_hash(self, hash: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_runtime::resume::PriorSuccess::with_recovery(self, recovery: core::option::Option<nika_runtime::resume::PriorRecovery>) -> Self
-impl core::clone::Clone for nika_runtime::resume::PriorSuccess
-pub fn nika_runtime::resume::PriorSuccess::clone(&self) -> nika_runtime::resume::PriorSuccess
-impl core::fmt::Debug for nika_runtime::resume::PriorSuccess
-pub fn nika_runtime::resume::PriorSuccess::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_runtime::resume::PriorSuccess
-impl<T, U> core::convert::Into<U> for nika_runtime::resume::PriorSuccess where U: core::convert::From<T>
-pub fn nika_runtime::resume::PriorSuccess::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::resume::PriorSuccess where U: core::convert::Into<T>
-pub type nika_runtime::resume::PriorSuccess::Error = core::convert::Infallible
-pub fn nika_runtime::resume::PriorSuccess::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::resume::PriorSuccess where U: core::convert::TryFrom<T>
-pub type nika_runtime::resume::PriorSuccess::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::resume::PriorSuccess::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::resume::PriorSuccess where T: core::clone::Clone
-pub type nika_runtime::resume::PriorSuccess::Owned = T
-pub fn nika_runtime::resume::PriorSuccess::clone_into(&self, target: &mut T)
-pub fn nika_runtime::resume::PriorSuccess::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::resume::PriorSuccess where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::resume::PriorSuccess::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::resume::PriorSuccess where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorSuccess::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::resume::PriorSuccess where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorSuccess::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::resume::PriorSuccess where T: core::clone::Clone
-pub unsafe fn nika_runtime::resume::PriorSuccess::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::resume::PriorSuccess
-pub fn nika_runtime::resume::PriorSuccess::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::resume::PriorSuccess where T: core::clone::Clone
-pub fn nika_runtime::resume::PriorSuccess::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::resume::PriorSuccess where T: 'static
-pub fn nika_runtime::resume::PriorSuccess::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::resume::PriorSuccess where T: ?core::marker::Sized
-pub fn nika_runtime::resume::PriorSuccess::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::resume::PriorSuccess::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::resume::PriorSuccess
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::resume::PriorSuccess
-impl<T> typenum::type_operators::Same for nika_runtime::resume::PriorSuccess
-pub type nika_runtime::resume::PriorSuccess::Output = T
 pub struct nika_runtime::resume::ResumeKey
 impl nika_runtime::resume::ResumeKey
 pub fn nika_runtime::resume::ResumeKey::definition_hash(&self) -> core::option::Option<alloc::string::String>
@@ -1200,10 +746,6 @@ impl<T> typenum::type_operators::Same for nika_runtime::resume::ResumeKey
 pub type nika_runtime::resume::ResumeKey::Output = T
 pub const nika_runtime::resume::KEY_VERSION: u32
 pub fn nika_runtime::resume::journaled(value: &serde_json::value::Value) -> alloc::borrow::Cow<'_, serde_json::value::Value>
-pub fn nika_runtime::resume::referenced_upstreams(task: &nika_schema::raw::task::RawTask) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
-pub fn nika_runtime::resume::withheld_len(output: &serde_json::value::Value) -> u64
-pub fn nika_runtime::resume::withholds_bytes(output: &serde_json::value::Value) -> bool
-pub type nika_runtime::resume::ResumePlan = alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_runtime::resume::PriorSuccess>
 pub mod nika_runtime::simulated
 pub struct nika_runtime::simulated::SimulatedDispatcher<D>
 impl<D> nika_runtime::simulated::SimulatedDispatcher<D>
@@ -1296,457 +838,11 @@ impl<TraitVariantBlanketType> nika_kernel_core::io::process::ShellRun for nika_r
 pub async fn nika_runtime::simulated::SimulatedShell::run(&self, command: nika_kernel_core::io::process::ShellCommand) -> core::result::Result<nika_kernel_core::io::process::ShellResult, nika_kernel_core::io::process::ShellError>
 pub mod nika_runtime::state_writes
 pub use nika_runtime::state_writes::state_record
-#[non_exhaustive] pub enum nika_runtime::AnswerUnused
-pub nika_runtime::AnswerUnused::NotReached
-pub nika_runtime::AnswerUnused::Skipped
-pub nika_runtime::AnswerUnused::WhenClosed
-impl nika_runtime::AnswerUnused
-pub const fn nika_runtime::AnswerUnused::as_str(self) -> &'static str
-impl core::clone::Clone for nika_runtime::AnswerUnused
-pub fn nika_runtime::AnswerUnused::clone(&self) -> nika_runtime::AnswerUnused
-impl core::cmp::Eq for nika_runtime::AnswerUnused
-impl core::cmp::PartialEq for nika_runtime::AnswerUnused
-pub fn nika_runtime::AnswerUnused::eq(&self, other: &nika_runtime::AnswerUnused) -> bool
-impl core::fmt::Debug for nika_runtime::AnswerUnused
-pub fn nika_runtime::AnswerUnused::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_runtime::AnswerUnused
-impl core::marker::StructuralPartialEq for nika_runtime::AnswerUnused
-impl<D> owo_colors::OwoColorize for nika_runtime::AnswerUnused
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::AnswerUnused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::AnswerUnused where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::AnswerUnused where U: core::convert::From<T>
-pub fn nika_runtime::AnswerUnused::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::AnswerUnused where U: core::convert::Into<T>
-pub type nika_runtime::AnswerUnused::Error = core::convert::Infallible
-pub fn nika_runtime::AnswerUnused::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::AnswerUnused where U: core::convert::TryFrom<T>
-pub type nika_runtime::AnswerUnused::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::AnswerUnused::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::AnswerUnused where T: core::clone::Clone
-pub type nika_runtime::AnswerUnused::Owned = T
-pub fn nika_runtime::AnswerUnused::clone_into(&self, target: &mut T)
-pub fn nika_runtime::AnswerUnused::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::AnswerUnused where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::AnswerUnused where T: ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::AnswerUnused where T: ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::AnswerUnused where T: core::clone::Clone
-pub unsafe fn nika_runtime::AnswerUnused::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::AnswerUnused
-pub fn nika_runtime::AnswerUnused::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::AnswerUnused where T: core::clone::Clone
-pub fn nika_runtime::AnswerUnused::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::AnswerUnused where T: 'static
-pub fn nika_runtime::AnswerUnused::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_runtime::AnswerUnused where T: core::marker::Copy
-pub fn nika_runtime::AnswerUnused::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::AnswerUnused where T: ?core::marker::Sized
-pub fn nika_runtime::AnswerUnused::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::AnswerUnused::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::AnswerUnused
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::AnswerUnused
-impl<T> typenum::type_operators::Same for nika_runtime::AnswerUnused
-pub type nika_runtime::AnswerUnused::Output = T
-#[non_exhaustive] pub enum nika_runtime::SampleRefusal
-pub nika_runtime::SampleRefusal::Breaks
-pub nika_runtime::SampleRefusal::Breaks::item: core::option::Option<usize>
-pub nika_runtime::SampleRefusal::Breaks::pointer: alloc::string::String
-pub nika_runtime::SampleRefusal::Breaks::task: alloc::string::String
-pub nika_runtime::SampleRefusal::Breaks::words: alloc::string::String
-pub nika_runtime::SampleRefusal::Format(alloc::string::String)
-pub nika_runtime::SampleRefusal::NoSuchItem
-pub nika_runtime::SampleRefusal::NoSuchItem::item: usize
-pub nika_runtime::SampleRefusal::NoSuchItem::items: core::option::Option<usize>
-pub nika_runtime::SampleRefusal::NoSuchItem::task: alloc::string::String
-pub nika_runtime::SampleRefusal::NotAModelStep
-pub nika_runtime::SampleRefusal::NotAModelStep::task: alloc::string::String
-pub nika_runtime::SampleRefusal::NotAModelStep::verb: &'static str
-pub nika_runtime::SampleRefusal::UnknownTask
-pub nika_runtime::SampleRefusal::UnknownTask::task: alloc::string::String
-impl core::clone::Clone for nika_runtime::SampleRefusal
-pub fn nika_runtime::SampleRefusal::clone(&self) -> nika_runtime::SampleRefusal
-impl core::cmp::Eq for nika_runtime::SampleRefusal
-impl core::cmp::PartialEq for nika_runtime::SampleRefusal
-pub fn nika_runtime::SampleRefusal::eq(&self, other: &nika_runtime::SampleRefusal) -> bool
-impl core::fmt::Debug for nika_runtime::SampleRefusal
-pub fn nika_runtime::SampleRefusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for nika_runtime::SampleRefusal
-pub fn nika_runtime::SampleRefusal::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::SampleRefusal
-impl<D> owo_colors::OwoColorize for nika_runtime::SampleRefusal
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::SampleRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::SampleRefusal where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::SampleRefusal where U: core::convert::From<T>
-pub fn nika_runtime::SampleRefusal::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::SampleRefusal where U: core::convert::Into<T>
-pub type nika_runtime::SampleRefusal::Error = core::convert::Infallible
-pub fn nika_runtime::SampleRefusal::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::SampleRefusal where U: core::convert::TryFrom<T>
-pub type nika_runtime::SampleRefusal::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::SampleRefusal::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::SampleRefusal where T: core::clone::Clone
-pub type nika_runtime::SampleRefusal::Owned = T
-pub fn nika_runtime::SampleRefusal::clone_into(&self, target: &mut T)
-pub fn nika_runtime::SampleRefusal::to_owned(&self) -> T
-impl<T> alloc::string::ToString for nika_runtime::SampleRefusal where T: core::fmt::Display + ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::to_string(&self) -> alloc::string::String
-impl<T> core::any::Any for nika_runtime::SampleRefusal where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::SampleRefusal where T: ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::SampleRefusal where T: ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::SampleRefusal where T: core::clone::Clone
-pub unsafe fn nika_runtime::SampleRefusal::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::SampleRefusal
-pub fn nika_runtime::SampleRefusal::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::SampleRefusal where T: core::clone::Clone
-pub fn nika_runtime::SampleRefusal::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> iri_string::format::ToStringFallible for nika_runtime::SampleRefusal where T: core::fmt::Display
-pub fn nika_runtime::SampleRefusal::try_to_string(&self) -> core::result::Result<alloc::string::String, alloc::collections::TryReserveError>
-impl<T> nika_error::traits::AsAny for nika_runtime::SampleRefusal where T: 'static
-pub fn nika_runtime::SampleRefusal::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::SampleRefusal where T: ?core::marker::Sized
-pub fn nika_runtime::SampleRefusal::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::SampleRefusal::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::SampleRefusal
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::SampleRefusal
-impl<T> typenum::type_operators::Same for nika_runtime::SampleRefusal
-pub type nika_runtime::SampleRefusal::Output = T
-#[non_exhaustive] pub enum nika_runtime::ScheduledForSource
-pub nika_runtime::ScheduledForSource::At
-pub nika_runtime::ScheduledForSource::Slot
-pub nika_runtime::ScheduledForSource::Start
-impl nika_runtime::ScheduledForSource
-pub const fn nika_runtime::ScheduledForSource::as_str(self) -> &'static str
-impl core::clone::Clone for nika_runtime::ScheduledForSource
-pub fn nika_runtime::ScheduledForSource::clone(&self) -> nika_runtime::ScheduledForSource
-impl core::cmp::Eq for nika_runtime::ScheduledForSource
-impl core::cmp::PartialEq for nika_runtime::ScheduledForSource
-pub fn nika_runtime::ScheduledForSource::eq(&self, other: &nika_runtime::ScheduledForSource) -> bool
-impl core::fmt::Debug for nika_runtime::ScheduledForSource
-pub fn nika_runtime::ScheduledForSource::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_runtime::ScheduledForSource
-impl core::marker::StructuralPartialEq for nika_runtime::ScheduledForSource
-impl<D> owo_colors::OwoColorize for nika_runtime::ScheduledForSource
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::ScheduledForSource where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::ScheduledForSource where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::ScheduledForSource where U: core::convert::From<T>
-pub fn nika_runtime::ScheduledForSource::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::ScheduledForSource where U: core::convert::Into<T>
-pub type nika_runtime::ScheduledForSource::Error = core::convert::Infallible
-pub fn nika_runtime::ScheduledForSource::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::ScheduledForSource where U: core::convert::TryFrom<T>
-pub type nika_runtime::ScheduledForSource::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::ScheduledForSource::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::ScheduledForSource where T: core::clone::Clone
-pub type nika_runtime::ScheduledForSource::Owned = T
-pub fn nika_runtime::ScheduledForSource::clone_into(&self, target: &mut T)
-pub fn nika_runtime::ScheduledForSource::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::ScheduledForSource where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::ScheduledForSource where T: ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::ScheduledForSource where T: ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::ScheduledForSource where T: core::clone::Clone
-pub unsafe fn nika_runtime::ScheduledForSource::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::ScheduledForSource
-pub fn nika_runtime::ScheduledForSource::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::ScheduledForSource where T: core::clone::Clone
-pub fn nika_runtime::ScheduledForSource::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::ScheduledForSource where T: 'static
-pub fn nika_runtime::ScheduledForSource::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_runtime::ScheduledForSource where T: core::marker::Copy
-pub fn nika_runtime::ScheduledForSource::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::ScheduledForSource where T: ?core::marker::Sized
-pub fn nika_runtime::ScheduledForSource::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::ScheduledForSource::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::ScheduledForSource
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::ScheduledForSource
-impl<T> typenum::type_operators::Same for nika_runtime::ScheduledForSource
-pub type nika_runtime::ScheduledForSource::Output = T
-#[non_exhaustive] pub enum nika_runtime::UnusedSample
-pub nika_runtime::UnusedSample::Item
-pub nika_runtime::UnusedSample::Item::item: usize
-pub nika_runtime::UnusedSample::Item::task: alloc::string::String
-pub nika_runtime::UnusedSample::Task
-pub nika_runtime::UnusedSample::Task::task: alloc::string::String
-pub nika_runtime::UnusedSample::Task::why: nika_runtime::AnswerUnused
-impl nika_runtime::UnusedSample
-pub fn nika_runtime::UnusedSample::task(&self) -> &str
-impl core::clone::Clone for nika_runtime::UnusedSample
-pub fn nika_runtime::UnusedSample::clone(&self) -> nika_runtime::UnusedSample
-impl core::cmp::Eq for nika_runtime::UnusedSample
-impl core::cmp::PartialEq for nika_runtime::UnusedSample
-pub fn nika_runtime::UnusedSample::eq(&self, other: &nika_runtime::UnusedSample) -> bool
-impl core::fmt::Debug for nika_runtime::UnusedSample
-pub fn nika_runtime::UnusedSample::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::UnusedSample
-impl<D> owo_colors::OwoColorize for nika_runtime::UnusedSample
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::UnusedSample where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::UnusedSample where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::UnusedSample where U: core::convert::From<T>
-pub fn nika_runtime::UnusedSample::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::UnusedSample where U: core::convert::Into<T>
-pub type nika_runtime::UnusedSample::Error = core::convert::Infallible
-pub fn nika_runtime::UnusedSample::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::UnusedSample where U: core::convert::TryFrom<T>
-pub type nika_runtime::UnusedSample::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::UnusedSample::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::UnusedSample where T: core::clone::Clone
-pub type nika_runtime::UnusedSample::Owned = T
-pub fn nika_runtime::UnusedSample::clone_into(&self, target: &mut T)
-pub fn nika_runtime::UnusedSample::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::UnusedSample where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::UnusedSample where T: ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::UnusedSample where T: ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::UnusedSample where T: core::clone::Clone
-pub unsafe fn nika_runtime::UnusedSample::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::UnusedSample
-pub fn nika_runtime::UnusedSample::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::UnusedSample where T: core::clone::Clone
-pub fn nika_runtime::UnusedSample::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::UnusedSample where T: 'static
-pub fn nika_runtime::UnusedSample::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::UnusedSample where T: ?core::marker::Sized
-pub fn nika_runtime::UnusedSample::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::UnusedSample::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::UnusedSample
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::UnusedSample
-impl<T> typenum::type_operators::Same for nika_runtime::UnusedSample
-pub type nika_runtime::UnusedSample::Output = T
-pub struct nika_runtime::KnownValues
-impl nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::gate(&self, task: &nika_schema::raw::task::RawTask) -> core::option::Option<bool>
-pub fn nika_runtime::KnownValues::key(&self) -> alloc::string::String
-pub fn nika_runtime::KnownValues::of_call(&self, child: &nika_schema::raw::workflow::RawWorkflow, args: core::option::Option<&serde_json::value::Value>) -> Self
-pub fn nika_runtime::KnownValues::of_file(wf: &nika_schema::raw::workflow::RawWorkflow) -> Self
-pub fn nika_runtime::KnownValues::of_run(wf: &nika_schema::raw::workflow::RawWorkflow, bound: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
-impl core::clone::Clone for nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::clone(&self) -> nika_runtime::KnownValues
-impl core::default::Default for nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::default() -> nika_runtime::KnownValues
-impl core::fmt::Debug for nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_runtime::KnownValues
-impl<T, U> core::convert::Into<U> for nika_runtime::KnownValues where U: core::convert::From<T>
-pub fn nika_runtime::KnownValues::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::KnownValues where U: core::convert::Into<T>
-pub type nika_runtime::KnownValues::Error = core::convert::Infallible
-pub fn nika_runtime::KnownValues::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::KnownValues where U: core::convert::TryFrom<T>
-pub type nika_runtime::KnownValues::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::KnownValues::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::KnownValues where T: core::clone::Clone
-pub type nika_runtime::KnownValues::Owned = T
-pub fn nika_runtime::KnownValues::clone_into(&self, target: &mut T)
-pub fn nika_runtime::KnownValues::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::KnownValues where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::KnownValues::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::KnownValues where T: ?core::marker::Sized
-pub fn nika_runtime::KnownValues::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::KnownValues where T: ?core::marker::Sized
-pub fn nika_runtime::KnownValues::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::KnownValues where T: core::clone::Clone
-pub unsafe fn nika_runtime::KnownValues::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::KnownValues
-pub fn nika_runtime::KnownValues::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::KnownValues where T: core::clone::Clone
-pub fn nika_runtime::KnownValues::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::KnownValues where T: 'static
-pub fn nika_runtime::KnownValues::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::KnownValues where T: ?core::marker::Sized
-pub fn nika_runtime::KnownValues::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::KnownValues::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::KnownValues
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::KnownValues
-impl<T> typenum::type_operators::Same for nika_runtime::KnownValues
-pub type nika_runtime::KnownValues::Output = T
-#[non_exhaustive] pub struct nika_runtime::MissedSlots
-pub nika_runtime::MissedSlots::count: u32
-pub nika_runtime::MissedSlots::first: nika_types::timestamp::Timestamp
-pub nika_runtime::MissedSlots::last: nika_types::timestamp::Timestamp
-impl nika_runtime::MissedSlots
-pub const fn nika_runtime::MissedSlots::new(first: nika_types::timestamp::Timestamp, last: nika_types::timestamp::Timestamp, count: u32) -> Self
-impl core::clone::Clone for nika_runtime::MissedSlots
-pub fn nika_runtime::MissedSlots::clone(&self) -> nika_runtime::MissedSlots
-impl core::cmp::Eq for nika_runtime::MissedSlots
-impl core::cmp::PartialEq for nika_runtime::MissedSlots
-pub fn nika_runtime::MissedSlots::eq(&self, other: &nika_runtime::MissedSlots) -> bool
-impl core::fmt::Debug for nika_runtime::MissedSlots
-pub fn nika_runtime::MissedSlots::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_runtime::MissedSlots
-impl core::marker::StructuralPartialEq for nika_runtime::MissedSlots
-impl<D> owo_colors::OwoColorize for nika_runtime::MissedSlots
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::MissedSlots where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::MissedSlots where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::MissedSlots where U: core::convert::From<T>
-pub fn nika_runtime::MissedSlots::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::MissedSlots where U: core::convert::Into<T>
-pub type nika_runtime::MissedSlots::Error = core::convert::Infallible
-pub fn nika_runtime::MissedSlots::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::MissedSlots where U: core::convert::TryFrom<T>
-pub type nika_runtime::MissedSlots::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::MissedSlots::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::MissedSlots where T: core::clone::Clone
-pub type nika_runtime::MissedSlots::Owned = T
-pub fn nika_runtime::MissedSlots::clone_into(&self, target: &mut T)
-pub fn nika_runtime::MissedSlots::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::MissedSlots where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::MissedSlots where T: ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::MissedSlots where T: ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::MissedSlots where T: core::clone::Clone
-pub unsafe fn nika_runtime::MissedSlots::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::MissedSlots
-pub fn nika_runtime::MissedSlots::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::MissedSlots where T: core::clone::Clone
-pub fn nika_runtime::MissedSlots::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::MissedSlots where T: 'static
-pub fn nika_runtime::MissedSlots::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_runtime::MissedSlots where T: core::marker::Copy
-pub fn nika_runtime::MissedSlots::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::MissedSlots where T: ?core::marker::Sized
-pub fn nika_runtime::MissedSlots::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::MissedSlots::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::MissedSlots
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::MissedSlots
-impl<T> typenum::type_operators::Same for nika_runtime::MissedSlots
-pub type nika_runtime::MissedSlots::Output = T
-#[non_exhaustive] pub struct nika_runtime::ModelSteps
-pub nika_runtime::ModelSteps::agent_from_samples: u32
-pub nika_runtime::ModelSteps::from_model: u32
-pub nika_runtime::ModelSteps::from_samples: u32
-pub nika_runtime::ModelSteps::unused: alloc::vec::Vec<nika_runtime::UnusedSample>
-impl core::clone::Clone for nika_runtime::ModelSteps
-pub fn nika_runtime::ModelSteps::clone(&self) -> nika_runtime::ModelSteps
-impl core::cmp::Eq for nika_runtime::ModelSteps
-impl core::cmp::PartialEq for nika_runtime::ModelSteps
-pub fn nika_runtime::ModelSteps::eq(&self, other: &nika_runtime::ModelSteps) -> bool
-impl core::default::Default for nika_runtime::ModelSteps
-pub fn nika_runtime::ModelSteps::default() -> nika_runtime::ModelSteps
-impl core::fmt::Debug for nika_runtime::ModelSteps
-pub fn nika_runtime::ModelSteps::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_runtime::ModelSteps
-impl<D> owo_colors::OwoColorize for nika_runtime::ModelSteps
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::ModelSteps where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::ModelSteps where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::ModelSteps where U: core::convert::From<T>
-pub fn nika_runtime::ModelSteps::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::ModelSteps where U: core::convert::Into<T>
-pub type nika_runtime::ModelSteps::Error = core::convert::Infallible
-pub fn nika_runtime::ModelSteps::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::ModelSteps where U: core::convert::TryFrom<T>
-pub type nika_runtime::ModelSteps::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::ModelSteps::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::ModelSteps where T: core::clone::Clone
-pub type nika_runtime::ModelSteps::Owned = T
-pub fn nika_runtime::ModelSteps::clone_into(&self, target: &mut T)
-pub fn nika_runtime::ModelSteps::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::ModelSteps where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::ModelSteps where T: ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::ModelSteps where T: ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::ModelSteps where T: core::clone::Clone
-pub unsafe fn nika_runtime::ModelSteps::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::ModelSteps
-pub fn nika_runtime::ModelSteps::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::ModelSteps where T: core::clone::Clone
-pub fn nika_runtime::ModelSteps::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::ModelSteps where T: 'static
-pub fn nika_runtime::ModelSteps::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::ModelSteps where T: ?core::marker::Sized
-pub fn nika_runtime::ModelSteps::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::ModelSteps::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::ModelSteps
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::ModelSteps
-impl<T> typenum::type_operators::Same for nika_runtime::ModelSteps
-pub type nika_runtime::ModelSteps::Output = T
-#[non_exhaustive] pub struct nika_runtime::RunFacts
-pub nika_runtime::RunFacts::missed: core::option::Option<nika_runtime::MissedSlots>
-pub nika_runtime::RunFacts::scheduled_for: core::option::Option<(nika_types::timestamp::Timestamp, nika_runtime::ScheduledForSource)>
-impl nika_runtime::RunFacts
-pub const fn nika_runtime::RunFacts::at(at: nika_types::timestamp::Timestamp) -> Self
-pub const fn nika_runtime::RunFacts::slot(at: nika_types::timestamp::Timestamp) -> Self
-pub const fn nika_runtime::RunFacts::with_missed(self, missed: nika_runtime::MissedSlots) -> Self
-impl core::clone::Clone for nika_runtime::RunFacts
-pub fn nika_runtime::RunFacts::clone(&self) -> nika_runtime::RunFacts
-impl core::cmp::Eq for nika_runtime::RunFacts
-impl core::cmp::PartialEq for nika_runtime::RunFacts
-pub fn nika_runtime::RunFacts::eq(&self, other: &nika_runtime::RunFacts) -> bool
-impl core::default::Default for nika_runtime::RunFacts
-pub fn nika_runtime::RunFacts::default() -> nika_runtime::RunFacts
-impl core::fmt::Debug for nika_runtime::RunFacts
-pub fn nika_runtime::RunFacts::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for nika_runtime::RunFacts
-impl core::marker::StructuralPartialEq for nika_runtime::RunFacts
-impl<D> owo_colors::OwoColorize for nika_runtime::RunFacts
-impl<Q, K> equivalent::Equivalent<K> for nika_runtime::RunFacts where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::RunFacts::equivalent(&self, key: &K) -> bool
-impl<Q, K> hashbrown::Equivalent<K> for nika_runtime::RunFacts where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
-pub fn nika_runtime::RunFacts::equivalent(&self, key: &K) -> bool
-impl<T, U> core::convert::Into<U> for nika_runtime::RunFacts where U: core::convert::From<T>
-pub fn nika_runtime::RunFacts::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::RunFacts where U: core::convert::Into<T>
-pub type nika_runtime::RunFacts::Error = core::convert::Infallible
-pub fn nika_runtime::RunFacts::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::RunFacts where U: core::convert::TryFrom<T>
-pub type nika_runtime::RunFacts::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::RunFacts::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_runtime::RunFacts where T: core::clone::Clone
-pub type nika_runtime::RunFacts::Owned = T
-pub fn nika_runtime::RunFacts::clone_into(&self, target: &mut T)
-pub fn nika_runtime::RunFacts::to_owned(&self) -> T
-impl<T> core::any::Any for nika_runtime::RunFacts where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::RunFacts::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::RunFacts where T: ?core::marker::Sized
-pub fn nika_runtime::RunFacts::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::RunFacts where T: ?core::marker::Sized
-pub fn nika_runtime::RunFacts::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_runtime::RunFacts where T: core::clone::Clone
-pub unsafe fn nika_runtime::RunFacts::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_runtime::RunFacts
-pub fn nika_runtime::RunFacts::from(t: T) -> T
-impl<T> dyn_clone::DynClone for nika_runtime::RunFacts where T: core::clone::Clone
-pub fn nika_runtime::RunFacts::__clone_box(&self, _: dyn_clone::sealed::Private) -> *mut ()
-impl<T> nika_error::traits::AsAny for nika_runtime::RunFacts where T: 'static
-pub fn nika_runtime::RunFacts::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> outref::AsOut<T> for nika_runtime::RunFacts where T: core::marker::Copy
-pub fn nika_runtime::RunFacts::as_out(&mut self) -> outref::Out<'_, T>
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::RunFacts where T: ?core::marker::Sized
-pub fn nika_runtime::RunFacts::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::RunFacts::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::RunFacts
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::RunFacts
-impl<T> typenum::type_operators::Same for nika_runtime::RunFacts
-pub type nika_runtime::RunFacts::Output = T
 #[non_exhaustive] pub struct nika_runtime::RunOutcome
 pub nika_runtime::RunOutcome::budget_exceeded: bool
 pub nika_runtime::RunOutcome::cache_hits: alloc::vec::Vec<alloc::string::String>
 pub nika_runtime::RunOutcome::cancelled: bool
-pub nika_runtime::RunOutcome::model_steps: nika_runtime::ModelSteps
+pub nika_runtime::RunOutcome::model_steps: nika_runtime_laws::samples::ModelSteps
 pub nika_runtime::RunOutcome::ok: bool
 pub nika_runtime::RunOutcome::outputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub nika_runtime::RunOutcome::paused: core::option::Option<nika_runtime::WorkflowPause>
@@ -1755,7 +851,8 @@ pub nika_runtime::RunOutcome::records: alloc::collections::btree::map::BTreeMap<
 pub nika_runtime::RunOutcome::settlement: nika_event::settlement::RunSettlement
 pub nika_runtime::RunOutcome::total_cost_usd: core::option::Option<f64>
 pub nika_runtime::RunOutcome::unpriced_calls: u32
-pub nika_runtime::RunOutcome::unused_answers: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_runtime::AnswerUnused>
+pub nika_runtime::RunOutcome::unresolved_outputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dataflow::record::TaskErrorRecord>
+pub nika_runtime::RunOutcome::unused_answers: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_runtime_laws::unused_answers::AnswerUnused>
 impl nika_runtime::RunOutcome
 pub fn nika_runtime::RunOutcome::new(ok: bool, records: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_dataflow::record::TaskRecord>, outputs: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::RunOutcome::with_settlement(self, settlement: nika_event::settlement::RunSettlement) -> Self
@@ -1839,28 +936,30 @@ pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_guarded_roots(self, roots: 
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_harness_seat_id(self, id: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_input_origins(self, origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::origins::InputOrigin>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_inspect(self, cell: alloc::sync::Arc<nika_builtin::live::LiveInspect>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_lineage(self, lineage: nika_cap::grant_path::Lineage) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_max_cost_usd(self, budget: core::option::Option<f64>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_mcp_plane(self, plane: nika_verb_invoke::mcp::McpPlane) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_model_override(self, model: core::option::Option<alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_parent_permits(self, permits: core::option::Option<nika_cap::permits::Permits>) -> Self
-pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_paused_approval(self, paused: core::option::Option<nika_runtime::approval::PausedApproval>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_paused_approval(self, paused: core::option::Option<nika_runtime_laws::approval::PausedApproval>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_prompt_answers(self, answers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_prompt_pause(self, pause: bool) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_resume_compat(self, compat: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_resume_plan(self, plan: nika_runtime::resume::ResumePlan) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_resume_plan(self, plan: nika_runtime_laws::prior::ResumePlan) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_resume_unverified(self, unverified: core::option::Option<nika_runtime::resume::ResumeUnverified>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_resumed_from(self, resumed_from: core::option::Option<alloc::string::String>) -> Self
-pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_run_facts(self, facts: nika_runtime::RunFacts) -> Self
-pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_samples(self, samples: nika_runtime::SampleBook) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_run_facts(self, facts: nika_runtime_laws::run_facts::RunFacts) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_samples(self, samples: nika_runtime_laws::samples::SampleBook) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_secret_resolver(self, resolver: alloc::sync::Arc<dyn nika_secret::WorkflowSecretResolver>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_skills(self, skills: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256(self, hex: alloc::string::String) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_source_sha256_lf(self, hex: alloc::string::String) -> Self
-pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_standing(self, standing: core::option::Option<nika_runtime::approval::standing::StandingConsent>) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_standing(self, standing: core::option::Option<nika_runtime_laws::approval::standing::StandingConsent>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_terminal_answer(self, terminal: bool) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_value_bound(self, bound: alloc::sync::Arc<nika_dataflow::bound::ValueBound>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_var_overrides(self, overrides: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_withheld(self, stores: nika_runtime_guard::connections::WithheldStores) -> Self
+pub fn nika_runtime::Runtime<S, T, H, P, D, C>::workflow_changed(&self) -> bool
 impl<S, T, H, P, D, C> nika_runtime::Runtime<S, T, H, P, D, C>
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_child_runner(self, runner: alloc::sync::Arc<dyn nika_runtime::child::ChildRunner>) -> Self
 pub fn nika_runtime::Runtime<S, T, H, P, D, C>::with_run_depth(self, depth: u32) -> Self
@@ -1934,7 +1033,7 @@ pub nika_runtime::RuntimeConfig::sandbox_backend: core::option::Option<alloc::st
 pub nika_runtime::RuntimeConfig::sandbox_policy: core::option::Option<alloc::string::String>
 pub nika_runtime::RuntimeConfig::sandbox_root: core::option::Option<std::path::PathBuf>
 pub nika_runtime::RuntimeConfig::sandbox_waived: bool
-pub nika_runtime::RuntimeConfig::standing_admission: core::option::Option<nika_runtime::approval::standing::StandingAdmission>
+pub nika_runtime::RuntimeConfig::standing_admission: core::option::Option<nika_runtime_laws::approval::standing::StandingAdmission>
 pub nika_runtime::RuntimeConfig::standing_world: core::option::Option<nika_builtin::standing_world::StandingWorld>
 pub nika_runtime::RuntimeConfig::state_record: core::option::Option<alloc::sync::Arc<nika_builtin::permits::state_record::StateRecord>>
 pub nika_runtime::RuntimeConfig::state_roots: alloc::vec::Vec<std::path::PathBuf>
@@ -1952,7 +1051,7 @@ pub fn nika_runtime::config::RuntimeConfig::with_sandbox_backend(self, backend: 
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_policy(self, policy: &str) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_root(self, root: std::path::PathBuf) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_sandbox_waived(self, waived: bool) -> Self
-pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime::approval::standing::StandingAdmission) -> Self
+pub fn nika_runtime::config::RuntimeConfig::with_standing_admission(self, admission: nika_runtime_laws::approval::standing::StandingAdmission) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_standing_world(self, world: nika_builtin::standing_world::StandingWorld) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_state_record(self, record: alloc::sync::Arc<nika_builtin::permits::state_record::StateRecord>) -> Self
 pub fn nika_runtime::config::RuntimeConfig::with_state_roots(self, roots: alloc::vec::Vec<std::path::PathBuf>) -> Self
@@ -1998,39 +1097,6 @@ impl<T> tracing::instrument::Instrument for nika_runtime::config::RuntimeConfig
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::config::RuntimeConfig
 impl<T> typenum::type_operators::Same for nika_runtime::config::RuntimeConfig
 pub type nika_runtime::config::RuntimeConfig::Output = T
-pub struct nika_runtime::SampleBook
-impl nika_runtime::SampleBook
-pub fn nika_runtime::SampleBook::admit(text: &str, wf: &nika_schema::raw::workflow::RawWorkflow) -> core::result::Result<Self, alloc::vec::Vec<nika_runtime::SampleRefusal>>
-impl core::default::Default for nika_runtime::SampleBook
-pub fn nika_runtime::SampleBook::default() -> nika_runtime::SampleBook
-impl core::fmt::Debug for nika_runtime::SampleBook
-pub fn nika_runtime::SampleBook::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<D> owo_colors::OwoColorize for nika_runtime::SampleBook
-impl<T, U> core::convert::Into<U> for nika_runtime::SampleBook where U: core::convert::From<T>
-pub fn nika_runtime::SampleBook::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_runtime::SampleBook where U: core::convert::Into<T>
-pub type nika_runtime::SampleBook::Error = core::convert::Infallible
-pub fn nika_runtime::SampleBook::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_runtime::SampleBook where U: core::convert::TryFrom<T>
-pub type nika_runtime::SampleBook::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_runtime::SampleBook::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> core::any::Any for nika_runtime::SampleBook where T: 'static + ?core::marker::Sized
-pub fn nika_runtime::SampleBook::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_runtime::SampleBook where T: ?core::marker::Sized
-pub fn nika_runtime::SampleBook::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_runtime::SampleBook where T: ?core::marker::Sized
-pub fn nika_runtime::SampleBook::borrow_mut(&mut self) -> &mut T
-impl<T> core::convert::From<T> for nika_runtime::SampleBook
-pub fn nika_runtime::SampleBook::from(t: T) -> T
-impl<T> nika_error::traits::AsAny for nika_runtime::SampleBook where T: 'static
-pub fn nika_runtime::SampleBook::as_any(&self) -> &(dyn core::any::Any + 'static)
-impl<T> tower_http::follow_redirect::policy::PolicyExt for nika_runtime::SampleBook where T: ?core::marker::Sized
-pub fn nika_runtime::SampleBook::and<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::and::And<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-pub fn nika_runtime::SampleBook::or<P, B, E>(self, other: P) -> tower_http::follow_redirect::policy::or::Or<T, P> where T: core::marker::Sized + tower_http::follow_redirect::policy::Policy<B, E>, P: tower_http::follow_redirect::policy::Policy<B, E>
-impl<T> tracing::instrument::Instrument for nika_runtime::SampleBook
-impl<T> tracing::instrument::WithSubscriber for nika_runtime::SampleBook
-impl<T> typenum::type_operators::Same for nika_runtime::SampleBook
-pub type nika_runtime::SampleBook::Output = T
 #[non_exhaustive] pub struct nika_runtime::TaskSeat
 pub nika_runtime::TaskSeat::over_acp: bool
 pub nika_runtime::TaskSeat::seat: alloc::string::String
@@ -2081,16 +1147,18 @@ impl<T> tracing::instrument::WithSubscriber for nika_runtime::TaskSeat
 impl<T> typenum::type_operators::Same for nika_runtime::TaskSeat
 pub type nika_runtime::TaskSeat::Output = T
 #[non_exhaustive] pub struct nika_runtime::WorkflowPause
-pub nika_runtime::WorkflowPause::approval: core::option::Option<nika_runtime::approval::ApprovalTicket>
+pub nika_runtime::WorkflowPause::approval: core::option::Option<nika_runtime_laws::approval::ApprovalTicket>
+pub nika_runtime::WorkflowPause::asked_again: core::option::Option<alloc::string::String>
 pub nika_runtime::WorkflowPause::choices: alloc::vec::Vec<alloc::string::String>
 pub nika_runtime::WorkflowPause::message: core::option::Option<alloc::string::String>
 pub nika_runtime::WorkflowPause::mode: alloc::string::String
 pub nika_runtime::WorkflowPause::shown: nika_dataflow::expr::Shown
 pub nika_runtime::WorkflowPause::task: alloc::string::String
+pub nika_runtime::WorkflowPause::workflow_changed: bool
 impl nika_runtime::WorkflowPause
 pub fn nika_runtime::WorkflowPause::nested(child_path: &str, inner: Self) -> Self
 pub fn nika_runtime::WorkflowPause::new(task: alloc::string::String, mode: alloc::string::String, message: core::option::Option<alloc::string::String>, choices: alloc::vec::Vec<alloc::string::String>) -> Self
-pub fn nika_runtime::WorkflowPause::with_approval(self, ticket: nika_runtime::approval::ApprovalTicket) -> Self
+pub fn nika_runtime::WorkflowPause::with_approval(self, ticket: nika_runtime_laws::approval::ApprovalTicket) -> Self
 impl core::clone::Clone for nika_runtime::WorkflowPause
 pub fn nika_runtime::WorkflowPause::clone(&self) -> nika_runtime::WorkflowPause
 impl core::fmt::Debug for nika_runtime::WorkflowPause
@@ -2129,8 +1197,6 @@ impl<T> tracing::instrument::Instrument for nika_runtime::WorkflowPause
 impl<T> tracing::instrument::WithSubscriber for nika_runtime::WorkflowPause
 impl<T> typenum::type_operators::Same for nika_runtime::WorkflowPause
 pub type nika_runtime::WorkflowPause::Output = T
-pub const nika_runtime::MAX_KNOWN_BYTES: usize
-pub const nika_runtime::UNUSED_ANSWERS_FIELD: &str
 pub fn nika_runtime::access_pin_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, probes: &[nika_providers_access::probe::ProviderProbe], access_pin: core::option::Option<&str>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::budget_floor_refusal_bound(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, budget: core::option::Option<f64>, model_override: core::option::Option<&str>, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, seated_on_harness: bool) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
@@ -2143,6 +1209,7 @@ pub fn nika_runtime::first_unseated_modelless_task<'w>(wf: &'w nika_schema::raw:
 pub fn nika_runtime::foreign_plan_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan, overrides: &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::harness_agents(wf: &nika_schema::raw::workflow::RawWorkflow, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn nika_runtime::modelless_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
+pub fn nika_runtime::models_refusal(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, (model_override, overrides): (core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>), (probes, plan): (core::option::Option<&[nika_providers_access::probe::ProviderProbe]>, core::option::Option<&nika_providers::plan::ExecutionAccessPlan>), settled: &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::plan_refusal(plan: &nika_providers::plan::ExecutionAccessPlan) -> core::option::Option<nika_runtime_laws::errors::RuntimeError>
 pub fn nika_runtime::production_runtime(default_model: &str, caps: nika_runtime::compose::RuntimeCapabilities, run: core::option::Option<&nika_vocab::run::RunDecl>) -> core::result::Result<nika_runtime::compose::ProdRuntime, nika_runtime_laws::sandbox_select::ComposeError>
 pub fn nika_runtime::project_root_fingerprint(root: &std::path::Path) -> core::option::Option<alloc::string::String>

@@ -44,7 +44,10 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     args: &ImageArgs,
 ) -> Result<ProviderBatch, BuiltinFailure> {
     let (request, warnings) = build_request(base_url, key, args)?;
-    let response = http.post(request).await.map_err(map_transport)?;
+    let response = http
+        .post(request)
+        .await
+        .map_err(|error| map_transport(error, key))?;
     let mut batch = parse_response(response.status, &response.body, base_url, key, args)?;
     batch.warnings.splice(0..0, warnings);
     Ok(batch)
@@ -137,7 +140,8 @@ fn push_capability_warnings(args: &ImageArgs, warnings: &mut Vec<String>) {
     }
 }
 
-fn map_transport(error: HttpError) -> BuiltinFailure {
+fn map_transport(error: HttpError, key: Option<&Secret>) -> BuiltinFailure {
+    let shown = |said: &str| wire::failure_without_key(said, key);
     match error {
         HttpError::Timeout { duration_ms } => BuiltinFailure::new(
             C_REQUEST,
@@ -152,9 +156,10 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
         | HttpError::Tls { reason } => BuiltinFailure::new(
             C_REQUEST,
             format!(
-                "no local image server answered ({reason}) — start one (LocalAI \
+                "no local image server answered ({}) — start one (LocalAI \
                  :8080 · Ollama :11434 · sd-server :1234) or point \
-                 NIKA_IMAGE_LOCAL_URL at it"
+                 NIKA_IMAGE_LOCAL_URL at it",
+                shown(&reason)
             ),
         )
         .with_transient(true),
@@ -162,7 +167,10 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
             C_REQUEST,
             format!("local server response was {size} bytes (cap {max}) — lower `n:`"),
         ),
-        other => BuiltinFailure::new(C_REQUEST, format!("local image request failed: {other}")),
+        other => BuiltinFailure::new(
+            C_REQUEST,
+            format!("local image request failed: {}", shown(&other.to_string())),
+        ),
     }
 }
 
@@ -243,27 +251,14 @@ fn parse_response(
 
 /// Map a non-2xx envelope best-effort (server families differ — `LocalAI`
 /// speaks the `OpenAI` error shape, others send plain text). The raw-body
-/// fallback is what makes local errors USEFUL (« model failed to load »),
-/// but a verbose/misbehaving self-hosted server can reflect the request's
-/// `Authorization` header into its error body — so the configured key is
-/// scrubbed from the message before it can ride into tool results, agent
-/// context or events (refuter finding · 2026-07-05).
+/// fallback is what makes local errors USEFUL (« model failed to load »).
+/// The words of a provider's refusal never hold the key ([`wire::refusal`]).
 fn map_error_status(status: u16, body: &[u8], key: Option<&Secret>) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-    let mut message: String = envelope
-        .get("error")
-        .and_then(|e| e.get("message"))
+    let envelope = wire::refusal(body, key);
+    let said = (envelope.pointer("/error/message").or(Some(&envelope)))
         .and_then(serde_json::Value::as_str)
-        .map_or_else(|| String::from_utf8_lossy(body).into_owned(), str::to_owned)
-        .chars()
-        .take(300)
-        .collect();
-    if let Some(key) = key {
-        let exposed = key.expose();
-        if !exposed.is_empty() && message.contains(exposed) {
-            message = message.replace(exposed, "***");
-        }
-    }
+        .map_or_else(|| envelope.to_string(), str::to_owned);
+    let message = nika_cap::jq_error_within_bound(&said);
     BuiltinFailure::new(
         C_REQUEST,
         format!("local image server HTTP {status}: {message}"),
@@ -474,7 +469,7 @@ mod tests {
             "the reflected key must be scrubbed: {}",
             err.message
         );
-        assert!(err.message.contains("***"), "{}", err.message);
+        assert!(err.message.contains("[withheld]"), "{}", err.message);
         assert!(
             err.message.contains("unauthorized"),
             "the useful text stays"

@@ -25,6 +25,7 @@
 //! overlap of shown code with the candidate: a measure, never evidence of reuse.
 
 pub mod bind;
+pub mod brief;
 pub mod component;
 pub mod document;
 pub mod entry;
@@ -315,20 +316,29 @@ pub async fn qualified_with(
         (Some(_), Some(catalog)) => reach::describe_recalled(&mut folded, catalog),
         _ => std::collections::BTreeMap::new(),
     };
-    let mut record = match seat {
-        Some(seat) => {
-            let qualified = qualify(intent, &folded, seat, "decision_seat");
-            let qualified = qualified.await;
-            folded = qualified.knowledge;
-            qualified.record
-        }
-        None => json!({
+    let mut record = if let Some(seat) = seat {
+        let qualified = qualify(intent, &folded, seat, "decision_seat");
+        let qualified = qualified.await;
+        folded = qualified.knowledge;
+        brief::judged(&mut folded);
+        qualified.record
+    } else {
+        brief::shorten(&mut folded);
+        let count = |held: &dyn Fn(&KnowledgeReference) -> bool| {
+            folded.references.iter().filter(|r| held(r)).count()
+        };
+        let lines = count(&|r| r.kind == brief::LINE);
+        let contracts = count(&|r| brief::with_contracts(&folded, &r.id));
+        json!({
             "by": null,
             "found": folded.references.len(),
             "shown": folded.references.len(),
+            "shown_whole": folded.references.len() - lines - contracts,
+            "shown_as_one_line": lines,
+            "read_with_the_contracts": contracts,
             "unqualified": folded.references.len(),
             "why": "no decision seat was selected: the recall is shown unqualified",
-        }),
+        })
     };
     let restored = reach::restore(&mut folded, &recalled);
     let resolved = catalog.map_or(0, |c| {

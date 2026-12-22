@@ -522,8 +522,15 @@ async fn glob_descends_for_a_deep_pattern_and_honours_exclude() {
         "{warning}"
     );
     assert!(
-        !warning.contains(".hidden"),
+        !warning.contains(".hidden/y.md"),
         "a hidden directory is not entered, as the walker does not: {warning}"
+    );
+    assert!(
+        warning.contains(&format!(
+            "1 folder was skipped: {}/allowed/.hidden",
+            root.display()
+        )),
+        "and the report says so (#2440): {warning}"
     );
     assert!(
         !warning.contains("skip/z.md"),

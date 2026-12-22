@@ -19,7 +19,8 @@ pub fn usage(usage: &Usage) -> Value {
 }
 
 /// One report as its record states it: the run it was judged as, the host's runtime `bound`,
-/// and the `decision` the preparation took on it (`proceed`, a `repair` or a `stop`).
+/// and the `decision` the preparation took on it (`proceed`, a `repair` or a `stop`). `partial` is
+/// there only when the host considered the part of a candidate a rehearsal can run.
 #[must_use]
 pub fn report(report: &RehearsalReport, bound: Duration, run: &Run, decision: &Value) -> Value {
     let observation = &report.observation;
@@ -37,7 +38,7 @@ pub fn report(report: &RehearsalReport, bound: Duration, run: &Run, decision: &V
         Attempt::Completed { elapsed_ms } => ("completed", Some(elapsed_ms)),
         Attempt::Stopped { elapsed_ms } => ("stopped", Some(elapsed_ms)),
     };
-    json!({
+    let mut entry = json!({
         "candidate_sha256": report.candidate_sha256, "admitted_digest": report.admitted_digest,
         "outcome": outcome(&report.outcome), "decision": decision,
         "attempt": attempt, "elapsed_ms": elapsed,
@@ -57,7 +58,18 @@ pub fn report(report: &RehearsalReport, bound: Duration, run: &Run, decision: &V
             "cause": match failure.cause { RecordedCause::Engine => "engine", RecordedCause::VerbError => "verb_error",
                 RecordedCause::Timeout => "timeout", RecordedCause::RetryExhausted => "retry_exhausted" },
         })),
-    })
+    });
+    if let Some(part) = &report.partial {
+        let left = part.not_rehearsed.iter();
+        entry["partial"] = json!({
+            "rehearsed": part.rehearsed,
+            "not_rehearsed": left.map(|(task, reason)| json!({"task": task, "reason": reason})).collect::<Vec<_>>(),
+        });
+        if let Some(stopped) = &part.stopped {
+            entry["partial"]["stopped"] = json!(stopped);
+        }
+    }
+    entry
 }
 
 fn outcome(outcome: &Rehearsal) -> Value {

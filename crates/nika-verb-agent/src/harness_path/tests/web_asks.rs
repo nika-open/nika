@@ -116,7 +116,7 @@ async fn a_web_ask_outside_the_grants_is_refused_and_the_run_goes_on() {
         let verdicts = Arc::new(Mutex::new(Vec::new()));
         let tape = vec![web(url, search, Arc::clone(&verdicts)), completed("done")];
         let mut asked = input(hosts);
-        asked.gate_answer = Some(serde_json::Value::Bool(true));
+        asked.gate_answer = Some(crate::GateAnswer::to_any_ask(true));
         let observer = VecObserver::default();
         run_on_harness(&seat_with(tape), asked, &observer)
             .await

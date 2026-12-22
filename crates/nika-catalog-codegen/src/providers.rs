@@ -109,7 +109,8 @@ pub struct ProviderModelEntry {
 
 /// A published retirement floor (schema `@1.2`): the provider retires the
 /// model not before `retires_not_before` and names `successor`, another
-/// wire of the same provider. A floor, never a retirement date.
+/// wire of the same provider. A floor, never a retirement date, unless
+/// `retired` says the provider retired the model (schema `@1.5`).
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -118,6 +119,14 @@ pub struct LifecycleEntry {
     pub successor: String,
     pub source: String,
     pub as_of: String,
+    /// The page read on `as_of` says the provider retired the model (schema
+    /// `@1.5`). Absent = a floor only.
+    #[serde(default)]
+    pub retired: bool,
+    /// The wire that answers a retired model's name, when the page says so
+    /// (schema `@1.5`). Absent on a retired model = its calls fail.
+    #[serde(default)]
+    pub redirects_to: Option<String>,
 }
 
 /// One sourced data-handling policy (schema `@1.1`) — the sovereignty
@@ -603,7 +612,17 @@ mod tests {
             successor: successor.to_string(),
             source: "https://docs.example/deprecations".to_string(),
             as_of: "2026-10-12".to_string(),
+            retired: false,
+            redirects_to: None,
         });
+        m
+    }
+
+    fn retired(m: ProviderModelEntry, successor: &str) -> ProviderModelEntry {
+        let mut m = retiring(m, successor);
+        if let Some(life) = &mut m.lifecycle {
+            life.retired = true;
+        }
         m
     }
 
@@ -666,6 +685,58 @@ mod tests {
         );
     }
 
+    /// `@1.5`: a retired model is never the default or the cheap model of its provider, and both
+    /// the successor it names and the wire that answers its name are models the provider still
+    /// serves: the words that name them must be ones an author can follow. Only a retired model
+    /// is answered by another.
+    #[test]
+    fn a_retired_model_is_no_default_and_names_a_served_successor() {
+        let check = |models: Vec<ProviderModelEntry>, default: &str, cheap: &str| {
+            let mut p = fixture_provider();
+            p.models = models;
+            p.default_model = default.to_string();
+            p.cheap_model = cheap.to_string();
+            validate_providers(&[p], Path::new("/x")).map_err(|e| e.to_string())
+        };
+        let old = || row("large", "demo-large", 200_000, 8192);
+        let next = || row("next", "demo-next", 1_000_000, 128_000);
+        let last = || row("last", "demo-last", 1_000_000, 128_000);
+        let gone = || retired(old(), "demo-next");
+        assert!(check(vec![gone(), next()], "demo-next", "demo-next").is_ok());
+        for (default, cheap) in [("demo-large", "demo-next"), ("demo-next", "demo-large")] {
+            let err = check(vec![gone(), next()], default, cheap).expect_err("retired default");
+            assert!(err.contains("names a retired model"), "{err}");
+        }
+        let chained = vec![gone(), retired(next(), "demo-last"), last()];
+        let err = check(chained, "demo-last", "demo-last").expect_err("retired successor");
+        assert!(err.contains("is retired too"), "{err}");
+        let answered = |mut m: ProviderModelEntry, by: &str| {
+            if let Some(life) = &mut m.lifecycle {
+                life.redirects_to = Some(by.to_string());
+            }
+            m
+        };
+        let redirected = vec![answered(gone(), "demo-next"), next()];
+        assert!(check(redirected, "demo-next", "demo-next").is_ok());
+        for (row, words) in [
+            (
+                answered(gone(), "demo-nowhere"),
+                "names no model of this provider",
+            ),
+            (answered(gone(), "demo-large"), "is retired too"),
+            (
+                answered(retiring(old(), "demo-next"), "demo-next"),
+                "is not retired",
+            ),
+        ] {
+            let err = check(vec![row, next()], "demo-next", "demo-next").expect_err(words);
+            assert!(err.contains(words), "{err}");
+        }
+        // A floor alone keeps its model callable, so it may stay a default.
+        let floor = vec![retiring(old(), "demo-next"), next()];
+        assert!(check(floor, "demo-large", "demo-next").is_ok());
+    }
+
     /// Each lifecycle law refuses alone: a malformed retirement date, a malformed reading date,
     /// a source that is not HTTPS.
     #[test]
@@ -678,6 +749,8 @@ mod tests {
                 successor: "demo-next".to_string(),
                 source: source.to_string(),
                 as_of: as_of.to_string(),
+                retired: false,
+                redirects_to: None,
             });
             p.models = vec![m, row("next", "demo-next", 1_000_000, 128_000)];
             validate_providers(&[p], Path::new("/x")).map_err(|e| e.to_string())

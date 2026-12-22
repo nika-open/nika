@@ -753,7 +753,12 @@ fn clause_restatement_keeps_the_admitted_budget_before_and_after_the_changed_wor
                 "next question: {question}"
             );
         }
-        let final_answer = session.turn("http://127.0.0.1:8123/orders");
+        let asked = session.turn("http://127.0.0.1:8123/orders");
+        assert!(
+            matches!(&asked, TurnOutcome::Question { key, .. } if key == "effect.send.approval"),
+            "the send is asked"
+        );
+        let final_answer = session.turn("automatic");
         let diagnostic = match &final_answer {
             TurnOutcome::Question { question, .. } | TurnOutcome::Facts(question) => {
                 question.as_str()

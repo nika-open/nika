@@ -1,0 +1,15 @@
+nika: p85w-model-counts-and-quotes
+model: mock/echo
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["./data/in.txt"], write: ["./out/themes.json"] }
+tasks:
+  source:
+    invoke: { tool: "nika:read", args: { path: "./data/in.txt" } }
+  themes:
+    with: { text: "${{ tasks.source.output }}" }
+    returns: { object: { themes: { array: { object: { theme: string, count: integer, examples: { array: string } } } } } }
+    infer: { prompt: "Find the three most frequent themes, how many lines each has, and two examples word for word: ${{ with.text }}" }
+  save:
+    with: { themes: "${{ tasks.themes.output.themes }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/themes.json", content: "${{ with.themes }}", create_dirs: true, overwrite: true } }

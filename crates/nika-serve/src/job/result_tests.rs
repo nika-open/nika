@@ -110,6 +110,96 @@ fn queued_refusal_and_run_claim_preserve_the_first_transition_in_both_orders() {
     }
 }
 
+/// #2422 · a failure's words weigh once in the bounded file: the record holds them whole, the
+/// terminal event and its settlement their first words. A reader of the job gets each whole,
+/// reopened too, and the settlement still names the task beside its text.
+#[test]
+fn a_long_failure_is_stored_once_and_read_whole_from_the_settlement() {
+    let words = format!(
+        "{}and its session delivered no image bytes",
+        "the task declares an image to save, ".repeat(20)
+    );
+    let whole = format!("task `render`: {words}");
+    let root = tempfile::tempdir().expect("root");
+    let store = JobStore::open(root.path()).expect("store");
+    let created = admitted_record(
+        store
+            .create_or_replay(key("long-failure"), digest(120))
+            .expect("create"),
+    );
+    transition(&store, created.id(), JobStatus::Running);
+    let failed = store
+        .transition_with_events(
+            created.id(),
+            JobStatus::Failed,
+            &[json!({
+                "kind": "execution.settled", "status": "failed",
+                "code": "NIKA-ASSERT-001", "message": whole,
+                "settlement": {"status": "failed", "error": {
+                    "code": "NIKA-ASSERT-001", "message": words, "task": "render",
+                }},
+            })],
+        )
+        .expect("failed");
+    let stored = std::fs::read_to_string(root.path().join("jobs/state.json")).expect("state");
+    assert_eq!(stored.matches("delivered no image bytes").count(), 1);
+    let state: serde_json::Value = serde_json::from_str(&stored).expect("json");
+    assert_eq!(state["jobs"][0]["record"]["error_message"], whole);
+    let event = failed.events()[0].payload();
+    for copy in [&event["message"], &event["settlement"]["error"]["message"]] {
+        let copy = copy.as_str().expect("a copy keeps its first words");
+        assert!(copy.len() <= 240 && copy.ends_with(" … [cut]"), "{copy}");
+    }
+    drop(store);
+    let reopened = JobStore::open(root.path()).expect("the stored bytes verify");
+    let read = reopened.get(created.id()).expect("get").expect("record");
+    for record in [failed.record(), &read] {
+        assert_eq!(record.error(), Some(("NIKA-ASSERT-001", whole.as_str())));
+        let error = &record.settlement().expect("settlement")["error"];
+        assert_eq!(error["message"], words);
+        assert_eq!(error["task"], "render");
+    }
+}
+
+/// Only a copy is shortened: a settlement that tells another failure than the record's keeps
+/// every word it has, on disk and as it is read.
+#[test]
+fn a_settlement_that_tells_another_failure_keeps_its_words() {
+    let billed = format!(
+        "the Run may have been billed; {}",
+        "its cost is unknown ".repeat(20)
+    );
+    let asserted = format!("the page is empty, {}", "and it should not be ".repeat(20));
+    let root = tempfile::tempdir().expect("root");
+    let store = JobStore::open(root.path()).expect("store");
+    let created = admitted_record(
+        store
+            .create_or_replay(key("two-failures"), digest(121))
+            .expect("create"),
+    );
+    transition(&store, created.id(), JobStatus::Running);
+    let failed = store
+        .transition_with_events(
+            created.id(),
+            JobStatus::Failed,
+            &[json!({
+                "kind": "execution.settled", "status": "failed",
+                "code": "cost_observation_failed", "message": billed,
+                "settlement": {"status": "failed", "error": {
+                    "code": "NIKA-ASSERT-001", "message": asserted, "task": "check",
+                }},
+            })],
+        )
+        .expect("failed");
+    let kept = &failed.events()[0].payload()["settlement"]["error"]["message"];
+    assert_eq!(*kept, json!(asserted));
+    let read = store.get(created.id()).expect("get").expect("record");
+    assert_eq!(
+        read.settlement().expect("settlement")["error"]["message"],
+        asserted
+    );
+}
+
 #[test]
 fn settlement_is_a_terminal_event_projection_across_reopen_and_later_events() {
     for status in [

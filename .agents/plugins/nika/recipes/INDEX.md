@@ -6,19 +6,22 @@
 
 | Intent | Recipe in recipes/ |
 |---|---|
-| only what is new, scheduled | monitor-new |
+| only what is new since last time | monitor-new |
+| a folder each week, one dated summary | folder-digest |
 | fields from one text | typed-call |
-| same step for every item | fan-out-map |
+| same model step for every item | fan-out-map |
+| one document per group of rows, no model | group-documents |
 | best of N versions | ensemble-judge |
 | review a pull request, with evidence | pr-review |
 | one article into posts per channel | repurpose |
 | answer from sources, cited | research-brief |
 | survive a model outage | fallback-route |
-| every file of a folder | map-reduce-files |
+| every file of a folder, as rows | map-reduce-files |
+| a CSV with bad rows | csv-rejects |
 | improve until good enough | refine-loop |
 | images on agent seats | image-series |
 
-Knobs: `for_each {items, max_parallel (absent = unbounded), max_items, fail_fast: false, deadline}`, `on_error {recover | skip, on_codes}`, `retry {max_attempts, on_codes}`, `group:` fold, `when:`, `after: terminal`, `returns:` + `max_tokens`. Output default: `out/<name>/`. Detail: the Praxis pattern map, skills/nika-authoring/references/patterns.md.
+Knobs: `for_each {items, max_parallel (absent = unbounded), max_items, fail_fast: false, deadline}` (for a computed list, `max_items` × `max_tokens` is the cost judged before a run), `on_error {recover | skip, on_codes}`, `retry {max_attempts, on_codes}`, `group:` fold, `when:`, `after: terminal`, `returns:` + `max_tokens`. Output default: `out/<name>/`. Detail: the Praxis pattern map, skills/nika-authoring/references/patterns.md.
 
 Builtins (args: `nika catalog --tools --json`):
 - nika:fetch · web page, feed, API, crawl
@@ -32,7 +35,7 @@ Builtins (args: `nika catalog --tools --json`):
 - nika:convert · json·yaml·toml·csv
 - nika:validate · JSON Schema check
 - nika:assert · stop when a law is false
-- nika:json_diff · what changed
+- nika:json_diff · what changed in an object
 - nika:json_merge_patch · apply overrides
 - nika:hash · fingerprint, dedupe key
 - nika:date · now, windows, diffs

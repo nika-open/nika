@@ -160,11 +160,16 @@ pub(crate) fn rollback_if_broken(
 /// keeps — and the SAME JSON rides both, so the caller writes `workflow`
 /// back either way and repairs the rest from `verdict`. A clean re-audit a
 /// run refuses is never green: it says `run ready ✖`, and `verdict` keeps
-/// each blocker.
-pub(crate) fn check_fix(original: &str, native_strict: bool) -> Result<String, String> {
+/// each blocker. `verbose` makes `verdict` the full report of a file that
+/// stays refused, as it does on the plain tool.
+pub(crate) fn check_fix(
+    original: &str,
+    native_strict: bool,
+    verbose: bool,
+) -> Result<String, String> {
     let outcome = repair(original);
     let (clean, run_ready, verdict) =
-        match crate::tools::audit(&outcome.round.source, native_strict) {
+        match crate::tools::audit(&outcome.round.source, native_strict, verbose) {
             Ok(audit) => (true, audit.run_ready, audit.text),
             Err(text) => (false, false, text),
         };
@@ -465,6 +470,23 @@ mod tests {
         let off = execute("nika_check", &json!({ "workflow": wf, "fix": false }));
         assert_eq!(plain, off);
         assert!(!plain.expect("green").contains("fix_version"));
+    }
+
+    /// `verdict` is what the plain tool answers about the repaired source, terse or full (#2560).
+    #[test]
+    fn the_fix_verdict_is_the_plain_answer_terse_or_full() {
+        let wf = "nika: t\ntasks:\n  a:\n    after: { ghost: success }\n    invoke: { tool: \"nika:jq\", args: { input: 1, expression: \".\" } }\n";
+        for verbose in [false, true] {
+            let ask = |fix: bool| {
+                let args = json!({ "workflow": wf, "fix": fix, "verbose": verbose });
+                execute("nika_check", &args).expect_err("still refused")
+            };
+            let (fixed, plain) = (ask(true), ask(false));
+            let start = fixed.find('{').expect("the payload follows its one line");
+            let fixed: Value = serde_json::from_str(&fixed[start..]).expect("JSON");
+            assert_eq!(fixed["verdict"], json!(plain));
+            assert_eq!(plain.contains("\"verdicts\""), verbose, "{plain}");
+        }
     }
 
     /// The repair door is declared where it is honoured — and OFF by

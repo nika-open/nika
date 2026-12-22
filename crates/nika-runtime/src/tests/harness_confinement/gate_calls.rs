@@ -9,8 +9,10 @@
 use std::collections::BTreeMap;
 
 use futures_util::StreamExt as _;
+use nika_kernel::tool_executor::ToolResult;
 
 use super::*;
+use crate::approval::{ApprovalTicket, PausedApproval, Released};
 use crate::resume::{PriorSuccess, ResumePlan, fields};
 
 /// What one session of the scripted seat plays after its confinement beat.
@@ -18,6 +20,8 @@ use crate::resume::{PriorSuccess, ResumePlan, fields};
 enum Play {
     /// So many MCP tool approvals (the one ask a person answers), then the turn completes.
     Asks(usize),
+    /// One MCP tool approval of this call, then the turn completes.
+    AsksFor(&'static str),
     /// An answer chunk, then no further beat: a turn in flight until it is dropped.
     Hangs,
 }
@@ -80,6 +84,13 @@ impl DynAgentBackend for ScriptedSeat {
                     .chain([done])
                     .collect();
                 Box::pin(futures_util::stream::iter(beats))
+            }
+            Play::AsksFor(call) => {
+                let done = Ok(HarnessEvent::Completed {
+                    outcome: Box::new(HarnessOutcome::new("written")),
+                });
+                let ask = super::mcp_approval_of(call, Arc::clone(&self.verdicts));
+                Box::pin(futures_util::stream::iter([confined, Ok(ask), done]))
             }
             Play::Hangs => {
                 let chunk = Ok(HarnessEvent::MessageChunk {
@@ -156,12 +167,30 @@ const LEGS: [&str; 2] = [
     "01a1454faaab7077bc1287282886951d",
 ];
 
+/// The ticket a composer folds from the pause a leg's journal ends on, when that pause holds one.
+pub(super) fn paused_from(journal: &[Event]) -> Option<PausedApproval> {
+    let pause = (journal.iter()).find(|e| e.kind == EventKind::WorkflowPaused)?;
+    let opening = (journal.iter()).find(|e| e.kind == EventKind::WorkflowStarted)?;
+    let ticket = ApprovalTicket::new(
+        pause.str_field("approval_shown_hash")?.to_owned(),
+        pause.str_field("approval_nonce")?.to_owned(),
+        pause.str_field("task")?.to_owned(),
+        pause.int_field("approval_minted_at_ms")?,
+        u32::try_from(pause.int_field("approval_ttl_seconds").unwrap_or(0)).ok()?,
+    )
+    .with_released((pause.str_field(fields::APPROVAL_RELEASED)).and_then(Released::from_json));
+    Some(PausedApproval::new(ticket, opening.id.uuid.to_string()))
+}
+
 /// A leg of a gated run on `seat`, pausing on its gates: the first leg when it `continues`
 /// nothing, else the leg a composer builds from the paused journal it continues, that
-/// journal's completed tasks as its resume plan, its run (the trace id given) named as the one
-/// continued, and the person's yes bound to the task `draw`.
+/// journal's completed tasks as its resume plan, the ticket it paused on, its run (the trace id
+/// given) named as the one continued, and the person's yes bound to the task `draw`.
 fn leg(world: &World, seat: &Arc<ScriptedSeat>, continues: Option<(&[Event], &str)>) -> Seated {
-    let seated = runtime(&world.0)
+    // Any image the task sends its seat reads as the same small PNG, whatever its path.
+    let png = serde_json::json!({ "bytes_base64": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI" });
+    let read = ToolResult::success("tc", "read").with_structured(png);
+    let seated = runtime_on(&world.0, MockToolExecutor::new().enqueue_ok(read))
         .with_prompt_pause(true)
         .with_harness_backend(seat.clone(), "tape".into())
         .expect("the project holds the seat");
@@ -171,6 +200,7 @@ fn leg(world: &World, seat: &Arc<ScriptedSeat>, continues: Option<(&[Event], &st
     let yes = BTreeMap::from([("draw".to_owned(), serde_json::Value::Bool(true))]);
     seated
         .with_resume_plan(plan_from(journal))
+        .with_paused_approval(paused_from(journal))
         .with_resumed_from(Some(run.to_owned()))
         .with_prompt_answers(yes)
 }
@@ -416,4 +446,301 @@ async fn a_gate_in_a_fan_out_counts_its_turn_and_not_the_siblings_it_drops() {
         (Some(0), Some(1), Some("unpriced"))
     );
     assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (0, 1));
+}
+
+/// The seat asks for one call on the first leg and for another on every later one: the person
+/// answered the first.
+const OTHER_ASK: fn(usize, &str) -> Play = |opened, _| {
+    Play::AsksFor(if opened == 0 {
+        "server `docs`, tool `search`"
+    } else {
+        "server `deploy`, tool `release`"
+    })
+};
+
+/// The yes given to one call never grants another. The resumed session asks for a call the
+/// person was never shown: the run pauses again, on that call, and grants nothing. The yes is
+/// not spent: the ticket it was given under still binds the call it named.
+#[tokio::test]
+async fn a_yes_to_one_call_never_grants_another() {
+    let world = world("other-ask");
+    let seat = ScriptedSeat::new(OTHER_ASK);
+    let (first, one) = run_yaml(&leg(&world, &seat, None), SOLO).await;
+    assert!(first.paused.is_some());
+    let (second, two) = run_yaml(&leg(&world, &seat, Some((&one, LEGS[0]))), SOLO).await;
+    assert!(
+        seat.verdicts.lock().unwrap().is_empty(),
+        "the other call was never granted"
+    );
+    let gate = (second.paused.as_ref()).unwrap_or_else(|| panic!("no second pause: {two:?}"));
+    assert_eq!(
+        gate.message.as_deref(),
+        Some(
+            "no tool named · execute: the harness's own MCP call server `deploy`, tool `release` · one call, \
+             its arguments not known to Nika"
+        )
+    );
+    assert_eq!(
+        asked_again(&two),
+        Some("this is not the call the answer was given to, so that answer was not used")
+    );
+
+    // Resumed again from the first leg, on a seat that asks what was answered: the yes binds.
+    let same = ScriptedSeat::new(|_, _| Play::AsksFor("server `docs`, tool `search`"));
+    let (third, three) = run_yaml(&leg(&world, &same, Some((&one, LEGS[0]))), SOLO).await;
+    assert!(third.ok && third.paused.is_none(), "{three:?}");
+    assert_eq!(
+        *same.verdicts.lock().unwrap(),
+        [PermissionDecision::AllowOnce]
+    );
+}
+
+/// Why the pause a leg's journal ends on puts a question again.
+fn asked_again(journal: &[Event]) -> Option<&str> {
+    (journal.iter())
+        .find(|e| e.kind == EventKind::WorkflowPaused)
+        .and_then(|pause| pause.str_field("asked_again"))
+}
+
+/// The yes to an agent's call holds in the run it was given in, once, and whenever it comes: a
+/// person may answer days later. A second resume of the same pause and another run's ticket each
+/// grant nothing. The run pauses again on the same call and says why.
+#[tokio::test]
+async fn a_yes_to_a_call_counts_once_in_its_run_and_has_no_time_limit() {
+    let world = world("held-ask");
+    let asks: fn(usize, &str) -> Play = |_, _| Play::Asks(1);
+    let (_, one) = run_yaml(&leg(&world, &ScriptedSeat::new(asks), None), SOLO).await;
+    let pause = (one.iter()).find(|e| e.kind == EventKind::WorkflowPaused);
+    let window = pause.expect("a pause").field("approval_ttl_seconds");
+    assert!(
+        window.is_none(),
+        "the pause announces no window: {window:?}"
+    );
+    let ticket = || paused_from(&one).expect("the pause holds a ticket");
+    let spent = ticket();
+    let (again, mut late, mut foreign) = (spent.clone(), ticket(), ticket());
+    late.ticket.minted_at_ms -= 30 * 24 * 3_600 * 1_000;
+    foreign.trace_nonce = "another run".to_owned();
+    let used = "the answer to this call was already used by another resume, so it was not used \
+                again";
+    for (paused, why) in [
+        (spent, None),
+        (again, Some(used)),
+        (late, None),
+        (
+            foreign,
+            Some("the answer was given in another run, so it was not used"),
+        ),
+    ] {
+        let seat = ScriptedSeat::new(asks);
+        let resume = leg(&world, &seat, Some((&one, LEGS[0]))).with_paused_approval(Some(paused));
+        let (outcome, events) = run_yaml(&resume, SOLO).await;
+        assert_eq!(outcome.paused.is_some(), why.is_some(), "{events:?}");
+        assert_eq!(asked_again(&events), why);
+        let granted = seat.verdicts.lock().unwrap().len();
+        assert_eq!(granted, usize::from(why.is_none()), "{why:?}");
+    }
+}
+
+/// The items of a `for_each:` each put the same call to a person, and the run pauses once, on
+/// one of them: the question names the item and says how many items a yes covers. Answered,
+/// every session gets its one call, and the run completes, over one item and over three.
+#[tokio::test]
+async fn a_yes_to_a_fan_out_lets_the_call_through_in_each_item() {
+    for (name, items, sessions) in [
+        ("one", "{ items: [\"a\"] }", 1_usize),
+        ("three", "{ items: [\"a\", \"b\", \"c\"] }", 3),
+        (
+            "all",
+            "{ items: [\"a\", \"b\", \"c\"], fail_fast: false }",
+            3,
+        ),
+    ] {
+        let world = world(&format!("fan-yes-{name}"));
+        let agent = "    agent:\n      prompt: ";
+        let each = format!("    for_each: {items}\n{agent}\"draw ${{{{ item }}}}\"\n");
+        let yaml = SOLO.replace(&format!("{agent}\"write the report\"\n"), &each);
+        let asks: fn(usize, &str) -> Play = |_, _| Play::Asks(1);
+        let (first, one) = run_yaml(&leg(&world, &ScriptedSeat::new(asks), None), &yaml).await;
+        let question = first
+            .paused
+            .as_ref()
+            .and_then(|pause| pause.message.clone());
+        let question = question.expect("the run pauses on a question");
+        let covers = match sessions {
+            1 => "· a yes lets one such call through in the one item of this list".to_owned(),
+            many => {
+                format!(
+                    "· a yes lets one such call through in each of the {many} items of this list"
+                )
+            }
+        };
+        assert!(
+            question.starts_with("for_each item [") && question.ends_with(&covers),
+            "{question}"
+        );
+        let seat = ScriptedSeat::new(asks);
+        let (second, two) = run_yaml(&leg(&world, &seat, Some((&one, LEGS[0]))), &yaml).await;
+        assert!(second.ok && second.paused.is_none(), "{name}: {two:?}");
+        assert_eq!(
+            *seat.verdicts.lock().unwrap(),
+            vec![PermissionDecision::AllowOnce; sessions]
+        );
+    }
+}
+
+/// [`SOLO`] once for each item of `list`, the text the file gives as its `for_each:`.
+fn over(list: &str) -> String {
+    let agent = "    agent:\n      prompt: ";
+    let each = format!("    for_each: {{ items: {list} }}\n{agent}\"draw ${{{{ item }}}}\"\n");
+    SOLO.replace(&format!("{agent}\"write the report\"\n"), &each)
+}
+
+/// The yes given to an agent's call holds for the task and the items the question was asked over.
+/// The task edited, another image sent to it, its permits widened, another list or a longer one:
+/// the call the person approved is not that one, so the run pauses again, lets nothing through and names what
+/// changed. The answer to the new question lets the call through, in each item it was asked over.
+#[tokio::test]
+async fn a_yes_to_a_call_holds_for_the_task_and_the_items_it_was_asked_over() {
+    let asks: fn(usize, &str) -> Play = |_, _| Play::Asks(1);
+    let edited = "task `draw` was edited since the question was asked";
+    let named = |names: &str| {
+        let file = over("\"${{ const.names }}\"");
+        file.replace(
+            "tasks:\n",
+            &format!("const: {{ names: {names} }}\ntasks:\n"),
+        )
+    };
+    let sends = |image: &str| {
+        let file = SOLO.replace("{}", "{ fs: { read: [\"./refs/**\"] } }");
+        format!("{file}      vision: [{{ source: file, path: \"{image}\" }}]\n")
+    };
+    let sends_named = |image: &str| {
+        let named = format!("const: {{ picture: \"{image}\" }}\ntasks:\n");
+        sends("${{ const.picture }}").replace("tasks:\n", &named)
+    };
+    for (at, (asked, answered, why, sessions)) in [
+        (
+            SOLO.to_owned(),
+            SOLO.replace("write the report", "delete every page"),
+            edited,
+            1,
+        ),
+        (sends("./refs/a.png"), sends("./refs/b.png"), edited, 1),
+        (
+            sends_named("./refs/a.png"),
+            sends_named("./refs/b.png"),
+            "`const.picture` has changed since the question was asked",
+            1,
+        ),
+        (
+            SOLO.to_owned(),
+            SOLO.replace("permits: {}", "permits: { exec: true }"),
+            "the permits task `draw` uses have changed since the question was asked",
+            1,
+        ),
+        (over("[\"a\", \"b\"]"), over("[\"x\", \"y\"]"), edited, 2),
+        (over("[\"a\"]"), over("[\"a\", \"b\", \"c\"]"), edited, 3),
+        (
+            named("[\"a\"]"),
+            named("[\"a\", \"b\"]"),
+            "`const.names` has changed and the items of task `draw` have changed since the question \
+             was asked",
+            2,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let world = world(&format!("asked-over-{at}"));
+        let (_, one) = run_yaml(&leg(&world, &ScriptedSeat::new(asks), None), &asked).await;
+        let seat = ScriptedSeat::new(asks);
+        let resume = leg(&world, &seat, Some((&one, LEGS[0])));
+        let (second, two) = run_yaml(&resume, &answered).await;
+        let granted = seat.verdicts.lock().unwrap().len();
+        assert_eq!(granted, 0, "{at}: a call nobody was asked about");
+        assert!(second.paused.is_some(), "{at}: {two:?}");
+        let said = asked_again(&two).expect("the pause says why");
+        assert!(said.starts_with(why), "{at}: {said}");
+        assert!(
+            said.contains("must stay the same from the question to the answer"),
+            "{at}: {said}"
+        );
+
+        let seat = ScriptedSeat::new(asks);
+        let resume = leg(&world, &seat, Some((&two, LEGS[1])));
+        let (third, three) = run_yaml(&resume, &answered).await;
+        assert!(third.ok && third.paused.is_none(), "{at}: {three:?}");
+        assert_eq!(
+            *seat.verdicts.lock().unwrap(),
+            vec![PermissionDecision::AllowOnce; sessions]
+        );
+    }
+}
+
+/// An answer that is neither a yes nor a no grants nothing, and the next pause says so.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_says_so() {
+    let world = world("a-word");
+    let asks: fn(usize, &str) -> Play = |_, _| Play::Asks(1);
+    let (_, one) = run_yaml(&leg(&world, &ScriptedSeat::new(asks), None), SOLO).await;
+    let seat = ScriptedSeat::new(asks);
+    let unread = BTreeMap::from([("draw".to_owned(), serde_json::json!("sure"))]);
+    let resume = leg(&world, &seat, Some((&one, LEGS[0]))).with_prompt_answers(unread);
+    let (outcome, events) = run_yaml(&resume, SOLO).await;
+    assert!(outcome.paused.is_some() && seat.verdicts.lock().unwrap().is_empty());
+    assert_eq!(
+        asked_again(&events),
+        Some(
+            "the answer given to this call is not a yes or a no (`true`, `false`, `yes` or \
+             `no`), so it was not used"
+        )
+    );
+}
+
+/// One yes lets one call through, and a resumed session starts over: an agent that makes two
+/// such calls pauses on its second one however often it is answered. The pause after a call was
+/// let through says so, whether it is the same call or another, and says the way out.
+#[tokio::test]
+async fn an_agent_that_asks_twice_is_told_why_it_pauses_again() {
+    let world = world("asks-twice");
+    let twice = ScriptedSeat::new(|_, _| Play::Asks(2));
+    let (first, one) = run_yaml(&leg(&world, &twice, None), SOLO).await;
+    assert!(first.paused.is_some());
+    assert_eq!(asked_again(&one), None, "the first question is new");
+    let mut from = one;
+    for round in 1..=2 {
+        let (outcome, events) = run_yaml(&leg(&world, &twice, Some((&from, LEGS[0]))), SOLO).await;
+        assert!(outcome.paused.is_some(), "round {round}");
+        assert_eq!(twice.verdicts.lock().unwrap().len(), round, "one a leg");
+        let why = asked_again(&events).expect("the pause says why");
+        assert!(
+            why.starts_with("this agent asked for this call a second time"),
+            "{why}"
+        );
+        assert!(
+            why.contains("split the work into two tasks") && why.contains("`permits:`"),
+            "{why}"
+        );
+        from = events;
+    }
+}
+
+/// An answer handed to a run nobody was asked in grants nothing: there is no question it could
+/// have answered. The run pauses at the agent's first ask.
+#[tokio::test]
+async fn an_answer_with_no_paused_ask_grants_nothing() {
+    let world = world("no-ask-yet");
+    let seat = ScriptedSeat::new(|_, _| Play::Asks(1));
+    let yes = BTreeMap::from([("draw".to_owned(), serde_json::Value::Bool(true))]);
+    let fresh = leg(&world, &seat, None).with_prompt_answers(yes);
+    let (outcome, events) = run_yaml(&fresh, SOLO).await;
+    assert!(
+        seat.verdicts.lock().unwrap().is_empty(),
+        "an unasked yes granted a call"
+    );
+    let gate = (outcome.paused.as_ref()).unwrap_or_else(|| panic!("no pause: {events:?}"));
+    assert_eq!(gate.task, "draw");
+    let why = asked_again(&events).expect("the pause says the answer was not used");
+    assert!(why.contains("matches no recorded question"), "{why}");
 }

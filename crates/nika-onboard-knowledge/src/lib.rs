@@ -54,6 +54,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use nika_compile::{AuthoringKnowledge, KnowledgeReference};
+use nika_compile_seats::foundry::brief;
 use nika_compile_seats::foundry::entry::entry_text;
 use nika_compile_seats::foundry::recall::{
     block_metadata, interleave, rank, rank_by_stems, text_of, tokens,
@@ -81,6 +82,7 @@ pub mod fixture;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod legacy;
+mod relevance;
 
 pub use admission::{ADMISSION_PROFILE, RELEASE_FORMAT, RefusalCode, TrustedIdentity};
 pub use catalog::Catalogue;
@@ -114,7 +116,15 @@ pub fn redact_host_paths(identity: &mut serde_json::Value) {
 /// « with ») is not reached.
 /// v8 ranks the families by their words' light French stems, in the request and in the rows
 /// (« importées » meets « importer »); the rows reached by their own text keep their words.
-pub const PACK_BUILDER: &str = "nika-compile/knowledge-door-v8";
+/// v9 states, under profile r2, how close each reached row is to the request (`relevance`) and
+/// the line an author reads in place of a row that is not among the closest; the references
+/// still hold every row whole, for a seat that judges them.
+pub const PACK_BUILDER: &str = "nika-compile/knowledge-door-v9";
+
+/// The share of the closest row of its kind from which a row is read whole. Measured on nine
+/// requests: from half, a third of the pack's text; from three quarters, a quarter of it, with
+/// the same right workflows as the whole pack; no row whole, more needless model steps.
+const WHOLE_FROM: f64 = 0.75;
 
 /// Why the knowledge door refused a source: a named source is never replaced by no knowledge.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -431,6 +441,7 @@ impl Snapshot {
             composition.widen_lists();
             self.recall_boundaries(&examples, exclude_corpus, &mut composition);
             self.recall_contracts(&mut composition);
+            composition.brief(self, &self.shares(intent, &families, &examples));
         }
         composition.close();
         let mut pack = AuthoringKnowledge {
@@ -594,7 +605,7 @@ impl Snapshot {
         intent: &str,
         exclude_corpus: Option<&str>,
         composition: &mut Composition,
-    ) -> Vec<String> {
+    ) -> Vec<(String, f64)> {
         let examples: Vec<&Value> = self
             .rows("examples")
             .iter()
@@ -606,24 +617,17 @@ impl Snapshot {
             text_of(r, &["intent", "title"])
         });
         composition.count("examples", examples.len(), ranked.len());
-        let recalled = ranked.iter().map(|(id, _)| id.clone()).collect();
-        for (id, score) in ranked {
-            let text = self.presentable(&id, composition, |row, text| {
+        for (id, score) in &ranked {
+            let text = self.presentable(id, composition, |row, text| {
                 format!(
                     "intent: {}\n```yaml\n{}\n```",
                     text_of(row, &["intent"]),
                     text.trim_end()
                 )
             });
-            composition.offer(
-                "examples",
-                "example",
-                &id,
-                &format!("bm25 {score:.2}"),
-                text,
-            );
+            composition.offer("examples", "example", id, &format!("bm25 {score:.2}"), text);
         }
-        recalled
+        ranked
     }
 
     /// 6 · each recalled family's skill, in the families' order; under r2 then every skill whose
@@ -662,25 +666,29 @@ impl Snapshot {
         }
     }
 
-    /// 7 · under r2, the boundaries of the recalled examples: every counterexample that
-    /// contrasts with one, never one of the case's own corpus, presented as a boundary.
+    /// 7 · under r2, the boundaries of the recalled examples and blocks: every counterexample that
+    /// stands beside one ([`Self::beside`]), never one of the case's own corpus, presented as a
+    /// boundary.
     fn recall_boundaries(
         &self,
-        examples: &[String],
+        examples: &[(String, f64)],
         exclude_corpus: Option<&str>,
         composition: &mut Composition,
     ) {
         let rows = self.rows("counterexamples");
+        let standing: Vec<(&str, Vec<&str>)> = (rows.iter())
+            .filter(|row| exclude_corpus.is_none_or(|c| row["corpus"].as_str() != Some(c)))
+            .filter_map(|row| Some((row["id"].as_str()?, self.beside(row))))
+            .collect();
+        let blocks = (composition.references.iter()).filter(|r| r.kind == "block");
         let mut boundaries: Vec<(String, String)> = Vec::new();
-        for example in examples {
-            for row in rows.iter().filter(|row| {
-                exclude_corpus.is_none_or(|c| row["corpus"].as_str() != Some(c))
-                    && (row["contrasts_with"].as_array().into_iter().flatten())
-                        .any(|to| to == example.as_str())
-            }) {
-                let id = row["id"].as_str().unwrap_or_default().to_owned();
-                if !boundaries.iter().any(|(seen, _)| *seen == id) {
-                    boundaries.push((id, format!("contrasts with {example}")));
+        let examples = examples.iter().map(|(id, _)| id);
+        for recalled in examples.chain(blocks.map(|r| &r.id)) {
+            for (id, beside) in &standing {
+                if beside.contains(&recalled.as_str())
+                    && !boundaries.iter().any(|(seen, _)| seen == id)
+                {
+                    boundaries.push(((*id).to_owned(), format!("contrasts with {recalled}")));
                 }
             }
         }
@@ -689,6 +697,20 @@ impl Snapshot {
             let text = self.entry(&id, composition);
             composition.offer("counterexamples", "counterexample", &id, &why, text);
         }
+    }
+
+    /// The recalled rows a counterexample is read beside: the examples it contrasts with or, when
+    /// it names none, the blocks that realize the patterns it contrasts with.
+    fn beside<'a>(&'a self, row: &'a Value) -> Vec<&'a str> {
+        let named: Vec<&str> = (row["contrasts_with"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        if named.iter().any(|id| id.starts_with("example:")) {
+            return named;
+        }
+        (named.iter())
+            .flat_map(|pattern| self.sources(pattern, "REALIZES"))
+            .collect()
     }
 
     /// 8 · under r2, the contracts the presented blocks and examples use: each callable and
@@ -801,7 +823,8 @@ fn manifest_text<'a>(manifest: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// The digest of what a pack can present to a seat: every reference (kind · id · the sha256 of
-/// its text, in the seat's order) and every repair principle by diagnostic code.
+/// its text, in the seat's order), the line that stands for one and every repair principle by
+/// diagnostic code.
 #[must_use]
 pub fn pack_sha256(pack: &AuthoringKnowledge) -> String {
     let references: Vec<Value> = pack
@@ -809,7 +832,11 @@ pub fn pack_sha256(pack: &AuthoringKnowledge) -> String {
         .iter()
         .map(|r| json!([r.kind, r.id, sha256_hex(r.text.as_bytes())]))
         .collect();
-    let record = json!({"references": references, "repairs": pack.repairs});
+    let mut record = json!({"references": references, "repairs": pack.repairs});
+    if brief::stated(pack) {
+        record["lines"] = json!(brief::lines(pack, "rows"));
+        record["builtins"] = json!(brief::lines(pack, brief::BUILTINS));
+    }
     sha256_hex(record.to_string().as_bytes())
 }
 
@@ -830,7 +857,7 @@ const PRESENTED_LISTS: [&str; 4] = ["patterns", "blocks", "examples", "skills"];
 const R2_LISTS: [(&str, &str); 2] = [
     (
         "counterexamples",
-        "the counterexamples that contrast with a recalled example: boundaries, never components",
+        "the counterexamples that contrast with a recalled example or, naming none, with what a recalled block realizes: boundaries, never components",
     ),
     (
         "contracts",
@@ -878,6 +905,69 @@ impl Composition {
         );
         self.selection["selector"]["skills"] =
             json!("each recalled family's, then BM25 over title, scope and occasions");
+        self.selection["selector"]["quota"] =
+            json!("none: no count and no byte limit, every row the recall reaches is in the pack");
+    }
+
+    /// State how each reference is read: whole when its share of the closest row of its kind
+    /// reaches [`WHOLE_FROM`], or by the line that stands for it, with the reason. A
+    /// counterexample follows the row it is read beside ([`Snapshot::beside`]). A pattern has no
+    /// body and a construct's law is in the language's schema an author reads beside the pack, so
+    /// both are read by their line. Every builtin of the release has its line apart
+    /// ([`brief::BUILTINS`]): the door that sends the callable contracts decides which go whole.
+    fn brief(&mut self, snapshot: &Snapshot, shares: &relevance::Shares) {
+        let close = |id: &str| shares.get(id).is_some_and(|share| *share >= WHOLE_FROM);
+        let mut rows = serde_json::Map::new();
+        for reference in &self.references {
+            let Some(row) = snapshot.row(&reference.id) else {
+                continue;
+            };
+            let (whole, why) = match reference.kind.as_str() {
+                "counterexample" => (
+                    snapshot.beside(row).into_iter().any(close),
+                    "nothing it is read beside is among the closest".to_owned(),
+                ),
+                "pattern" => (false, "a pattern has no body: its line says it".to_owned()),
+                "construct" => (
+                    false,
+                    "the language's schema beside it carries it".to_owned(),
+                ),
+                "callable" => continue,
+                kind => (
+                    close(&reference.id),
+                    format!(
+                        "{} of the closest {kind}, whole from {WHOLE_FROM}",
+                        relevance::said(shares.get(&reference.id).copied().unwrap_or_default())
+                    ),
+                ),
+            };
+            if let (false, Some(line)) = (whole, brief::line(row)) {
+                let mut row = brief::stand_in(&line, Some(&reference.text));
+                row["why"] = json!(why);
+                rows.insert(reference.id.clone(), row);
+            }
+        }
+        let mut builtins = serde_json::Map::new();
+        for row in snapshot.rows("callables") {
+            if let (Some(id), Some(line)) = (row["id"].as_str(), brief::line(row))
+                && id.starts_with("callable:nika:")
+            {
+                let recalled = self.references.iter().find(|r| r.id == id);
+                let whole = recalled.map(|r| r.text.as_str());
+                builtins.insert(id.to_owned(), brief::stand_in(&line, whole));
+            }
+        }
+        for list in ["blocks", "examples", "skills"] {
+            for entry in self.selection[list].as_array_mut().into_iter().flatten() {
+                let share = (entry["id"].as_str()).and_then(|id| shares.get(id));
+                entry["share"] = json!(share.map(|share| relevance::said(*share)));
+            }
+        }
+        self.selection[brief::ONE_LINE] = json!({
+            "law": "an author with no decision seat reads each of these rows as its line and every other reference whole; a seat's judgment replaces it. A builtin is read with the callable contracts, whole or as its line: the call's receipt says which",
+            "rows": rows,
+            (brief::BUILTINS): builtins,
+        });
     }
 
     /// A family the recall selected: it steers the patterns, it is never a reference itself.

@@ -327,6 +327,29 @@ mod tests {
     #[cfg(feature = "capabilities")]
     use crate::types::model::TokenLimitParam;
 
+    /// `OpenRouter`'s list of 2026-12-22: a 5.6 model is billed at its own rates there, never at
+    /// those of the `claude-…-5` row its name contains.
+    #[test]
+    fn claude_5_6_has_its_own_openrouter_rates() {
+        for (name, input, output, cache_read) in [
+            ("claude-opus-5.6", 4.0, 20.0, 0.2),
+            ("claude-sonnet-5.6", 2.0, 10.0, 0.1),
+            ("claude-opus-5", 5.0, 25.0, 0.5),
+        ] {
+            let row = find_pricing_scoped("openrouter", &format!("anthropic/{name}")).expect(name);
+            assert_eq!(row.model_pattern, format!("anthropic/{name}"));
+            assert_eq!(
+                (
+                    row.input_per_million,
+                    row.output_per_million,
+                    row.cache_read_per_million
+                ),
+                (input, output, Some(cache_read)),
+                "{name}"
+            );
+        }
+    }
+
     // ── Pricing count ───────────────────────────────────────────
 
     #[test]

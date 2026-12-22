@@ -7,6 +7,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::tests::{
     TestWorld, auth_header, events_request, get_request, limits, parse_sse_data, post_request,
     snapshot_body, wait_for_status,
@@ -75,6 +77,68 @@ async fn failed_job_get_and_sse_name_the_redacted_nika_code() {
     assert_eq!(settled["code"], "NIKA-ASSERT-001", "{settled}");
     assert_eq!(settled["message"], "task boom: expected true", "{settled}");
     assert!(settled.get("secret").is_none());
+    server.stop().await.expect("clean stop");
+}
+
+/// A backend whose task `render` fails with the words the test gives it.
+struct SayingBackend(String);
+
+impl ExecutionBackend for SayingBackend {
+    fn execute<'a>(
+        &'a self,
+        _context: ExecutionContext<'a>,
+    ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
+        let said = self.0.clone();
+        Box::pin(async move {
+            use nika_event::settlement::{RunCause, RunSettlement, RunState, SettlementError};
+            let mut settlement = RunSettlement::new(RunState::Failed, RunCause::TaskFailed);
+            let task = Some("render".to_owned());
+            settlement.error = Some(SettlementError::new("NIKA-ASSERT-001", said.clone(), task));
+            ExecutionOutcome::failed("NIKA-ASSERT-001", format!("task `render`: {said}"))
+                .with_settlement(settlement)
+        })
+    }
+}
+
+/// #2422 · the reason a job failed is whole on the job and on its settled event: a client of
+/// the door holds no journal, and the end of the sentence is the part that says why. The
+/// settlement of each says it whole too, which is the copy an SDK reads first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_job_keeps_its_whole_reason() {
+    let said = format!(
+        "for_each item [0] false: {} and its session delivered no image bytes",
+        ["the task declares an image to save"; 14].join(", ")
+    );
+    let reason = format!("task `render`: {said}");
+    assert!(reason.len() > 500, "{}", reason.len());
+    let world = TestWorld::new();
+    let server = world
+        .start(Arc::new(SayingBackend(said.clone())), limits())
+        .await;
+    let created = server
+        .request(&post_request(
+            r#"{"workflow":"root.nika"}"#,
+            "whole-reason",
+            &auth_header(),
+        ))
+        .await;
+    let id = created.json()["id"].as_str().expect("id").to_owned();
+    wait_for_status(&server, &id, "failed")
+        .await
+        .expect("failed");
+    let job = server
+        .request(&get_request(&format!("/v1/jobs/{id}")))
+        .await;
+    assert_eq!(job.json()["error"]["message"], reason, "{}", job.body);
+    let nested = json!({"code": "NIKA-ASSERT-001", "message": said, "task": "render"});
+    assert_eq!(job.json()["settlement"]["error"], nested, "{}", job.body);
+    let streamed = server.request(&events_request(&id, None)).await;
+    let settled = parse_sse_data(&streamed.body)
+        .into_iter()
+        .find(|event| event["kind"] == "execution.settled")
+        .expect("settled frame");
+    assert_eq!(settled["message"], reason, "{settled}");
+    assert_eq!(settled["settlement"]["error"], nested, "{settled}");
     server.stop().await.expect("clean stop");
 }
 

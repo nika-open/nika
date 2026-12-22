@@ -3141,6 +3141,7 @@ pub nika_kernel_ai::provider::InferRequest::response_format: nika_kernel_ai::pro
 pub nika_kernel_ai::provider::InferRequest::stop_sequences: alloc::vec::Vec<alloc::string::String>
 pub nika_kernel_ai::provider::InferRequest::temperature: core::option::Option<f32>
 pub nika_kernel_ai::provider::InferRequest::tenant: core::option::Option<nika_types::id::TenantId>
+pub nika_kernel_ai::provider::InferRequest::thinking: core::option::Option<bool>
 pub nika_kernel_ai::provider::InferRequest::thinking_budget: core::option::Option<u32>
 pub nika_kernel_ai::provider::InferRequest::timeout: core::option::Option<core::time::Duration>
 pub nika_kernel_ai::provider::InferRequest::tool_choice: nika_kernel_ai::provider::ToolChoice
@@ -3321,6 +3322,7 @@ pub fn nika_kernel_ai::provider::ProviderHttpError::new(status: u16, code: core:
 pub fn nika_kernel_ai::provider::ProviderHttpError::retry_after(&self) -> core::option::Option<&str>
 pub fn nika_kernel_ai::provider::ProviderHttpError::retry_after_ms(&self) -> core::option::Option<u64>
 pub fn nika_kernel_ai::provider::ProviderHttpError::status(&self) -> u16
+pub fn nika_kernel_ai::provider::ProviderHttpError::with_key_sent(self, from: core::option::Option<&str>, checkable: bool) -> Self
 pub fn nika_kernel_ai::provider::ProviderHttpError::with_message(self, message: &str, withheld: &[&str]) -> Self
 impl core::fmt::Debug for nika_kernel_ai::provider::ProviderHttpError
 pub fn nika_kernel_ai::provider::ProviderHttpError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -3461,6 +3463,7 @@ pub fn nika_kernel_ai::text::one_line(text: &str) -> alloc::string::String
 pub const fn nika_kernel_ai::text::refused_in_a_name(c: char) -> bool
 pub fn nika_kernel_ai::text::shaped_like_a_key(word: &str) -> bool
 pub fn nika_kernel_ai::text::shown(text: &str) -> alloc::string::String
+pub fn nika_kernel_ai::text::without_key(text: &str, key: &str) -> alloc::string::String
 pub mod nika_kernel_ai::tool_defs
 #[non_exhaustive] pub enum nika_kernel_ai::tool_defs::ToolDefsError
 pub nika_kernel_ai::tool_defs::ToolDefsError::Unavailable

@@ -8,7 +8,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use nika_dap::continuation::{Continuation, ResumeAsk, ResumeRefusal};
+use nika_dap::continuation::{Continuation, ResumeAsk, ResumeNotice, ResumeRefusal};
 use nika_dap::journal::TraceFileSink;
 use nika_error::prelude::{NikaCode, NikaErrorCode, codes};
 use nika_service_execution::{
@@ -292,6 +292,11 @@ impl ExecutionBackend for ResidentExecutionBackend {
 
     fn project_root(&self) -> Option<PathBuf> {
         Some(self.display_root.clone())
+    }
+
+    /// The resident composes no MCP plane: no server of the project registry is started here.
+    fn runs_mcp_tools(&self) -> bool {
+        false
     }
 
     fn execute_resumed<'a>(
@@ -611,7 +616,19 @@ fn resumed_plan(
     .with_project(here.as_deref())
     .requiring_a_chain()
     .with_access(&live, access_pin);
-    nika_dap::continuation::continue_from(&ask, &raw, &mut |_| {}).map_err(refusal_text)
+    nika_dap::continuation::continue_from(&ask, &raw, &mut |notice| say(&notice, execution))
+        .map_err(refusal_text)
+}
+
+/// The line a resident says, before the resumed attempt starts any task, of
+/// the finished tasks whose value the journal did not keep.
+#[allow(clippy::disallowed_macros, clippy::print_stderr)]
+fn say(notice: &ResumeNotice, execution: &str) {
+    if let ResumeNotice::SecretRunsAgain { note } | ResumeNotice::DoneWithoutItsValue { note } =
+        notice
+    {
+        eprintln!("nika serve: resume of {execution}: {note}");
+    }
 }
 
 /// What a refused resume says on its job.
@@ -621,6 +638,12 @@ fn refusal_text(refusal: ResumeRefusal) -> String {
             format!("the interrupted attempt's journal is not intact: {finding}")
         }
         ResumeRefusal::AccessMoved(message) | ResumeRefusal::Refused(_, message) => message,
+        ResumeRefusal::Unserved {
+            message,
+            others,
+            repeats,
+            ..
+        } => super::retry::unserved_words(&message, &others, &repeats),
         // A refusal newer than this resident still refuses.
         other => format!("{other:?}"),
     }
@@ -755,17 +778,29 @@ fn settle_resident_job(
             ExecutionOutcome::failed("NIKA-COMP-001", "service runtime could not be composed")
         }
         None => {
-            // The resident stopped a run the runtime never settled (the cancel
-            // grace · the execution ceiling · shutdown): its END, by DAP's law.
-            // Its staged originals are copies; nothing will read them back.
-            nika_dap::quarantine::discard_staging(&display_root.join(write_origins.staging()));
             let operator = operator_cancel
                 .as_ref()
                 .is_some_and(CancelCtx::is_cancelled);
-            journal_guard(&journal).interrupt(driver.execution_id(), operator);
+            interrupt_journal(&journal, &driver, (&display_root, &write_origins), operator);
             ExecutionDisposition::Failed.into()
         }
     }
+}
+
+/// The resident stopped a run the runtime never settled (the cancel grace ·
+/// the execution ceiling · shutdown): its END, by DAP's law. Its staged
+/// originals are released, but for the bytes a served read never saw, which
+/// its journal names before that END.
+fn interrupt_journal(
+    journal: &Mutex<TraceFileSink>,
+    driver: &ServiceExecutionDriver,
+    (display_root, origins): (&Path, &nika_runtime::WriteOrigins),
+    operator: bool,
+) {
+    let mut journal = journal_guard(journal);
+    let kept = nika_dap::quarantine::attend_interrupted(display_root, journal.path(), origins);
+    nika_dap::quarantine::journal_recorded(&mut journal, kept.as_ref());
+    journal.interrupt(driver.execution_id(), operator);
 }
 
 /// The runtime configuration of one resident run: its account's, or the
@@ -805,14 +840,21 @@ fn map_outcome(outcome: &ServiceExecutionResult) -> ExecutionOutcome {
         _ => ExecutionDisposition::Failed,
     };
     let mut mapped = ExecutionOutcome::from(disposition);
+    let said = outcome
+        .error()
+        .and_then(|(code, why)| super::retry::unserved_at_its_turn(code, why));
     if let Some(settlement) = outcome.settlement() {
-        mapped = mapped.with_settlement(settlement.clone());
+        let mut settlement = settlement.clone();
+        if let (Some(error), Some(said)) = (&mut settlement.error, &said) {
+            error.message.clone_from(said);
+        }
+        mapped = mapped.with_settlement(settlement);
     }
     if !outcome.outputs().is_empty() {
         mapped = mapped.with_outputs(outcome.outputs().clone());
     }
     if let Some((code, message)) = outcome.error() {
-        mapped = mapped.with_error(code, message);
+        mapped = mapped.with_error(code, said.as_deref().unwrap_or(message));
     }
     mapped
 }
@@ -875,17 +917,13 @@ fn resident_teardown(
         binding,
         facts.display_root,
     );
-    teardown.quarantine = facts.outcome.run_outcome().and_then(|run| {
-        let origin_of = |path: &str| facts.origins.origin(path);
-        nika_dap::quarantine::attend_at(
-            facts.display_root,
-            driver.workflow(),
-            run,
-            journal,
-            &origin_of,
-        )
-    });
-    nika_dap::quarantine::discard_staging(&facts.display_root.join(facts.origins.staging()));
+    let (root, origins) = (facts.display_root, facts.origins);
+    teardown.quarantine = match facts.outcome.run_outcome() {
+        Some(run) => {
+            nika_dap::quarantine::attend_at(root, driver.workflow(), run, journal, origins)
+        }
+        None => nika_dap::quarantine::attend_interrupted(root, journal, origins),
+    };
     teardown
 }
 

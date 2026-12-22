@@ -4,7 +4,8 @@
 //! a standing consent record), the budget's (NIKA-1704) and the operator's
 //! (#1353): the unstarted tasks settle as cancelled, the run ends with its
 //! terminal frame, the settlement says which (ADR-128), or that a guarded
-//! file changed while the run ran (NIKA-1713), which outranks all three.
+//! file changed while the run ran (NIKA-1713), which outranks all three. A
+//! resumed run stops there too before a finished effect it cannot serve.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,8 @@ pub(super) enum Stop {
     Operator,
     /// `--max-cost-usd` was reached.
     Budget,
+    /// A finished effect this resumed run cannot serve comes next: the run's own error.
+    Unserved(SettlementError),
 }
 
 impl Stop {
@@ -71,6 +74,11 @@ pub(super) fn abort_unran(
         Stop::Budget => (
             nika_dataflow::TerminalCause::Budget,
             "budget · --max-cost-usd reached",
+        ),
+        // The refused task settled as a failure before this: the rest is cancelled after it.
+        Stop::Unserved(_) => (
+            nika_dataflow::TerminalCause::Upstream,
+            "stopped · a finished effect this run cannot serve",
         ),
     };
     for task in &wf.tasks {
@@ -154,11 +162,16 @@ fn emit_stopped(
             let error = SettlementError::new("NIKA-1704", detail.clone(), None);
             (RunState::Failed, RunCause::Budget, detail, Some(error))
         }
+        Stop::Unserved(error) => {
+            let detail = format!("{} · {}", error.code, error.message);
+            let error = Some(error.clone());
+            (RunState::Failed, RunCause::Refused, detail, error)
+        }
     };
     let settlement = settlement::settle_run(records, snapshot, state, run_cause, error);
     let mut fields = vec![("workflow", s(workflow_name)), ("detail", s(&detail))];
     fields.extend(crate::unused_answers::field(unused));
-    fields.extend(snapshot.standing_fields());
+    fields.extend(snapshot.closing_fields());
     emit_terminal(stamper, sink, &fields, &settlement);
     settlement
 }

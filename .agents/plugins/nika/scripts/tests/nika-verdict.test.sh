@@ -432,7 +432,13 @@ refuse "so it never reaches nothing" "$out" "nothing outside this machine"
 check "a program only the run names is said so" "$out" "Runs programs on this machine: yes, some only the run names"
 check "a called workflow's own effects are said to be its own" "$out" "A workflow it calls has effects of its own: the check judges it on its own"
 
-out="$(verdict deepvalue.nika)"
+# Python 3.14 bounds nesting by the stack it runs on, where an older one counts levels. The
+# value is past what an 8 MiB stack holds and within what a 16 MiB one does (GitHub's runners),
+# so the case sets the stack it speaks of.
+out="$(
+  ulimit -S -s 8192
+  verdict deepvalue.nika
+)"
 check "a value nested past what Python reads or prints is a report it cannot read" "$out" "The check could not read this file"
 refuse "and never a traceback" "$out" "Traceback"
 

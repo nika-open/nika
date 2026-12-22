@@ -21,6 +21,9 @@
 //!   `Content-Disposition`/`Content-Type` lines — a quote or CR/LF
 //!   there is header injection, so they are rejected loudly.
 
+use nika_kernel::secret::Secret;
+use serde_json::Value;
+
 /// Encode `application/x-www-form-urlencoded` pairs (WHATWG form rules:
 /// space → `+`, unreserved ALPHA/DIGIT/`-_.~` verbatim, every other
 /// byte percent-encoded — multibyte UTF-8 lands as its encoded bytes).
@@ -75,6 +78,57 @@ pub(crate) fn redact_url(raw: &str) -> String {
 /// the spec across every media provider.
 pub(crate) fn transient_status(status: u16) -> bool {
     matches!(status, 500..=599 | 408 | 429)
+}
+
+/// The words of a provider's refusal never hold the key: `said` without `key`.
+pub(crate) fn without_key(said: &str, key: Option<&Secret>) -> String {
+    key.map_or_else(
+        || said.to_owned(),
+        |key| nika_kernel::ai::text::without_key(said, key.expose()),
+    )
+}
+
+/// The words of a request that failed, [`without_key`] whatever its letter case: a redirect names
+/// the address it leads to, whose host reads in lower case, as the words then do.
+pub(crate) fn failure_without_key(said: &str, key: Option<&Secret>) -> String {
+    let line = said.to_ascii_lowercase();
+    let key = key.map(|key| Secret::new(key.expose().to_ascii_lowercase()));
+    let shown = without_key(&line, key.as_ref());
+    if shown == line {
+        said.to_owned()
+    } else {
+        shown
+    }
+}
+
+/// The body of a provider's refusal as every media family reads it: its JSON, or its text as one
+/// JSON string, each string and number [`without_key`].
+pub(crate) fn refusal(body: &[u8], key: Option<&Secret>) -> Value {
+    let read = serde_json::from_slice(body)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(body).into_owned()));
+    strings_without_key(read, key)
+}
+
+fn strings_without_key(value: Value, key: Option<&Secret>) -> Value {
+    match value {
+        Value::String(said) => Value::String(without_key(&said, key)),
+        Value::Number(number) => {
+            let said = number.to_string();
+            let shown = without_key(&said, key);
+            if shown == said {
+                Value::Number(number)
+            } else {
+                Value::String(shown)
+            }
+        }
+        Value::Array(items) => (items.into_iter())
+            .map(|item| strings_without_key(item, key))
+            .collect(),
+        Value::Object(fields) => (fields.into_iter())
+            .map(|(name, item)| (without_key(&name, key), strings_without_key(item, key)))
+            .collect(),
+        other => other,
+    }
 }
 
 /// One field of a `multipart/form-data` body — a text value or a named
@@ -352,6 +406,20 @@ mod tests {
             redact_url("not a url"),
             "not a url",
             "unparseable → verbatim"
+        );
+    }
+
+    /// The words of a provider's refusal never hold the key: a number that holds it reads as text,
+    /// and every other number stays one.
+    #[test]
+    fn a_number_never_holds_the_key() {
+        let key = Secret::new("9081726354102938".to_owned());
+        let body = br#"{"input":9081726354102938,"code":429,"items":[-0.5,9081726354102938000]}"#;
+        assert_eq!(
+            refusal(body, Some(&key)),
+            serde_json::json!({
+                "input": "[withheld]", "code": 429, "items": [-0.5, "[withheld]000"]
+            })
         );
     }
 

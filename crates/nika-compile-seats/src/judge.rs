@@ -25,6 +25,7 @@ mod construction;
 mod doubt;
 mod effects;
 mod framing;
+mod outside;
 mod removal;
 pub use carriers::{Property, Witness};
 pub use clause::{
@@ -37,6 +38,7 @@ pub use effects::Effects;
 pub use framing::{
     CREATED, REVISED, REVISED_APPENDED, REVISED_DOCUMENT, REVISED_OVER_DOCUMENT, told,
 };
+pub use outside::kept_outside;
 pub use removal::Removal;
 
 /// The state every question and every repair carries: the request as compiled and as first
@@ -212,8 +214,8 @@ pub fn authoring(base: &mut Value, request: &CompileRequest, out: &CompileOutcom
 
 /// What every question of a verdict over `candidate` starts from: the request's state over those
 /// bytes ([`state`]), the base shown whole when the compiler applied the revision over its
-/// complete document ([`over_document`]), and the engine facts witnessed on exactly those bytes
-/// ([`authoring`]).
+/// complete document ([`over_document`]), the engine facts witnessed on exactly those bytes
+/// ([`authoring`]), and the words of the request kept outside them ([`kept_outside`]).
 #[must_use]
 pub fn judged_state(
     intent: &str,
@@ -224,6 +226,7 @@ pub fn judged_state(
     let mut base = state(intent, request, candidate);
     over_document(&mut base, request, out);
     authoring(&mut base, request, out);
+    outside::show(&mut base, intent, out);
     base
 }
 

@@ -412,6 +412,24 @@ where
                 .is_some_and(|call| stopped_slot.is_some_and(|slot| slot.snapshot().contains(call)))
     }
 
+    /// The jail of a program, judged a second time by [`Self::exec_sandbox_spec`]. The first
+    /// judgment witnessed each grant it admitted, so this one is said only where it refuses.
+    fn exec_sandbox_again(
+        &self,
+        permits: Option<&nika_schema::types::Permits>,
+        note: &str,
+        witness: &crate::witness::PermitWitness,
+    ) -> Result<nika_kernel::process::SandboxSpec, Box<super::Dispatched>> {
+        let again = crate::witness::PermitWitness::new();
+        let judged = self.exec_sandbox_spec(permits, note, &again);
+        if judged.is_err() {
+            for said in again.take() {
+                witness.record(said.plane, said.gate, said.decision, said.why);
+            }
+        }
+        judged
+    }
+
     /// F-P6 · the exec firing lane: PREVIEW (argv/cwd/env/stdin resolved ·
     /// re-gate passed — the derivations BELOW are excluded from the request
     /// by law) → jail + passthrough → COMMIT gate → the spawn.
@@ -453,6 +471,12 @@ where
                 {
                     return (*refusal).with_commit(attestation);
                 }
+                // A folder just made may be where a link of a grant leads: the program starts
+                // under the judgment of the disk as it stands now.
+                input.sandbox = match self.exec_sandbox_again(permits, &note, witness) {
+                    Ok(spec) => Some(spec),
+                    Err(refusal) => return (*refusal).with_commit(attestation),
+                };
                 match self.shell.run(input).await {
                     Ok(out) => super::settle_exec_out(&note, out, decode, contract)
                         .with_commit(attestation),

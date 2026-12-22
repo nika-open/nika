@@ -560,9 +560,11 @@ fn opening_of(leg: &GrantLeg) -> Option<&Event> {
     (leg.events.first()).filter(|event| event.kind == EventKind::WorkflowStarted)
 }
 
-/// A leg's last frame before its seal: the terminal frame it ended on, when it ended.
+/// A leg's last frame before its teardown's own, the seal and the record of what it kept aside:
+/// the terminal frame it ended on, when it ended.
 fn end_of(leg: &GrantLeg) -> Option<&Event> {
-    (leg.events.iter().rev()).find(|event| event.kind != EventKind::RunSealed)
+    let teardown = [EventKind::QuarantineRecorded, EventKind::RunSealed];
+    (leg.events.iter().rev()).find(|event| !teardown.contains(&event.kind))
 }
 
 fn field<'a>(event: &'a Event, key: &str) -> Option<&'a str> {

@@ -157,3 +157,51 @@ fn a_misfit_names_the_input_and_the_path_of_the_first_value_that_does_not_confor
         assert_eq!(refusal.message, message);
     }
 }
+
+/// A value of the right kind and length that its declared `pattern:` does not match is refused
+/// wherever it sits, and the sentence names the input, the place and the pattern. The value stays
+/// out of it, as for every other misfit: this door cannot tell a private value from another.
+#[test]
+fn a_value_outside_its_declared_pattern_names_the_place_and_the_pattern() {
+    let wf = nika_schema::parse(
+        "nika: held\ninputs:\n  word: { type: { string: { pattern: \"^a$\", max_len: 4 } }, required: true }\n  \
+         card:\n    required: true\n    type:\n      object:\n        code: { string: { pattern: \"^[0-9]{4}$\" } }\n        \
+         tags: { array: { string: { pattern: \"^[a-z]+$\" } } }\n\
+         tasks:\n  t: { invoke: { tool: \"nika:uuid\" } }\n",
+        nika_schema::FileId::new(0),
+        nika_schema::ParseMode::Strict,
+    )
+    .expect("fixture parses");
+    let judge = |values: Value| {
+        let values: BTreeMap<String, Value> = serde_json::from_value(values).expect("object");
+        validate(&values, &wf).map(|_| ())
+    };
+    let good = json!({"word": "a", "card": {"code": "0042", "tags": ["x", "yz"]}});
+    assert!(judge(good).is_ok(), "each value matches its pattern");
+    for (values, place, pattern) in [
+        (
+            json!({"word": "zed", "card": {"code": "0042", "tags": []}}),
+            "input `word`",
+            "`^a$`",
+        ),
+        (
+            json!({"word": "a", "card": {"code": "42zed", "tags": []}}),
+            "input `card`: `code`",
+            "`^[0-9]{4}$`",
+        ),
+        (
+            json!({"word": "a", "card": {"code": "0042", "tags": ["x", "Zed"]}}),
+            "input `card`: `tags[1]`",
+            "`^[a-z]+$`",
+        ),
+    ] {
+        let refused = judge(values).expect_err(place);
+        assert_eq!(refused.code, "input_type_mismatch");
+        let said = refused.to_string();
+        assert!(said.contains(place) && said.contains(pattern), "{said}");
+        assert!(
+            !said.to_lowercase().contains("zed"),
+            "the value stays out: {said}"
+        );
+    }
+}

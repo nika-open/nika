@@ -9,7 +9,7 @@
 //! `nika guard --stdin` at the REAL binary — the hook's judge over the
 //! wire the shims actually speak. The judge's matrix (bypasses ·
 //! fail-open cohort · dialect sniffs) lives at the lib seam in
-//! `src/verbs/guard/tests.rs`; this suite pins the shapes the HOST meets
+//! `crates/nika-cli-guard/src/tests.rs`; this suite pins the shapes the HOST meets
 //! end to end: a deny in each dialect, the clean allow, and the
 //! `guard_unavailable` of a ghost path and of a FIFO — exit codes included
 //! (0 · 2 · 3).

@@ -2,46 +2,121 @@ pub mod nika_extract
 pub use nika_extract::EXTRACT_MODE_NAMES
 pub use nika_extract::ExtractMode
 pub use nika_extract::UnknownExtractMode
-pub mod nika_extract::link_header
-#[non_exhaustive] pub struct nika_extract::link_header::LinkEntry
-pub nika_extract::link_header::LinkEntry::href: alloc::string::String
-pub nika_extract::link_header::LinkEntry::hreflang: core::option::Option<alloc::string::String>
-pub nika_extract::link_header::LinkEntry::media_type: core::option::Option<alloc::string::String>
-pub nika_extract::link_header::LinkEntry::rel: core::option::Option<alloc::string::String>
-impl nika_extract::link_header::LinkEntry
-pub fn nika_extract::link_header::LinkEntry::has_rel(&self, relation: &str) -> bool
-impl core::clone::Clone for nika_extract::link_header::LinkEntry
-pub fn nika_extract::link_header::LinkEntry::clone(&self) -> nika_extract::link_header::LinkEntry
-impl core::cmp::Eq for nika_extract::link_header::LinkEntry
-impl core::cmp::PartialEq for nika_extract::link_header::LinkEntry
-pub fn nika_extract::link_header::LinkEntry::eq(&self, other: &nika_extract::link_header::LinkEntry) -> bool
-impl core::fmt::Debug for nika_extract::link_header::LinkEntry
-pub fn nika_extract::link_header::LinkEntry::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for nika_extract::link_header::LinkEntry
-impl<T, U> core::convert::Into<U> for nika_extract::link_header::LinkEntry where U: core::convert::From<T>
-pub fn nika_extract::link_header::LinkEntry::into(self) -> U
-impl<T, U> core::convert::TryFrom<U> for nika_extract::link_header::LinkEntry where U: core::convert::Into<T>
-pub type nika_extract::link_header::LinkEntry::Error = core::convert::Infallible
-pub fn nika_extract::link_header::LinkEntry::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
-impl<T, U> core::convert::TryInto<U> for nika_extract::link_header::LinkEntry where U: core::convert::TryFrom<T>
-pub type nika_extract::link_header::LinkEntry::Error = <U as core::convert::TryFrom<T>>::Error
-pub fn nika_extract::link_header::LinkEntry::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
-impl<T> alloc::borrow::ToOwned for nika_extract::link_header::LinkEntry where T: core::clone::Clone
-pub type nika_extract::link_header::LinkEntry::Owned = T
-pub fn nika_extract::link_header::LinkEntry::clone_into(&self, target: &mut T)
-pub fn nika_extract::link_header::LinkEntry::to_owned(&self) -> T
-impl<T> core::any::Any for nika_extract::link_header::LinkEntry where T: 'static + ?core::marker::Sized
-pub fn nika_extract::link_header::LinkEntry::type_id(&self) -> core::any::TypeId
-impl<T> core::borrow::Borrow<T> for nika_extract::link_header::LinkEntry where T: ?core::marker::Sized
-pub fn nika_extract::link_header::LinkEntry::borrow(&self) -> &T
-impl<T> core::borrow::BorrowMut<T> for nika_extract::link_header::LinkEntry where T: ?core::marker::Sized
-pub fn nika_extract::link_header::LinkEntry::borrow_mut(&mut self) -> &mut T
-impl<T> core::clone::CloneToUninit for nika_extract::link_header::LinkEntry where T: core::clone::Clone
-pub unsafe fn nika_extract::link_header::LinkEntry::clone_to_uninit(&self, dest: *mut u8)
-impl<T> core::convert::From<T> for nika_extract::link_header::LinkEntry
-pub fn nika_extract::link_header::LinkEntry::from(t: T) -> T
-pub fn nika_extract::link_header::alternates(entries: &[nika_extract::link_header::LinkEntry]) -> alloc::vec::Vec<serde_json::value::Value>
-pub fn nika_extract::link_header::parse_link_header(value: &str) -> alloc::vec::Vec<nika_extract::link_header::LinkEntry>
+pub mod nika_extract::echo_views
+#[non_exhaustive] pub struct nika_extract::echo_views::Footprint
+pub nika_extract::echo_views::Footprint::peak: usize
+impl core::default::Default for nika_extract::echo_views::Footprint
+pub fn nika_extract::echo_views::Footprint::default() -> nika_extract::echo_views::Footprint
+impl core::fmt::Debug for nika_extract::echo_views::Footprint
+pub fn nika_extract::echo_views::Footprint::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T, U> core::convert::Into<U> for nika_extract::echo_views::Footprint where U: core::convert::From<T>
+pub fn nika_extract::echo_views::Footprint::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_extract::echo_views::Footprint where U: core::convert::Into<T>
+pub type nika_extract::echo_views::Footprint::Error = core::convert::Infallible
+pub fn nika_extract::echo_views::Footprint::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_extract::echo_views::Footprint where U: core::convert::TryFrom<T>
+pub type nika_extract::echo_views::Footprint::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_extract::echo_views::Footprint::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_extract::echo_views::Footprint where T: 'static + ?core::marker::Sized
+pub fn nika_extract::echo_views::Footprint::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_extract::echo_views::Footprint where T: ?core::marker::Sized
+pub fn nika_extract::echo_views::Footprint::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_extract::echo_views::Footprint where T: ?core::marker::Sized
+pub fn nika_extract::echo_views::Footprint::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_extract::echo_views::Footprint
+pub fn nika_extract::echo_views::Footprint::from(t: T) -> T
+pub struct nika_extract::echo_views::Needle<'a>
+impl<'a> nika_extract::echo_views::Needle<'a>
+pub fn nika_extract::echo_views::Needle<'a>::find_all(&self, hay: &[u8]) -> alloc::vec::Vec<usize>
+pub fn nika_extract::echo_views::Needle<'a>::new(bytes: &'a [u8]) -> Self
+impl<'a> core::fmt::Debug for nika_extract::echo_views::Needle<'a>
+pub fn nika_extract::echo_views::Needle<'a>::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T, U> core::convert::Into<U> for nika_extract::echo_views::Needle<'a> where U: core::convert::From<T>
+pub fn nika_extract::echo_views::Needle<'a>::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_extract::echo_views::Needle<'a> where U: core::convert::Into<T>
+pub type nika_extract::echo_views::Needle<'a>::Error = core::convert::Infallible
+pub fn nika_extract::echo_views::Needle<'a>::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_extract::echo_views::Needle<'a> where U: core::convert::TryFrom<T>
+pub type nika_extract::echo_views::Needle<'a>::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_extract::echo_views::Needle<'a>::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_extract::echo_views::Needle<'a> where T: 'static + ?core::marker::Sized
+pub fn nika_extract::echo_views::Needle<'a>::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_extract::echo_views::Needle<'a> where T: ?core::marker::Sized
+pub fn nika_extract::echo_views::Needle<'a>::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_extract::echo_views::Needle<'a> where T: ?core::marker::Sized
+pub fn nika_extract::echo_views::Needle<'a>::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_extract::echo_views::Needle<'a>
+pub fn nika_extract::echo_views::Needle<'a>::from(t: T) -> T
+pub fn nika_extract::echo_views::decoded_hits(text: &[u8], raw: &[u8]) -> nika_extract::echo_views::Hits
+pub fn nika_extract::echo_views::merge(hits: &mut nika_extract::echo_views::Hits, more: nika_extract::echo_views::Hits)
+pub fn nika_extract::echo_views::scan(text: &[u8], raw: &[u8], footprint: &mut nika_extract::echo_views::Footprint) -> nika_extract::echo_views::Hits
+pub fn nika_extract::echo_views::scan_within(text: &[u8], raw: &[u8], footprint: &mut nika_extract::echo_views::Footprint, limit: usize) -> nika_extract::echo_views::Hits
+pub fn nika_extract::echo_views::unwrapped_hits(text: &[u8], forms: &[(&[u8], &'static str)]) -> nika_extract::echo_views::Hits
+pub fn nika_extract::echo_views::unwrapped_scan(text: &[u8], forms: &[(&[u8], &'static str)], footprint: &mut nika_extract::echo_views::Footprint) -> nika_extract::echo_views::Hits
+pub type nika_extract::echo_views::Hits = alloc::collections::btree::map::BTreeMap<usize, (usize, &'static str)>
+pub mod nika_extract::robots
+#[non_exhaustive] pub struct nika_extract::robots::Rules
+impl nika_extract::robots::Rules
+pub fn nika_extract::robots::Rules::allows(&mut self, url: &url::Url) -> bool
+pub const fn nika_extract::robots::Rules::none() -> Self
+pub fn nika_extract::robots::Rules::parse(file: &[u8]) -> Self
+pub const fn nika_extract::robots::Rules::spent(&self) -> bool
+impl core::fmt::Debug for nika_extract::robots::Rules
+pub fn nika_extract::robots::Rules::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T, U> core::convert::Into<U> for nika_extract::robots::Rules where U: core::convert::From<T>
+pub fn nika_extract::robots::Rules::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_extract::robots::Rules where U: core::convert::Into<T>
+pub type nika_extract::robots::Rules::Error = core::convert::Infallible
+pub fn nika_extract::robots::Rules::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_extract::robots::Rules where U: core::convert::TryFrom<T>
+pub type nika_extract::robots::Rules::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_extract::robots::Rules::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> core::any::Any for nika_extract::robots::Rules where T: 'static + ?core::marker::Sized
+pub fn nika_extract::robots::Rules::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_extract::robots::Rules where T: ?core::marker::Sized
+pub fn nika_extract::robots::Rules::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_extract::robots::Rules where T: ?core::marker::Sized
+pub fn nika_extract::robots::Rules::borrow_mut(&mut self) -> &mut T
+impl<T> core::convert::From<T> for nika_extract::robots::Rules
+pub fn nika_extract::robots::Rules::from(t: T) -> T
+pub mod nika_extract::web_link
+#[non_exhaustive] pub struct nika_extract::web_link::WebLink
+impl nika_extract::web_link::WebLink
+pub fn nika_extract::web_link::WebLink::to_value(&self) -> serde_json::value::Value
+impl core::clone::Clone for nika_extract::web_link::WebLink
+pub fn nika_extract::web_link::WebLink::clone(&self) -> nika_extract::web_link::WebLink
+impl core::cmp::Eq for nika_extract::web_link::WebLink
+impl core::cmp::PartialEq for nika_extract::web_link::WebLink
+pub fn nika_extract::web_link::WebLink::eq(&self, other: &nika_extract::web_link::WebLink) -> bool
+impl core::fmt::Debug for nika_extract::web_link::WebLink
+pub fn nika_extract::web_link::WebLink::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_extract::web_link::WebLink
+impl<T, U> core::convert::Into<U> for nika_extract::web_link::WebLink where U: core::convert::From<T>
+pub fn nika_extract::web_link::WebLink::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_extract::web_link::WebLink where U: core::convert::Into<T>
+pub type nika_extract::web_link::WebLink::Error = core::convert::Infallible
+pub fn nika_extract::web_link::WebLink::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_extract::web_link::WebLink where U: core::convert::TryFrom<T>
+pub type nika_extract::web_link::WebLink::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_extract::web_link::WebLink::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_extract::web_link::WebLink where T: core::clone::Clone
+pub type nika_extract::web_link::WebLink::Owned = T
+pub fn nika_extract::web_link::WebLink::clone_into(&self, target: &mut T)
+pub fn nika_extract::web_link::WebLink::to_owned(&self) -> T
+impl<T> core::any::Any for nika_extract::web_link::WebLink where T: 'static + ?core::marker::Sized
+pub fn nika_extract::web_link::WebLink::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_extract::web_link::WebLink where T: ?core::marker::Sized
+pub fn nika_extract::web_link::WebLink::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_extract::web_link::WebLink where T: ?core::marker::Sized
+pub fn nika_extract::web_link::WebLink::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_extract::web_link::WebLink where T: core::clone::Clone
+pub unsafe fn nika_extract::web_link::WebLink::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_extract::web_link::WebLink
+pub fn nika_extract::web_link::WebLink::from(t: T) -> T
+pub const nika_extract::web_link::MAX_LINKS: usize
+pub const nika_extract::web_link::MAX_PARAMS: usize
+pub fn nika_extract::web_link::alternates(field: &str, base: &str) -> alloc::vec::Vec<serde_json::value::Value>
+pub fn nika_extract::web_link::links_of(headers: &[(alloc::string::String, alloc::string::String)], base: &str) -> alloc::vec::Vec<nika_extract::web_link::WebLink>
 #[non_exhaustive] pub enum nika_extract::ExtractError
 pub nika_extract::ExtractError::Feed
 pub nika_extract::ExtractError::Feed::reason: alloc::string::String
@@ -121,3 +196,4 @@ pub fn nika_extract::extract(body: &str, mode: nika_types::extract::ExtractMode,
 pub fn nika_extract::feed_from_bytes(body: &[u8]) -> core::result::Result<serde_json::value::Value, nika_extract::ExtractError>
 pub fn nika_extract::page_digest(body: &str, base: core::option::Option<&str>) -> core::result::Result<serde_json::value::Value, nika_extract::ExtractError>
 pub fn nika_extract::page_digest_discovering(body: &str, base: core::option::Option<&str>) -> core::result::Result<(serde_json::value::Value, alloc::vec::Vec<alloc::string::String>), nika_extract::ExtractError>
+pub fn nika_extract::while_wanted<R>(left: impl core::ops::function::Fn() -> bool + 'static, work: impl core::ops::function::FnOnce() -> R) -> R

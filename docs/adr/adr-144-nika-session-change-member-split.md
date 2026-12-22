@@ -24,6 +24,18 @@ follow_ups: ["the admission evidence of the member, pending with its WIP unit", 
 
 # ADR-144: nika-session size-cap member split — nika-session-change
 
+## Amendment · 22 December 2026 · the Meaning view joins the review
+
+The fixes that follow 0.129.0 brought the Session to 25,242 production lines against the 25,000
+wall of ADR-154. One module moves down, with no new crate and no new dependency edge outside the
+tests: `meaning`, what survived of a request clause by clause and what a revision changed of it.
+ADR-150 left it in the session with the observation leaves (its Alt A), because together they did
+not reach the target of that split and none of the queued work changed them. Alone it suffices
+here, and it reads what this member already reads: the compiler's outcome and the candidate's
+bytes, by the same strict parser as `review`. The session decides when the view is shown and keeps
+the path `nika_session::meaning`; no caller changes. The module's items were public already, so
+none is widened. Both public-api snapshots are rendered in the same change.
+
 ## Amendment · 19 October 2026 · the Session's words descend with their language
 
 The French journeys of the QA lane (live gauntlet waves 4 to 6) brought the Session to 25,222

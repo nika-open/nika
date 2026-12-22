@@ -264,6 +264,8 @@ fn attempt(
         json,
         theme,
         (output_json, model_override, access_pin),
+        // A preview reads no journal: it judges the file as a fresh run would.
+        !dry_run && resume.is_some_and(|resume| resume.trace.is_some()),
     ) {
         Ok(triple) => triple,
         Err(code) => return RunVerdict::bare(code),

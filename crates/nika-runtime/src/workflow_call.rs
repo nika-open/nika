@@ -20,6 +20,10 @@ use crate::dispatch::{DispatchOk, Dispatched, FailedDispatch};
 use crate::expr::{self, Scope};
 use crate::record::TaskErrorRecord;
 
+/// What a refused argument adds on a rehearsal: a real answer could have fitted.
+const MOCK_ANSWER: &str = " · this run answers with a mock model, whose text does not follow a \
+     type: give the task a `returns:` or rehearse with a real model";
+
 impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C>
 where
     S: ShellRunDyn + Sync,
@@ -52,6 +56,7 @@ where
     ///   caller's native stack, bounds nesting.
     pub(crate) async fn dispatch_workflow_call(
         &self,
+        task: &str,
         target: &nika_schema::source::Spanned<String>,
         raw_args: Option<&nika_schema::source::Spanned<Value>>,
         scope: &Scope<'_>,
@@ -133,8 +138,36 @@ where
         });
         match nika_runtime_laws::stack::grown(|| runner.run_child(call)).await {
             Ok(out) => Self::settle_child_outcome(&note, &target.value, out, contract),
-            Err(refusal) => Dispatched::comp_refusal(&note, &refusal.code, refusal.message),
+            Err(refusal) => {
+                let mock = refusal.code == "NIKA-COMP-004"
+                    && nika_catalog::is_mock_model(self.infer.default_model());
+                let hint = if mock { MOCK_ANSWER } else { "" };
+                Dispatched::comp_refusal(
+                    &note,
+                    &refusal.code,
+                    format!("task `{task}` · {}{hint}", refusal.message),
+                )
+            }
         }
+    }
+
+    /// The parent's `returns:` refused a child that ran and billed: the failure
+    /// keeps what the child spent and its row (laws 5/6/8), as a refused tool
+    /// call keeps its spend.
+    fn child_refused_by_returns(
+        note: &str,
+        err: &RuntimeError,
+        out: crate::child::ChildOutcome,
+        cost_source: Option<String>,
+    ) -> Dispatched {
+        let mut refused = Dispatched::template_err(note, err);
+        if let Err(failed) = &mut refused.result {
+            failed.cost_usd = out.cost_usd;
+            failed.cost_source = cost_source;
+            failed.unpriced_inner_calls = out.unpriced_calls;
+            failed.child = out.trace.map(Box::new);
+        }
+        refused
     }
 
     /// Fold a finished child run into the dispatch outcome — the value
@@ -145,7 +178,7 @@ where
     fn settle_child_outcome(
         note: &str,
         target: &str,
-        out: crate::child::ChildOutcome,
+        mut out: crate::child::ChildOutcome,
         contract: Option<&crate::contract::TaskContract<'_>>,
     ) -> Dispatched {
         let cost_source = out.cost_usd.is_some().then(|| format!("workflow:{target}"));
@@ -156,7 +189,7 @@ where
         // pauses at any depth and `--resume --answer <child-path>:<task>=…`
         // binds into the child. `out.paused` is always `None` today.
         if out.ok {
-            let value = Value::Object(out.outputs.into_iter().collect());
+            let value = Value::Object(std::mem::take(&mut out.outputs).into_iter().collect());
             // Law 2, run half — the child's outputs fit the parent's
             // `returns:` (the SAME judgment every verb clears ·
             // NIKA-TYPE-101). The check proved it statically for the
@@ -164,7 +197,7 @@ where
             if let Some(c) = contract
                 && let Err(err) = c.check_fit(note, &value)
             {
-                return Dispatched::template_err(note, &err);
+                return Self::child_refused_by_returns(note, &err, out, cost_source);
             }
             let mut ok = DispatchOk {
                 access: None,
@@ -196,12 +229,7 @@ where
                 result: Ok(ok),
             };
         }
-        let (code, message) = out.failure.unwrap_or_else(|| {
-            (
-                "NIKA-COMP-001".to_owned(),
-                "child run failed without a failure surface".to_owned(),
-            )
-        });
+        let (code, message) = child_failure(out.failure);
         // The message keeps the child's trace id and chain head that a reader
         // already follows; the typed `child` row below carries the same facts
         // for tools (spec 14 law 8).
@@ -219,13 +247,9 @@ where
         Dispatched {
             note: note.to_owned(),
             result: Err(FailedDispatch {
-                operator_cancelled: false,
+                operator_cancelled: out.stopped,
                 access_refused: None,
-                record: TaskErrorRecord::new(
-                    code,
-                    format!("child workflow `{target}` failed: {message}{trace_note}"),
-                    false,
-                ),
+                record: ended_child(target, (code, message), &trace_note, out.stopped),
                 retry_forbidden: false,
                 cost_usd: out.cost_usd,
                 cost_source,
@@ -242,6 +266,32 @@ where
             }),
         }
     }
+}
+
+/// What to do about a question a child asks: the run does not pause for it, so the answers the
+/// question names on its own, `--answer` and `--resume`, bind to nothing in the caller (#2452).
+const ASK_IN_THE_CALLER: &str = "a run does not pause for a question its child asks: take it out \
+                                 of the child, or give it a `default:`, and ask it in the workflow \
+                                 that calls the child, before the call, \
+                                 which then runs on the answer";
+
+/// The code and the message a failed child gives its caller. An unanswered question keeps the
+/// task and the cause it names, and says what this run can do about it.
+fn child_failure(failure: Option<(String, String)>) -> (String, String) {
+    let Some((code, message)) = failure else {
+        return (
+            "NIKA-COMP-001".to_owned(),
+            "child run failed without a failure surface".to_owned(),
+        );
+    };
+    if code != "NIKA-BUILTIN-PROMPT-001" || message.contains(ASK_IN_THE_CALLER) {
+        return (code, message);
+    }
+    let cause = message
+        .split_once(" · pre-answer with ")
+        .map_or(message.as_str(), |(cause, _)| cause);
+    let message = format!("{cause} · {ASK_IN_THE_CALLER}");
+    (code, message)
 }
 
 use std::sync::Arc;
@@ -267,6 +317,23 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         self.run_depth = depth;
         self
     }
+}
+
+/// The error of a child run that did not succeed: the child's own, or the operator's Stop when
+/// that is what ended it, control and never the child's failure (spec 13 `cancelled` ·
+/// `operator`).
+fn ended_child(
+    target: &str,
+    (code, message): (String, String),
+    trace_note: &str,
+    stopped: bool,
+) -> TaskErrorRecord {
+    if stopped {
+        let ended = format!("child workflow `{target}` was cancelled by the operator{trace_note}");
+        return TaskErrorRecord::new("NIKA-CANCEL-001", ended, false);
+    }
+    let ended = format!("child workflow `{target}` failed: {message}{trace_note}");
+    TaskErrorRecord::new(code, ended, false)
 }
 
 #[cfg(test)]

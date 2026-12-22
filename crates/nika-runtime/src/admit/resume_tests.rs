@@ -30,7 +30,7 @@ use nika_verb_invoke::InvokeVerb;
 use serde_json::{Value, json};
 
 use super::{budget_floor_refusal_bound_over, budget_floor_refusal_remaining, remaining_cost};
-use crate::approval::{ApprovalTicket, PausedApproval};
+use crate::approval::{ApprovalTicket, PausedApproval, Released};
 use crate::resume::{PriorSuccess, ResumePlan, fields};
 use crate::{DeterministicStamper, RunOutcome, Runtime, RuntimeConfig, RuntimeError, VecSink};
 
@@ -174,10 +174,12 @@ fn plan_from(events: &[Event]) -> ResumePlan {
         let output = serde_json::from_str(output).expect("a journaled output parses");
         // A gate's record names the content its decision bound.
         let approval = text(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
+        let released = text(event, fields::APPROVAL_RELEASED).and_then(Released::from_json);
         plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                .with_approval_shown_hash(approval),
+                .with_approval_shown_hash(approval)
+                .with_approval_released(released),
         );
     }
     plan
@@ -210,7 +212,8 @@ fn paused_from(events: &[Event]) -> PausedApproval {
             text(pause, "task").expect("task").to_owned(),
             int("approval_minted_at_ms"),
             u32::try_from(int("approval_ttl_seconds")).expect("ttl"),
-        ),
+        )
+        .with_released(text(pause, fields::APPROVAL_RELEASED).and_then(Released::from_json)),
         nonce,
     )
 }
@@ -347,7 +350,7 @@ async fn a_step_edited_since_the_pause_is_priced_again() {
     let Err(RuntimeError::BudgetFloor { message }) = refused else {
         panic!("the edited step is priced again and refused: {refused:?}");
     };
-    assert!(message.contains("floor $0.010200"), "{message}");
+    assert!(message.contains("spends at least $0.0102 on"), "{message}");
 }
 
 fn parsed(yaml: &str) -> (nika_schema::raw::RawWorkflow, nika_check::CheckReport) {
@@ -376,7 +379,7 @@ fn a_resumed_floor_prices_only_the_work_still_to_run() {
     let whole =
         budget_floor_refusal_bound_over(&wf, &report, Some(0.0099), None, &none, false, &probes);
     let whole = floor_words(whole).expect("the whole floor still refuses a fresh run");
-    assert!(whole.contains("floor $0.010200"), "{whole}");
+    assert!(whole.contains("spends at least $0.0102 on"), "{whole}");
     let rest = remaining_cost(&report.cost, &settled);
     assert!((rest.min_path_total_usd - 0.0006).abs() < 1e-12, "{rest:?}");
     let left: Vec<&str> = rest.tasks.iter().map(|t| t.task.as_str()).collect();
@@ -403,7 +406,7 @@ fn a_resumed_floor_prices_only_the_work_still_to_run() {
         &settled,
     );
     let short = floor_words(short).expect("the remaining floor exceeds $0.0005");
-    assert!(short.contains("floor $0.000600"), "{short}");
+    assert!(short.contains("spends at least $0.0006 on"), "{short}");
 }
 
 /// The launch floor counts the priced `mcp:` calls still to run beside the
@@ -443,7 +446,10 @@ fn a_resumed_floor_counts_the_mcp_calls_still_to_run() {
             &settled,
         );
         let refused = floor_words(refused).expect("the call still to run joins the floor");
-        assert!(refused.contains("floor $0.002600"), "{model:?}: {refused}");
+        assert!(
+            refused.contains("spends at least $0.0026 on"),
+            "{model:?}: {refused}"
+        );
         let admitted = budget_floor_refusal_remaining(
             &wf,
             &report,
@@ -482,7 +488,7 @@ fn a_zero_budget_judges_only_the_work_still_to_run() {
     );
     let left = floor_words(left).expect("`log` still runs and still costs");
     assert!(
-        left.contains("floor $0.000600") && !left.contains("`draft`"),
+        left.contains("spends at least $0.0006 on") && !left.contains("`draft`"),
         "{left}"
     );
     let done = BTreeSet::from(["draft".to_owned(), "log".to_owned()]);

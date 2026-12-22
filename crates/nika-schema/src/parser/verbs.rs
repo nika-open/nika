@@ -366,7 +366,7 @@ fn parse_agent_body(cx: &Cx<'_>, body: &MarkedMappingNode) -> Result<RawAgentAct
     // gets NO tools · pure conversation · least-privilege »).
     action.tools = parse_string_list(cx, body, "tools")?;
     for tool in &action.tools {
-        validate_whitelist_namespace(tool)?;
+        validate_tool_glob(tool, "agent whitelist")?;
     }
     // `skills:` — Agent Skill (SKILL.md) paths · EXPLICIT static paths
     // only (the permits explicitness law): the composer loads them
@@ -856,8 +856,9 @@ fn parse_decode(
     Ok(Some(Spanned::new(mode, cx.span_or_zero(scalar.span()))))
 }
 
-/// Validate ONE agent `tools:` whitelist glob's namespace (spec
-/// `02-verbs.md` §agent · the namespace set is CLOSED at `{nika:, mcp:}`).
+/// Validate ONE glob of `list`, an agent's `tools:` whitelist or a denial of
+/// `permits.tools`, by its namespace (spec `02-verbs.md` §agent · the
+/// namespace set is CLOSED at `{nika:, mcp:}`).
 ///
 /// The entries are globs (`nika:*` · `mcp:browser/*`), optionally negated
 /// (`!mcp:x`); a colon-less pattern (`*` · `**`) names no namespace and is
@@ -865,7 +866,7 @@ fn parse_decode(
 /// that DOES name a namespace must name a v1 one — this is what catches a
 /// `agent:compose` left over from before `nika:compose` (the compose
 /// intrinsic moved into the closed `nika:` set · ADR-096).
-fn validate_whitelist_namespace(tool: &Spanned<String>) -> Result<(), SchemaError> {
+pub(super) fn validate_tool_glob(tool: &Spanned<String>, list: &str) -> Result<(), SchemaError> {
     // This function used to claim « parity with validate_tool_ref
     // (invoke) » in a comment. It was NOT true — it refused a second
     // colon, invoke allowed one. A hand-maintained mirror that asserts a
@@ -876,13 +877,13 @@ fn validate_whitelist_namespace(tool: &Spanned<String>) -> Result<(), SchemaErro
         .map_err(|defect| SchemaError::Validation {
             message: match defect {
                 nika_vocab::tool_ref::ToolRefDefect::UnknownNamespace => format!(
-                    "unknown tool namespace in agent whitelist `{}` — {} (the compose \
+                    "unknown tool namespace in {list} `{}` — {} (the compose \
                      intrinsic is `nika:compose`)",
                     tool.value,
                     defect.teaching()
                 ),
                 _ => format!(
-                    "invalid agent whitelist glob `{}` — {}",
+                    "invalid {list} glob `{}` — {}",
                     tool.value,
                     defect.teaching()
                 ),

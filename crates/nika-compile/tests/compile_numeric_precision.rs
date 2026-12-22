@@ -16,9 +16,13 @@ mod common;
 const SUPPORT: &str =
     "Route support tickets, look up the customer, draft a reply, and ask me before any refund";
 
-/// The candidate a request compiles to over the observed files, READY.
+/// The candidate a request compiles to over the observed files, READY; what it posts runs by
+/// itself.
 fn ready(intent: &str, files: &[(&str, &[&str])]) -> Value {
-    let request = CompileRequest::create(intent).with_knowledge(common::observed(files));
+    let mut request = CompileRequest::create(intent).with_knowledge(common::observed(files));
+    if intent.contains("post it") {
+        request = request.answer("effect.send.approval", "\"automatic\"");
+    }
     let out = compile(&request).unwrap();
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     serde_yaml_bw::from_str(out.candidate.as_deref().unwrap()).unwrap()

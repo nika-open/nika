@@ -60,7 +60,29 @@ fn opened(yaml: &str, nonce: &str) -> ApprovalBook {
     let wf = parsed(yaml);
     let book = ApprovalBook::new();
     book.begin_run(&wf, nonce.to_owned(), &bare_ctx(&wf));
+    book.set_released("ask", nothing_read(), BTreeSet::new());
     book
+}
+
+/// What an answer releases when the tasks behind its gate read nothing.
+fn nothing_read() -> Released {
+    nika_runtime_laws::approval::released(
+        BTreeMap::new(),
+        BTreeSet::new(),
+        (BTreeSet::new(), BTreeSet::new()),
+    )
+}
+
+/// The ticket of `ASK_WF`'s gate, minted at 0 for 900 s under `nonce-a`.
+fn asked(content_hash: &str) -> ApprovalTicket {
+    ApprovalTicket::new(
+        content_hash.to_owned(),
+        "nonce-a".to_owned(),
+        "ask".to_owned(),
+        0,
+        900,
+    )
+    .with_released(Some(nothing_read()))
 }
 
 fn ticket(step: &str) -> ApprovalTicket {
@@ -148,6 +170,7 @@ fn the_digest_binds_the_mint_fields_and_ignores_the_decision() {
             a.minted_at_ms,
             60,
         ),
+        a.clone().with_released(Some(nothing_read())),
     ] {
         assert_ne!(
             changed.digest().as_deref(),
@@ -287,7 +310,7 @@ fn the_book_validates_the_resumed_ticket_laws() {
     let hash = "c".repeat(64);
     // cross-run: the ticket's nonce ≠ the trace's nonce → refused.
     book.set_paused(Some(PausedApproval::new(
-        ApprovalTicket::new(hash.clone(), "nonce-a".to_owned(), "ask".to_owned(), 0, 900),
+        asked(&hash),
         "nonce-else".to_owned(),
     )));
     let admit = book.admit(
@@ -305,7 +328,7 @@ fn the_book_validates_the_resumed_ticket_laws() {
     assert_eq!(r.attestation.why, Some("approval.scope_mismatch"));
     // content mismatch: the resolved hash ≠ the shown hash → refused.
     book.set_paused(Some(PausedApproval::new(
-        ApprovalTicket::new(hash.clone(), "nonce-a".to_owned(), "ask".to_owned(), 0, 900),
+        asked(&hash),
         "nonce-a".to_owned(),
     )));
     let admit = book.admit(
@@ -327,7 +350,7 @@ fn the_book_validates_the_resumed_ticket_laws() {
     );
     // expired: the stale answer does NOT bind — a fresh mint re-asks.
     book.set_paused(Some(PausedApproval::new(
-        ApprovalTicket::new(hash.clone(), "nonce-a".to_owned(), "ask".to_owned(), 0, 900),
+        asked(&hash),
         "nonce-a".to_owned(),
     )));
     let admit = book.admit(
@@ -345,7 +368,7 @@ fn the_book_validates_the_resumed_ticket_laws() {
     assert_eq!(bind, None, "the stale answer is dropped (re-prompt)");
     // valid: the answer binds against the SHOWN ticket · no new mint.
     book.set_paused(Some(PausedApproval::new(
-        ApprovalTicket::new(hash.clone(), "nonce-a".to_owned(), "ask".to_owned(), 0, 900),
+        asked(&hash),
         "nonce-a".to_owned(),
     )));
     let admit = book.admit(
@@ -369,10 +392,7 @@ fn the_book_validates_the_resumed_ticket_laws() {
 #[test]
 fn a_paused_capability_clone_admits_exactly_one_runtime() {
     let hash = "e".repeat(64);
-    let paused = PausedApproval::new(
-        ApprovalTicket::new(hash.clone(), "nonce-a".to_owned(), "ask".to_owned(), 0, 900),
-        "nonce-a".to_owned(),
-    );
+    let paused = PausedApproval::new(asked(&hash), "nonce-a".to_owned());
     let first = opened(ASK_WF, "nonce-a");
     first.set_paused(Some(paused.clone()));
     let second = opened(ASK_WF, "nonce-a");
@@ -451,7 +471,8 @@ fn str_field<'a>(event: &'a nika_event::Event, key: &str) -> Option<&'a str> {
 }
 
 /// Fold a sink's stream back into a resume plan (what the CLI does): both
-/// terminal kinds, a gate's record with the content hash its decision bound.
+/// terminal kinds, a gate's record with the content hash its decision bound,
+/// then the finished tasks the leg did not come back to.
 fn plan_from(sink: &VecSink) -> ResumePlan {
     let mut plan = ResumePlan::new();
     for event in sink.events() {
@@ -473,11 +494,17 @@ fn plan_from(sink: &VecSink) -> ResumePlan {
             continue;
         };
         let approval = str_field(event, fields::APPROVAL_SHOWN_HASH).map(str::to_owned);
+        let released = str_field(event, fields::APPROVAL_RELEASED).and_then(Released::from_json);
         plan.insert(
             task.to_owned(),
             PriorSuccess::new(def.to_owned(), input.to_owned(), output)
-                .with_approval_shown_hash(approval),
+                .with_approval_shown_hash(approval)
+                .with_approval_released(released),
         );
+    }
+    let carried = (sink.events().iter()).filter_map(|event| str_field(event, fields::CARRIED));
+    for (task, prior) in carried.flat_map(crate::resume::read_carried) {
+        plan.entry(task).or_insert(prior);
     }
     plan
 }
@@ -519,7 +546,8 @@ fn paused_from(sink: &VecSink) -> PausedApproval {
             str_field(event, "task").expect("task").to_owned(),
             int("approval_minted_at_ms"),
             u32::try_from(int("approval_ttl_seconds")).expect("ttl"),
-        ),
+        )
+        .with_released(str_field(event, fields::APPROVAL_RELEASED).and_then(Released::from_json)),
         nonce,
     )
 }
@@ -696,6 +724,21 @@ struct Composed {
     /// The run's cancel token, when a test stops it.
     cancel: Option<nika_types::cancel::CancelCtx>,
     resumed_from: Option<String>,
+    /// What every secret the file declares resolves to.
+    secret: Option<&'static str>,
+}
+
+/// Resolves every declared secret to one value.
+struct OneSecret(&'static str);
+
+impl crate::WorkflowSecretResolver for OneSecret {
+    fn resolve(
+        &self,
+        _name: &str,
+        _reference: &nika_schema::types::SecretRef,
+    ) -> Result<String, crate::SecretResolveError> {
+        Ok(self.0.to_owned())
+    }
 }
 
 /// [`run_gated`] over a composed runtime, with every tool call the run made.
@@ -758,6 +801,9 @@ async fn run_composed(
     }
     if let Some(cancel) = composed.cancel {
         runtime = runtime.with_cancel(cancel);
+    }
+    if let Some(value) = composed.secret {
+        runtime = runtime.with_secret_resolver(Arc::new(OneSecret(value)));
     }
     let mut stamper = DeterministicStamper::new();
     let mut sink = VecSink::new();
@@ -933,7 +979,8 @@ async fn fixture_c_an_expired_ticket_re_prompts_and_a_cross_run_replay_is_refuse
         paused.ticket.step.clone(),
         paused.ticket.minted_at_ms - 16 * 60 * 1000,
         paused.ticket.ttl_seconds,
-    );
+    )
+    .with_released(paused.ticket.released.clone());
     paused.ticket = stale;
     let (repaused, sink_b) = run_gated(
         WF,
@@ -949,6 +996,14 @@ async fn fixture_c_an_expired_ticket_re_prompts_and_a_cross_run_replay_is_refuse
     .await;
     let p = repaused.paused.as_ref().expect("expired = re-prompt");
     let fresh = p.approval.as_ref().expect("the fresh ticket rides");
+    assert_eq!(
+        p.asked_again.as_deref(),
+        Some(
+            "the question was asked more than 15 minutes ago, so the answer given to it was not \
+             used"
+        ),
+        "the pause says why the question is put again"
+    );
     assert!(
         fresh.minted_at_ms > paused.ticket.minted_at_ms,
         "a NEW capability was issued for the re-ask"
@@ -1290,7 +1345,8 @@ fn a_claim_in_any_bound_store_refuses_the_replay() {
         std::time::SystemTime::now()
     );
     let admit = |home: &std::path::Path| {
-        let ticket = ApprovalTicket::new(hash.clone(), nonce.clone(), "ask".to_owned(), 0, 900);
+        let ticket = ApprovalTicket::new(hash.clone(), nonce.clone(), "ask".to_owned(), 0, 900)
+            .with_released(Some(nothing_read()));
         let paused = PausedApproval::new(ticket, nonce.clone())
             .with_durable_claim_root(&project)
             .expect("the run's store")
@@ -1317,6 +1373,10 @@ fn a_claim_in_any_bound_store_refuses_the_replay() {
 }
 
 mod binding;
+
+mod every_field;
+
+mod released;
 
 mod standing_gate;
 

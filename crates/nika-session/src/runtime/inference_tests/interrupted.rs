@@ -778,8 +778,13 @@ fn a_value_in_words_reaches_the_review_while_an_exact_value_or_a_question_does_n
     );
     let out = s.turn("https://hooks.example.com/orders");
     assert!(
+        matches!(&out, TurnOutcome::Question { key, .. } if key == "effect.send.approval"),
+        "a value alone binds, and the send is asked: {out:?}"
+    );
+    let out = s.turn("automatic");
+    assert!(
         matches!(out, TurnOutcome::Proposal { .. }),
-        "a value alone binds: {out:?}"
+        "an offered word binds: {out:?}"
     );
     assert!(peer.bodies().is_empty(), "nothing was sent");
 }
@@ -803,7 +808,7 @@ fn a_restored_exposure_refuses_the_review_before_anything_is_sent() {
 
 /// C11 F2 · after the one-time yes the reviewed seat, and only it, reads the value said in words:
 /// one request judges the line, one reads the value, both name the reviewed route's model, and
-/// the value read binds the endpoint (the round reaches its proposal).
+/// the value read binds the endpoint (the round asks about the send, then reaches its proposal).
 #[test]
 fn after_the_one_time_yes_the_reviewed_seat_reads_the_value() {
     let mut judged = response("ANSWER");
@@ -818,10 +823,13 @@ fn after_the_one_time_yes_the_reviewed_seat_reads_the_value() {
     assert!(peer.bodies().is_empty(), "nothing before the yes");
     let out = s.turn("yes");
     assert!(
-        matches!(&out, TurnOutcome::Proposal { preview, .. }
-            if preview.contains("read your answer as « https://hooks.example.com/orders »")),
+        matches!(&out, TurnOutcome::Question { key, question }
+            if key == "effect.send.approval"
+                && question.contains("read your answer as « https://hooks.example.com/orders »")),
         "the value read binds the endpoint: {out:?}"
     );
+    let out = s.turn("automatic");
+    assert!(matches!(out, TurnOutcome::Proposal { .. }), "{out:?}");
     let bodies = peer.bodies();
     assert_eq!(bodies.len(), 2, "one judgement, one reading");
     assert!(

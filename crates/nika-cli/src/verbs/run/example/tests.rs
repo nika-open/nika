@@ -25,7 +25,7 @@ fn try_rehearsal_slug_reads_the_staged_room() {
 }
 
 /// #1633 · a paused rehearsal teaches the try door it can take: the
-/// card's `nika run --answer … FILE` named a discarded room. Both
+/// card's `nika run FILE --resume TRACE …` named a discarded room. Both
 /// answer shapes move, a nested slug keeps its `/`, and a workspace
 /// run keeps the run door.
 #[test]
@@ -48,7 +48,7 @@ fn a_paused_try_rehearsal_answers_on_the_try_door() {
         "{confirm}"
     );
     assert!(
-        !confirm.contains("nika run --answer") && !confirm.contains("FILE"),
+        !confirm.contains("nika run") && !confirm.contains("FILE"),
         "{confirm}"
     );
     let input_gate = {

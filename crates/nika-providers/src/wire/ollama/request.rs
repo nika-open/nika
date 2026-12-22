@@ -91,6 +91,11 @@ pub(super) fn body(
         ResponseFormat::JsonSchema(schema) => body["format"] = schema.clone(),
         _ => return Err(refused("response format is not supported")),
     }
+    // The one switch Ollama documents for every model it serves (`think: false`); a raw `think`
+    // of the caller's replaces it.
+    if req.thinking == Some(false) {
+        body["think"] = json!(false);
+    }
     for key in ["think", "keep_alive"] {
         if let Some(value) = req.extra.params.get(key) {
             body[key] = value.clone();

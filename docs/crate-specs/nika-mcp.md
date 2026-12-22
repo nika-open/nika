@@ -26,8 +26,9 @@ The server surface is **read-only by construction**. Two tools are PURE static
 analysis, and the learning tools below:
 
 - **`nika_check`** — statically audit a `*.nika` (schema · DAG · CEL ·
-  effects · permits · cost) and return the full check report, or a clean
-  verdict. Auditable before a token is spent.
+  effects · permits · cost) and return a clean verdict, or each finding with
+  its code, line, task, message and fix. `verbose: true` returns the full
+  check report. Auditable before a token is spent.
 - **`nika_inspect`** — project the DAG as the canonical `graph_format: 3`
   document (`nika-graph::project` VERBATIM — byte-equal with `nika inspect
   --format json` and the LSP's `nika/semanticDocument.graph`, both
@@ -42,7 +43,8 @@ analysis, and the learning tools below:
   one line per entry; `name` or `need`, `path`, `section`, `query` answer one
   entry; `full: true` is the whole document, the bytes the CLI's `--json`
   prints. The list is never JSON or YAML, so a client that parses a bare
-  answer stops on it instead of reading a shorter catalog as complete.
+  answer stops on it instead of reading a shorter catalog as complete. A miss
+  is an error that names what was asked and how to list what exists.
   `need` ranks `nika_builtin::needs_json`, the table the authoring skill
   prints (a test keeps the two equal).
 
@@ -80,7 +82,10 @@ boundary); `nika run` stays the gated, audited effectful path.
 - **Client half** (`session.rs`): requests `2025-11-25`. A `tools/call`
   result whose `resultType` is not `complete` (`input_required` · `task`) is a
   failed call, never an empty success. A reply wait is bounded by one deadline
-  and by the bytes it skips (the 8 MiB line ceiling), not by a message count;
+  and by the bytes it skips (the 8 MiB line ceiling), not by a message count.
+  What a stdio server writes while nothing waits for it is held up to 64 MiB,
+  a cost per line included; past that its pipe is closed and the next wait
+  fails with the reason;
   a request that times out is cancelled (`notifications/cancelled` with its
   id) before the pipe closes, except `initialize`.
 - **Batch**: an array of messages returns an array of the non-empty replies, or

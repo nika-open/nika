@@ -16,6 +16,7 @@ use serde_json::Value;
 
 mod admission;
 mod binding;
+mod diagnosis;
 mod format;
 mod history;
 pub(crate) use history::{AttemptView, JobAttempts};
@@ -602,6 +603,8 @@ impl JobStore {
         }
         job.record.status = next;
         copy_error_from_payloads(&mut job.record, payloads);
+        let kept = diagnosis::written_once(&job.record, payloads);
+        let batch = ValidatedEventBatch::for_transition(&kept)?;
         job.record.outputs = outputs;
         job.record.receipt = receipt;
         job.terminal_sequence = if next.is_settled() {

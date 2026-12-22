@@ -96,6 +96,83 @@ fn a_pinned_server_with_no_approval_on_record_is_refused() {
     assert!(!home.join(".nika/guard").exists(), "reading made no folder");
 }
 
+/// `nika check` says before the run what the run refuses (#1375): the file is clean and its exit
+/// stays 0, but it is not ready to run, and the line carries the command that approves the
+/// server.
+#[test]
+fn check_says_a_call_to_an_unapproved_server_is_not_ready_to_run() {
+    let room = tempfile::tempdir().expect("room");
+    let dir = room.path().join("project");
+    let home = room.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    pinned_project(&dir);
+    let check = |json: bool| {
+        let mut command = hostless::command(env!("CARGO_BIN_EXE_nika"));
+        command.args(["check", "w.nika"]);
+        if json {
+            command.arg("--json");
+        }
+        (command.current_dir(&dir))
+            .env("NIKA_KEYCHAIN", "off")
+            .env("NO_COLOR", "1")
+            .env("HOME", &home)
+            .output()
+            .expect("the binary checks")
+    };
+    let blocker = "NIKA-MCP-006 · task `find_email` calls `mcp:abench/gmail_find_email`, not \
+                   approved for this project: `nika mcp approve abench`";
+    let text = said(&check(false));
+    assert!(
+        text.contains("run ready ✖") && text.contains(blocker),
+        "{text}"
+    );
+    let out = check(true);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let verdict: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    assert_eq!(verdict["clean"], true);
+    assert_eq!(verdict["verdicts"]["run_ready"], false, "{verdict}");
+    assert_eq!(
+        verdict["verdicts"]["blockers"],
+        serde_json::json!([blocker])
+    );
+    assert!(!dir.join("spawned").exists(), "no server started");
+}
+
+/// Pins cut short are refused with another code than an unapproved server, and `nika mcp approve`
+/// refuses them too: the check names the run's own code and a repair that works.
+#[test]
+fn check_says_damaged_pins_with_the_code_the_run_refuses_with() {
+    let room = tempfile::tempdir().expect("room");
+    let dir = room.path().join("project");
+    let home = room.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+    pinned_project(&dir);
+    std::fs::write(dir.join(".nika/mcp_pins.json"), "{\"mcp_pins_format\": 1, ").expect("damaged");
+    let out = (hostless::command(env!("CARGO_BIN_EXE_nika")))
+        .args(["check", "w.nika", "--json"])
+        .current_dir(&dir)
+        .env("NIKA_KEYCHAIN", "off")
+        .env("HOME", &home)
+        .output()
+        .expect("the binary checks");
+    let verdict: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    assert_eq!(
+        verdict["verdicts"]["blockers"],
+        serde_json::json!([
+            "NIKA-MCP-004 · task `find_email` calls `mcp:abench/gmail_find_email`, and \
+             `.nika/mcp_pins.json` cannot be trusted: restore it from version control, or delete \
+             it and approve every server again"
+        ])
+    );
+    let text = said(&run(&dir, &home));
+    assert!(
+        text.contains("[NIKA-MCP-004] the MCP pin lockfile cannot be trusted"),
+        "{text}"
+    );
+    assert!(!text.contains("NIKA-MCP-006"), "{text}");
+    assert!(!dir.join("spawned").exists(), "no server started");
+}
+
 /// A project folder that is the operator's home starts no stdio server, its approval on record:
 /// the boundary that binds the project would hold `~/.nika`.
 #[test]

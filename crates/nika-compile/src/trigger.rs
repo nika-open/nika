@@ -63,6 +63,88 @@ pub(super) fn requirement_of(phrase: &str, item: bool) -> Option<TriggerRequirem
     })
 }
 
+/// The heads after which a period is what the work covers, never when a run starts (« for each
+/// month », « pour la semaine »), folded.
+const COVERS: &[&str] = &["for", "pour", "per", "para", "fur"];
+
+/// The words an event that only brings something ends on (EN · FR), folded.
+const ARRIVED: &[&str] = &[
+    "arrive",
+    "arrives",
+    "arrived",
+    "arrivent",
+    "arrivee",
+    "received",
+    "submitted",
+    "recu",
+    "recue",
+    "recus",
+    "recues",
+];
+
+/// What an arrival is told with beside what arrives (EN · FR), folded: the word that opens the
+/// event, the articles, what is new, and the auxiliaries.
+const TOLD_WITH: &str = "when whenever every each time once as soon quand lorsque lorsqu des que \
+    qu chaque fois a an the any un une le la l new nouveau nouvel nouvelle is has been est ete";
+
+/// The words that pick one day among several (EN · FR), folded.
+const PICKED: &[&str] = &[
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "last",
+    "premier",
+    "premiere",
+    "deuxieme",
+    "troisieme",
+    "dernier",
+    "derniere",
+    "derniers",
+    "dernieres",
+];
+
+/// Whether the cadence read in `words` says less than they do: one day picked among several
+/// (« every first monday of the month » is read weekly), or a second hour.
+fn read_short(words: &[&str]) -> bool {
+    let number = |word: &str| word.starts_with(|c: char| c.is_ascii_digit());
+    let picked = words.iter().any(|word| PICKED.contains(word));
+    (picked && stated_cadence(words).0 != Some("monthly"))
+        || (words.windows(3)).any(|w| number(w[0]) && matches!(w[1], "and" | "et") && number(w[2]))
+}
+
+/// Whether a recorded phrase says only what starts a run (#2419). A cadence does when the reader,
+/// reading the phrase alone, takes all of it as one: it ends a cadence where its words stop
+/// stating one, a duration beside it aside (« every day for the next 30 days » also says for how
+/// long). An event does when it is the arrival of one thing and nothing else, in words alone: a
+/// path, a number, a condition, an exclusion or a word that says which ones (« an unpaid
+/// invoice ») is work the program still owes.
+pub(super) fn starts_only(phrase: &str) -> bool {
+    let phrase = phrase.trim().trim_end_matches([',', '.', ':', ';']);
+    let folded = hot::fold(phrase);
+    let mut spoken = (folded.split(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty());
+    match classify(phrase) {
+        TriggerForm::Schedule => {
+            let words = (folded.split(|c: char| !c.is_alphanumeric() && c != ':'))
+                .filter(|w| !w.is_empty());
+            !spoken.next().is_some_and(|first| COVERS.contains(&first))
+                && words.count() == phrase_words(&folded).len()
+                && !read_short(&phrase_words(&folded))
+                && (super::lexicon::read(phrase).plan.trigger)
+                    .is_some_and(|read| hot::fold(&read) == folded)
+        }
+        TriggerForm::Event => {
+            (phrase.chars()).all(|c| c.is_alphabetic() || " '-".contains(c))
+                // « when » opens the event; after it, it would condition the work.
+                && (phrase.split_once(' '))
+                    .is_some_and(|(_, said)| !nika_compile_reader::structure::restricts(said))
+                && spoken.next_back().is_some_and(|last| ARRIVED.contains(&last))
+                && spoken.filter(|word| !TOLD_WITH.split(' ').any(|told| told == *word)).count() == 1
+        }
+        TriggerForm::Distributive | TriggerForm::Sequence => false,
+    }
+}
+
 /// The overlap policies of the cadence grammar (`chevauchement:`), spelled as that grammar
 /// spells them; mirrored here with its drift test (`nika-cadence` owns the enum).
 pub(super) const OVERLAP_OPTIONS: &[(&str, &str)] = &[
@@ -414,6 +496,65 @@ mod tests {
         // The singular says « all morning long »: no hour and no cron.
         let all_morning = crate::trigger_of("tout le matin").expect("a phrase");
         assert_eq!((all_morning.at, all_morning.cron), (None, None));
+    }
+
+    /// A phrase that says only what starts a run is owed by no bytes: a cadence whole, or an
+    /// arrival. One that also names work (a period it covers, a file, a condition, an exclusion,
+    /// each item of a set) is not only that, and stays asked of them (#2419).
+    #[test]
+    fn only_a_whole_cadence_or_an_arrival_starts_a_run_and_nothing_else() {
+        for phrase in [
+            "every monday",
+            "Chaque lundi",
+            "tous les matins à 9h",
+            "Every weekday at 8,",
+            "every monday morning",
+            "le 1er de chaque mois à 8h",
+            "every 2 weeks on monday at 9:00, starting 2026-10-05",
+            "régulièrement",
+            "from time to time",
+            "every time a payment arrives",
+            "whenever a new order arrives",
+            "lorsque le devis est reçu",
+            "Dès qu'un ticket arrive",
+            "when a form is submitted",
+            "when a new file arrives",
+            "quand un colis est arrivé",
+        ] {
+            assert!(starts_only(phrase), "{phrase}");
+        }
+        for phrase in [
+            "for each month",
+            "pour chaque mois",
+            "pour la semaine",
+            "for the week",
+            "every monday for the invoices of the week",
+            "every day at 9:00 for the next 30 days",
+            "every monday for up to 8 weeks",
+            "every monday over 3 weeks",
+            "chaque lundi pour les 3 prochaines semaines",
+            "every invoice due monday",
+            "for every invoice in ./in/invoices.csv that is more than 5 days late",
+            "for each new article",
+            "when the total exceeds 100",
+            "dès que le total dépasse le plafond",
+            "when ./in/new.csv arrives",
+            "when an order above 100 arrives",
+            "when no reply is received",
+            "once all the replies are received",
+            "every first monday of the month",
+            "every last friday of the month",
+            "every monday at 9 and 18",
+            "when an unpaid invoice arrives",
+            "when a ticket from a VIP customer arrives",
+            "when an order with a missing address arrives",
+            "when a late payment is received",
+            "quand une facture impayée arrive",
+            "quand un colis abîmé est reçu",
+            "",
+        ] {
+            assert!(!starts_only(phrase), "{phrase}");
+        }
     }
 
     #[test]

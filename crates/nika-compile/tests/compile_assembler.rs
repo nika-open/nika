@@ -749,6 +749,8 @@ fn a_per_item_request_with_placeholder_outputs_is_refused_not_lowered() {
 // The sealed till seed computed `{tickets, total_cents}` correctly, then posted the generic
 // `{action, target, facts}` envelope: run green, wrong body. A brace list in the effect's
 // own words is the payload's shape; a key nothing produces is asked, never invented.
+/// The answer of a send no person approves: it runs by itself.
+const SENDS: (&str, &str) = ("effect.send.approval", "\"automatic\"");
 const TILL: &str = "Compute the day's sales total from ./till.csv (columns ticket,time,amount_cents): the number of tickets and the sum of amount_cents. Send that summary in one POST to http://127.0.0.1:18471/hooks/till with the JSON body {tickets, total_cents} and write the same object to ./out/till.json.";
 const TILL_PLAIN: &str = "Compute the day's sales total from ./till.csv (columns ticket,time,amount_cents): the number of tickets and the sum of amount_cents. Send that summary in one POST to http://127.0.0.1:18471/hooks/till with the JSON body of the summary and write the same object to ./out/till.json.";
 const TILL_CASHIER: &str = "Compute the day's sales total from ./till.csv (columns ticket,time,amount_cents): the number of tickets and the sum of amount_cents. Send that summary in one POST to http://127.0.0.1:18471/hooks/till with the JSON body {tickets, cashier} and write the same object to ./out/till.json.";
@@ -776,11 +778,11 @@ async fn a_body_whose_keys_the_request_states_is_those_keys_over_produced_values
     let record = till_record("{tickets, total_cents}", "total_cents");
     // The seat typed its aggregate; no law reads it from the words, so the plain replay names
     // that remainder INCOMPLETE (Q2) and the judged round settles it.
-    let plain = replay(TILL, &record, &[]);
+    let plain = replay(TILL, &record, &[SENDS]);
     assert_eq!(plain.status, CompileStatus::Incomplete, "{plain:#?}");
     let open = &plain.provenance.decision.as_ref().unwrap()["pending"]["open"];
     assert_eq!(open[0]["witness"], "unverified", "{open:#}");
-    let out = replay_approved(TILL, &record, &[]).await;
+    let out = replay_approved(TILL, &record, &[SENDS]).await;
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     let doc = document(&out);
     assert!(doc.get("inputs").is_none(), "{doc:#}");
@@ -802,7 +804,12 @@ async fn a_body_whose_keys_the_request_states_is_those_keys_over_produced_values
         "${{ tasks.compute.output.total_cents }}"
     );
     // No stated keys: the payload names the action, its target and every fact, as before.
-    let out = replay_approved(TILL_PLAIN, &till_record("of the summary", "total"), &[]).await;
+    let out = replay_approved(
+        TILL_PLAIN,
+        &till_record("of the summary", "total"),
+        &[SENDS],
+    )
+    .await;
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     let expression = document(&out)["tasks"]["send_payload"]["invoke"]["args"]["expression"]
         .as_str()
@@ -836,7 +843,7 @@ async fn a_body_whose_keys_the_request_states_is_those_keys_over_produced_values
       "effects":[{"verb":"send","target":"POST it to http://127.0.0.1:18471/hooks/digest with the JSON body {digest}","policy":"automatic","evidence":"POST it to http://127.0.0.1:18471/hooks/digest with the JSON body {digest}","policy_literal":null}],
       "obligations":[],"bindings":[{"role":"path","literal":"./notes.md"},{"role":"url","literal":"http://127.0.0.1:18471/hooks/digest"}],
       "constraints":[],"unknowns":[],"trigger":null,"strategy":"cold"});
-    let out = replay_approved(intent, &record, &[MODEL]).await;
+    let out = replay_approved(intent, &record, &[MODEL, SENDS]).await;
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     assert_eq!(
         document(&out)["tasks"]["send_payload"]["invoke"]["args"]["expression"],

@@ -268,6 +268,43 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// #1608 · the most common YAML trap, a one-line text that holds `: `: the file did not
+    /// parse, `--fix` quotes the text as it stands and the final audit is clean. A line that
+    /// can mean a key of its own is left as written, with the reason.
+    #[test]
+    fn fix_quotes_a_text_that_holds_a_colon_or_says_why_not() {
+        let dir = std::env::temp_dir().join(format!("nika-fix-colon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        let path = dir.join("colon.nika");
+        let fixed = |task: &str| {
+            let file = format!("nika: w\nmodel: mock/echo\npermits: {{}}\ntasks:\n{task}");
+            std::fs::write(&path, &file).expect("write fixture");
+            let theme = Theme::new(false, true, false);
+            let out = run(path.to_str().expect("utf8 path"), false, false, None, theme);
+            let after = std::fs::read_to_string(&path).expect("re-read");
+            (out, after == file, after)
+        };
+        let (out, _, after) =
+            fixed("  a:\n    infer:\n      max_tokens: 9\n      prompt: Note: here\n");
+        assert!(
+            after.contains("\n      prompt: \"Note: here\"\n"),
+            "{after}"
+        );
+        assert!(out.text.contains("1 repair applied"), "{}", out.text);
+        assert_eq!(out.code, exit::OK, "{}", out.text);
+        // A ` #` stops too: only the person knows whether the text ends there.
+        for left in [
+            "infer: prompt: hi",
+            "infer:\n      max_tokens: 9\n      prompt: Note: here   # kept",
+        ] {
+            let (out, untouched, after) = fixed(&format!("  a:\n    {left}\n"));
+            assert!(untouched, "{after}");
+            assert!(out.text.contains("STOP"), "{left}: {}", out.text);
+            assert_eq!(out.code, exit::FILE, "{left}: {}", out.text);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #1580 · the machine door: `--fix --json` applies the same ladder
     /// through the check dispatch (no refusal), rewrites the file, and
     /// prints the post-repair `report_version: 1` document with the
@@ -347,6 +384,33 @@ mod tests {
         );
         assert_ne!(out.code, exit::OK, "the structural finding still reds");
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A repair renames what is misspelled and never grants: the line that denies a tool stays,
+    /// and the call it denies stays refused.
+    #[test]
+    fn fix_never_grants_a_tool_the_file_denies() {
+        let dir = tempfile::tempdir().expect("tmpdir");
+        let path = dir.path().join("denied.nika");
+        let body = |arg: &str| {
+            format!(
+                "nika: denied\npermits:\n  tools: [\"nika:*\", \"!nika:write\"]\n  fs: {{ write: \
+                 [\"./out/**\"] }}\ntasks:\n  save:\n    invoke: {{ tool: \"nika:write\", args: {{ \
+                 path: \"./out/a.txt\", {arg}: \"x\" }} }}\n"
+            )
+        };
+        std::fs::write(&path, body("contnt")).expect("write fixture");
+        let out = run(
+            path.to_str().expect("utf8 path"),
+            false,
+            false,
+            None,
+            Theme::new(false, true, false),
+        );
+        let after = std::fs::read_to_string(&path).expect("re-read");
+        assert_eq!(after, body("content"), "the rename alone is applied");
+        assert_ne!(out.code, exit::OK, "the denied call is still refused");
+        assert!(out.text.contains("NIKA-SEC-004"), "{}", out.text);
     }
 
     #[test]

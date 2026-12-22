@@ -5,7 +5,7 @@
 | Status | **ADMITTED member** of the `nika-runtime` unit (ADR-127 · the size-cap member split · D-2026-07-09-N1: one architectural unit in two workspace members). Never a new unit. |
 | Layer | **L3 — runtime** (the same row as `nika-runtime`) · `publish = false` · one public surface re-exported by the operator crate at every historical path. |
 | Sub-tier | L3-laws — what a run obeys before and after it executes; nothing here dispatches a task or folds a definition. |
-| Design | Existing law modules: `errors` (the one-voice `RuntimeError`) · `contract` (the typed `outputs:` contract) · `compat_record` (the public record mirror) · `origins` (input origins) · `identity` (the engine identity + the build-support pins) · `integrity` (the record integrity law · `ValueTaint`) · `secret` (the secret resolver seam · the redacting sink · the payload field list) · `sandbox_select` (the sandbox verdict for a command) · `witness` · `stamp` (the event stamp seams) · `resume_fields` (the resume projection's payload field names) · `retry` (pure backoff arithmetic) · `image_room` (received-image custody: the admitted project held by descriptor, one finite rooted room per store operation, dropped operations joined on demand) · `stack` (a nested run's same-thread stack mechanics, imported privately by the child call). |
+| Design | Existing law modules: `errors` (the one-voice `RuntimeError`) · `contract` (the typed `outputs:` contract) · `compat_record` (the public record mirror) · `origins` (input origins) · `known_values` (the envelope's values and what a `when:` decides from them before the first task) · `run_facts` (the instant a run serves and the silence it covers) · `identity` (the engine identity + the build-support pins) · `integrity` (the record integrity law · `ValueTaint`) · `secret` (the secret resolver seam · the redacting sink) · `sandbox_select` (the sandbox verdict for a command) · `witness` · `stamp` (the event stamp seams) · `resume_fields` (the resume projection's payload field names, and the one list of the event fields that hold a run's content: the redacting sink reads `PAYLOAD`, a redacted evidence pack `content()` and, for a field on no list, `is_structure()`) · `retry` (pure backoff arithmetic) · `image_room` (received-image custody: the admitted project held by descriptor, one finite rooted room per store operation, dropped operations joined on demand) · `stack` (a nested run's same-thread stack mechanics, imported privately by the child call) · `approval` (the approval ticket, its single-use claim, what it names as released and what changed in words, the grants of `permits:` one task can use, the `nika:prompt` task form, the attestation of a decision, the standing consent types) · `canonical` (the one RFC 8785 + blake3 digest the resume identity and the ticket share) · `definition` (the canonical value of a task as written, and the parts of its identity beside it) · `prior` (a prior success folded from a trace, and the records a leg carries on for the next one). |
 | LOC budget | ≤15k crate · ≤1500/file · ≤100/fn (Diamond caps) — the descent leaves `nika-runtime` at 13 234 lines (1 766 below the wall) and this member ≈ 1.8k. |
 | IMPL | live · `scripts/crate-metrics.sh nika-runtime-laws` |
 | Crate version | tracks workspace · License `Apache-2.0` · Edition 2024 · Publish `false` |
@@ -17,18 +17,31 @@
 
 ## What it must NOT own
 
-The wave engine · dispatch · settle · recover · the pause and approval plane · the resume projection (the definition fold · `definition_value` and its helpers) · the boot trust judgement (`trust`) · the semantic IR (`proof::ir`) · the composition root — everything that executes or folds stays in `nika-runtime`.
+The wave engine · dispatch · settle · recover · the pause plane and the approval book (what a gate binds, the admission of an answer, every refusal) · the resume projection (the stamp of a task over its rendered inputs · the skip verdict · the held secrets) · the boot trust judgement (`trust`) · the semantic IR (`proof::ir`) · the composition root — everything that executes or folds stays in `nika-runtime`.
 
 ## The tests that admit it
 
-- every historical path holds: `nika_runtime::{RuntimeError, TaskRecord, TaskStatus, TerminalCause, InputOrigin, input_origins, WorkflowSecretResolver, identity, sandbox_select, resume::fields, EventSink, Stamper, DeterministicStamper, SystemStamper, VecSink}` compile and behave as before (the consumers' batteries: `nika-cli` · `nika-cli-host` · `nika-service-execution` · `nika-serve` · `nika-session` · `nika-dap`);
+- every historical path holds: `nika_runtime::{RuntimeError, TaskRecord, TaskStatus, TerminalCause, InputOrigin, input_origins, WorkflowSecretResolver, RunFacts, ScheduledForSource, identity, sandbox_select, resume::fields, EventSink, Stamper, DeterministicStamper, SystemStamper, VecSink}` compile and behave as before (the consumers' batteries: `nika-cli` · `nika-cli-host` · `nika-service-execution` · `nika-serve` · `nika-session` · `nika-dap`);
 - the moved modules' own tests run in the member (`cargo test -p nika-runtime-laws --lib`);
 - `nika-runtime`'s battery and its integration gates (`budget_gate` · `cancel_gate`) are unchanged;
 - the crate-size vector is GREEN for both members; the layering check refuses no edge (L3 → L0..L2 only).
 
 ## Boundaries (the seams the operator crate reaches)
 
-`TaskContract{of, lowered, check_fit}` · `decode_bytes` · `ValueTaint{of_task, bare, label}` · `task_integrity` · `scrub_outputs` · `RedactingSink` · `REDACTED` · `resolve_secrets` · `SandboxDecision` · `SandboxVerdict` · `select_command_sandbox` · `PermitWitness` · `PermitDecision` — `pub` here, `pub(crate) use` in `nika-runtime`.
+`TaskContract{of, lowered, check_fit}` · `known_values::{EnvelopeValues, envelope_values, …}` · `run_facts::{RunFacts, ScheduledForSource}` · `decode_bytes` · `ValueTaint{of_task, bare, label}` · `task_integrity` · `scrub_outputs` · `RedactingSink` · `REDACTED` · `resolve_secrets` · `SandboxDecision` · `SandboxVerdict` · `select_command_sandbox` · `PermitWitness` · `PermitDecision` · `approval::{consume, recorded_file, changed, released, reach, ClaimError, ApprovalAttestation, compose_operator}` · the prompt task helpers of `approval` · `approval::standing::{admission_fields, standing_hit}` · `canonical::{MARK, fold_numbers, jcs_blake3}` · `definition::{definition_value, authored_beside, action_beside, action_value, …}` · `prior::{withholds_bytes, withheld_len, withdraw, carried, carried_tasks, read_carried}` — `pub` here, `pub(crate) use` in `nika-runtime`.
+
+### A case file's samples and the answers a run did not use
+
+Descended verbatim from `nika-runtime` at its 25k wall (ADR-154 · 2026-12-22); every
+`nika_runtime::…` path holds. None of it dispatches a task:
+
+- `samples` · a case file's sample answers, judged against their tasks before any runs
+  (`SampleBook::admit`), and the tally of what answered each model step. The runtime asks the
+  book where a step would send its request. The judgment is `nika_verb_infer::conforms`, the one
+  L3 → L2 edge of this member
+- `unused_answers` · the `--answer` bindings a finished run did not use, and why
+- `contract::task_schema` · the schema a model step answers, one reading for the dispatch and the
+  samples
 
 ### Received-image custody
 
@@ -159,57 +172,90 @@ becoming `***`, so a secret that holds or overlaps another leaves no part of
 either. A hit is an occurrence of a secret, as written or JSON-escaped
 (serde_json's escaping), also where line feeds stand between its bytes: the
 byte `\n`, and for the escaped form the escape `\n` too (never the second
-half of an escaped backslash). The secret without its own line feeds is
+half of an escaped backslash). A secret JSON-escaped twice, in a JSON text that
+another one quotes, is a hit as it stands. The secret without its own line feeds is
 sought in the text without its line feeds, and the hit covers the text from
 the secret's first byte to its last. So a secret a seat said across two
 messages of a turn, which the turn's text sets on lines of their own, is
 masked whole in that text. A secret of line feeds only adds no such hit, a
 secret shorter than 8 bytes is still sought only in the payload fields, and a
 secret whose text without line feeds is shorter than 8 bytes is sought across
-line feeds only there (and in a returned value). The
-rule does not see a secret split between two texts: a task without `schema:`
-takes the turn's last message as its value, and the end of a secret begun in
-an earlier message stands there alone. Nor does it see a secret written with
-any other character between its bytes.
+line feeds only there (and in a returned value).
+
+A secret of 8 bytes or more is also a hit in three other spellings, line feeds
+between its characters or not (`secret/encoded.rs`): in any ASCII letter case,
+percent-encoded in part or whole (`%XX` in either case, once or twice, `+` for
+a space), and in base64, standard or URL alphabet, padded or not, at each of
+the three alignments a longer encoded text can give it. In base64 the hit also
+covers the character on each side that holds some of its bits. The rule sees no
+other encoding, no shorter secret so spelled, and no secret written with any
+other character between its bytes. A field that identifies (the names of the
+workflow and its tasks, the ids of a run and its child, the hashes:
+`fields::IDENTITY`) is masked only where the secret stands as written: a resume
+compares it by its exact text.
+
+The runtime asks the same search whether a value may be recorded for a resume
+(`HeldSecrets::found_in`): a text the sink would mask in a payload field is
+never one a resume serves.
+
+The runtime masks every error a task settles with before anything reads it:
+its message with `HeldSecrets::mask_message`, its details with
+`HeldSecrets::scrub` (all but `stopped_call`, which holds the engine's own
+words). Both also mask the part of a secret beside an ellipsis where a writer
+cut the text (`secret/cut.rs`), as the sink does in the label of a seat's ask
+(`gate`). So the record, the run's settlement, the frame and a later task hold
+one text. The name of a `for_each` item is masked before it is cut.
+
+A task without `schema:` takes the turn's last message as its value, so the end
+of a secret begun in an earlier message can stand there alone. The sink finds it
+on the turn's whole text, which the frame carries as `seat_transcript`: the
+hit's end is masked in the recorded value, in the terminal `outputs` (withheld)
+and in the map the run returns (`RedactingSink::mask_tails`). The value the next
+task of the same workflow receives is unmasked, as any value is; a workflow that
+calls this one receives the returned map, masked. In a returned text that holds
+more than the value, a value shorter than 8 bytes is not sought. A value derived from
+it (a later task's answer, an `output:` binding) and the rows of a `for_each`,
+whose frame carries no whole text of a turn, stay as written.
 
 A seat's notices ride a frame as `seat_notices`, a payload field (a JSON array
 of `{attempt, iteration, severity, title, description}` objects whose texts
-arrive as the wire reader read them: as received but for a host's label, bounded
-in bytes by the kernel). The sink writes back only rows it understands (`title`
-and `description` strings, `severity` one of the kernel's words, `attempt` and
-`iteration` unsigned numbers): a row with another key or shape, like a field
-that is not that JSON, reads `***`. Before the sink, the wire reader takes a
-host's label off the description's lines when every line that is not blank
-starts with the title's label, `<name> says: `, the name 1 to 80 UTF-16 units
-without a colon (or with the description's first line's when the title has none,
-that line keeping it), also a line that is only the label without its blank (an
-empty last line the adapter trimmed). Claude Code puts such a label before every
-line of a hook's message; the reader takes it off any seat's notice of that
-shape, so a secret on several lines of a hook's message is seen as written. The
-sink masks every run secret, whatever its length, as written or JSON-escaped
-(serde_json's escaping), wherever it appears in a notice's words once they are
-put on one line, whole, also when one secret holds or overlaps another; a secret
-split between the title and the description at one of its blanks or line breaks;
-and the head, from 4 bytes, of a secret the byte bound cut. A text the byte
-bound cut is a folded text that ends with the marker `…`, so a text the seat
-ended with its own `…` counts as cut. It does not see a head shorter than 4
-bytes at that cut, a secret an adapter rewrote (encoded, its markdown markers
-removed as claude-agent-acp's plain-text pass does, wrapped inside a word), a
-secret another writer escaped (`\u00e9` for `é`, an escaped `<`, `>`, `&` or
-`/`), a secret escaped twice, a secret whose own lines each start with such a
-label (from any seat), or a secret spread over two notices. One rule makes a
-row's lines: fold, mask, cut. Each text is folded with `one_line`, whole; every
-hit is then found on the folded texts before any is masked, with the forms of
-each secret (folded as written and JSON-escaped, once when the sink is built):
-each occurrence of each form, overlapping ones included; before the byte bound's
-marker, the longest tail that is a head of a form; and the two parts of a form
-split at one of its blanks, the title (without its marker when the byte bound
-cut it) ending with the first, or cut by the byte bound, and the description
-starting with the second, or cut inside it with 4 bytes or more of the form in
-view. The union of the hits is masked once, each merged run of them becoming
-`***`, and `HarnessNotice::shown` cuts the line (256 characters for a title,
-1,000 for a description). Nothing is masked after the cut, and no line runs past
-its bound.
+arrive as the wire reader read them: as received but for a host's label,
+bounded in bytes by the kernel). The sink writes back only rows it understands
+(`title` and `description` strings, `severity` one of the kernel's words,
+`attempt` and `iteration` unsigned numbers): a row with another key or shape,
+like a field that is not that JSON, reads `***`. Before the sink, the wire
+reader takes a host's label off the description's lines when every line that is
+not blank starts with the title's label, `<name> says: `, the name 1 to 80
+UTF-16 units without a colon (or with the description's first line's when the
+title has none, that line keeping it), also a line that is only the label
+without its blank (an empty last line the adapter trimmed). Claude Code puts
+such a label before every line of a hook's message; the reader takes it off any
+seat's notice of that shape, so a secret on several lines of a hook's message
+is seen as written. The sink masks every run secret, whatever its length, as
+written or JSON-escaped (serde_json's escaping), wherever it appears in a
+notice's words once they are put on one line, whole, also when one secret holds
+or overlaps another; from 8 bytes, in the three other spellings above; a secret
+split between the title and the description at one of its blanks or line
+breaks; and the head, from 4 bytes, of a secret the byte bound cut. A text the
+byte bound cut is a folded text that ends with the marker `…`, so a text the
+seat ended with its own `…` counts as cut. It does not see a head shorter than
+4 bytes at that cut, a secret an adapter rewrote (in another encoding, its
+markdown markers removed as claude-agent-acp's plain-text pass does, wrapped
+inside a word), a secret another writer escaped (`\u00e9` for `é`, an escaped
+`<`, `>`, `&` or `/`), a secret escaped twice, a secret whose own lines each
+start with such a label (from any seat), or a secret spread over two notices.
+One rule makes a row's lines: fold, mask, cut. Each text is folded with
+`one_line`, whole; every hit is then found on the folded texts before any is
+masked, with the forms of each secret (folded as written and JSON-escaped, once
+when the sink is built): each occurrence of each form, overlapping ones
+included; before the byte bound's marker, the longest tail that is a head of a
+form; and the two parts of a form split at one of its blanks, the title
+(without its marker when the byte bound cut it) ending with the first, or cut
+by the byte bound, and the description starting with the second, or cut inside
+it with 4 bytes or more of the form in view. The union of the hits is masked
+once, each merged run of them becoming `***`, and `HarnessNotice::shown` cuts
+the line (256 characters for a title, 1,000 for a description). Nothing is
+masked after the cut, and no line runs past its bound.
 
 `retry::{delay_ms, rand_unit}` owns the existing pure ramp, clamp and seeded
 jitter arithmetic. Runtime keeps retry admission, attempts and injected-clock

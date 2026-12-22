@@ -215,3 +215,41 @@ fn a_folder_lists_and_a_missing_file_names_what_its_folder_holds() {
         serde_json::from_str(&desk.read("releves/banque-oct.csv", None, None).unwrap()).unwrap();
     assert_eq!(read["text"], "a,b");
 }
+
+/// A verification that could not be done is neither a refusal of the check, which passed, nor a
+/// judgment of the draft.
+#[test]
+fn a_verification_that_could_not_be_done_is_not_a_refusal_of_the_check() {
+    let root = tempfile::tempdir().unwrap();
+    let mut desk = reading_desk(root.path());
+    let judge = "the judge cannot be reached";
+    desk.verifier.seat = AuthoringSeat::Unavailable { why: judge.into() };
+    let source = "nika: seven\npermits:\n  tools: [\"nika:jq\"]\ntasks:\n  value:\n    invoke: { tool: \"nika:jq\", args: { input: 7, expression: \".\" } }\n";
+    let stands = desk.verify(
+        source,
+        ("say seven", &BTreeMap::new(), None),
+        (&[], &[]),
+        &json!({"kind": "proposal"}),
+        None,
+    );
+    assert!(
+        stands.as_ref().is_err_and(|why| why.contains(judge)),
+        "{stands:?}"
+    );
+    let decided = super::super::tools::Decided {
+        held: desk.held(),
+        ..Default::default()
+    };
+    let session = crate::runtime::SessionRuntime::open(
+        root.path(),
+        crate::runtime::tests::ready(
+            crate::intelligence::IntelligenceKind::None,
+            crate::intelligence::DataLocus::None,
+        ),
+        Box::new(crate::reasoner::NoReasoner),
+    );
+    assert_eq!(
+        session.turn_said(&decided, String::new(), None),
+        "Nothing was proposed, saved or run in this turn: the draft passes `nika check`, but Nika could not finish verifying that it does what you asked. The draft stays in this conversation."
+    );
+}

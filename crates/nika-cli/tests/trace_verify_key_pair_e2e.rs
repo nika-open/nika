@@ -96,20 +96,16 @@ fn sealed_run(room: &Path, pair: Option<&Path>) -> PathBuf {
 }
 
 /// `nika trace verify <journal> --json <extra>` under `pair`: the exit code and
-/// the document (on stderr behind the `nika: ` prefix when the exit is not 0).
+/// the document.
 fn verify(room: &Path, pair: Option<&Path>, journal: &Path, extra: &[&str]) -> (i32, Value) {
     let journal = journal.to_string_lossy().into_owned();
     let mut args = vec!["trace", "verify", journal.as_str(), "--json"];
     args.extend_from_slice(extra);
     let output = nika(room, pair, &args);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let text = if stdout.trim().is_empty() {
-        stderr.trim().trim_start_matches("nika: ")
-    } else {
-        stdout.trim()
-    };
-    let document = serde_json::from_str(text).unwrap_or_else(|_| json!({ "said": said(&output) }));
+    // Whatever the verdict, the document is on stdout and nothing is on stderr.
+    assert!(output.stderr.is_empty(), "{}", said(&output));
+    let document =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| json!({ "said": said(&output) }));
     (output.status.code().expect("an exit code"), document)
 }
 
@@ -136,7 +132,7 @@ fn after_trace(stdout: &str) -> Option<&str> {
 const KEYLESS_WHY: &str = "no run key this process reads, and it does not open the OS keychain";
 
 /// What seals the next run then: both commands, each with its condition.
-const KEYLESS_FIX: &str = "nika key init, or nika key align from a signed release, on a terminal, when the OS keychain holds one";
+const KEYLESS_FIX: &str = "NIKA_KEYCHAIN=off nika key init, or, on Linux, nika key align on a terminal when the OS keychain holds one";
 
 #[test]
 fn a_keyless_run_says_it_is_unsealed_and_what_seals_the_next() {

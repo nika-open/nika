@@ -52,6 +52,10 @@ pub(super) struct Layout {
 impl Layout {
     /// The positions of every node of `source`, read with the strict
     /// parser's loader options; `None` when the YAML does not load.
+    ///
+    /// The loader recurses once per level, so `source` is one the strict
+    /// parser accepted ([`Document::parse`](super::Document::parse) asks it
+    /// first): the source bounds were judged there, and are not again.
     pub(super) fn build(source: &str) -> Option<Self> {
         let bom = if source.starts_with('\u{FEFF}') {
             '\u{FEFF}'.len_utf8()

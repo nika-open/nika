@@ -197,7 +197,9 @@ fn send_note(gated: bool) -> Vec<String> {
 async fn the_seat_realizes_what_the_reader_left_to_cognition_without_a_new_gate() {
     let intent = "Read ./note.txt and don't forget to post it to https://hooks.example.test/in.";
     let provider = Rotating::new(send_note(false));
-    let req = CompileRequest::create(intent).with_authoring_policy(policy(NativeMode::Sketch, 1));
+    let req = CompileRequest::create(intent)
+        .with_authoring_policy(policy(NativeMode::Sketch, 1))
+        .answer("effect.send.approval", "\"automatic\"");
     // Judged by the explicit approving double (R4 A11): this test reads the emitted workflow.
     let out = compile_with_provider(&req, &Judged::approving(&provider))
         .await
@@ -209,7 +211,7 @@ async fn the_seat_realizes_what_the_reader_left_to_cognition_without_a_new_gate(
         "accepted as written, no gate demanded"
     );
     assert_eq!(accepted(&out), true, "{out:#?}");
-    // The intended automatic effect: the send, ungated; no review was invented.
+    // The effect the answer lets run by itself: the send, ungated; no review was invented.
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     let doc: Value = serde_yaml_bw::from_str(out.candidate.as_deref().unwrap()).unwrap();
     assert_eq!(

@@ -30,11 +30,10 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
 
 use nika_error::NikaErrorCode as _;
 use nika_error::{NikaCode, codes};
-use nika_harness::offer::{public_reason, token, tokens};
+use nika_harness::offer::{public_reason, reading_deadline, token, tokens};
 use nika_harness::{
     AdapterProbeRow, EffortOffer, ModelOffer, OfferProfile, ServiceTierOffer, SessionOffer,
     session_offer,
@@ -48,9 +47,6 @@ use super::seat_refusal::{Refusal, SCHEMA, refuse};
 use super::{Finding, Level};
 use crate::display::theme::Theme;
 use crate::output::{VerbOutput, exit};
-
-/// How long one seat's reading may take, its adapter's start included.
-const READING: Duration = Duration::from_secs(30);
 
 /// Why a seat has no reading when the runtime that reads them did not start.
 const NO_RUNTIME: &str = "could not start the reading runtime";
@@ -114,11 +110,11 @@ fn probe() -> Result<Vec<Probed>, HarnessError> {
 }
 
 /// The production reader: the seat's agent session, no model named, bounded
-/// by [`READING`].
+/// by [`reading_deadline`].
 fn harness_reader(seat: String) -> Reading {
     Box::pin(async move {
         let profile = OfferProfile::Agent;
-        session_offer(&seat, profile, None, READING).await
+        session_offer(&seat, profile, None, reading_deadline()).await
     })
 }
 

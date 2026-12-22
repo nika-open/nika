@@ -100,6 +100,7 @@ fn green_child(cost_usd: Option<f64>) -> Respond {
                 ),
             )),
             failure: None,
+            stopped: false,
             paused: None,
         })
     })
@@ -362,6 +363,7 @@ async fn a_childs_unpriced_calls_reach_the_parents_settlement() {
                     (None, None, None),
                 )),
                 failure: (!ok).then(|| ("NIKA-EXEC-002".to_owned(), "exit 3".to_owned())),
+                stopped: false,
                 paused: None,
             })
         }));
@@ -402,6 +404,48 @@ tasks:
     assert_eq!(err.code, "NIKA-TYPE-101");
 }
 
+/// The child has run and billed when its outputs miss the parent's `returns:`: the refusal keeps
+/// what it spent, the calls it could not price and the row that cites its trace.
+#[tokio::test]
+async fn a_child_refused_by_returns_keeps_its_spend_and_its_row() {
+    let yaml = "\
+nika: parent
+tasks:
+  audit:
+    invoke:
+      workflow: \"./child.nika\"
+    returns: { object: { report: { string: { pattern: \"^[0-9]+$\" } } } }
+";
+    let green = green_child(Some(0.25));
+    let (runner, _) = MockChildRunner::new(Box::new(move |call| {
+        green(call).map(|child| ChildOutcome {
+            unpriced_calls: 1,
+            ..child
+        })
+    }));
+    let rt =
+        runtime(RuntimeConfig::default().with_max_cost_usd(Some(5.0))).with_child_runner(runner);
+    let (outcome, events) = drive(yaml, rt).await;
+    let error = outcome.records["audit"].error.as_ref().expect("error");
+    assert_eq!(error.code, "NIKA-TYPE-101");
+    assert_eq!(
+        outcome.total_cost_usd,
+        Some(0.25),
+        "the money spent stays in the record"
+    );
+    assert_eq!((outcome.priced_calls, outcome.unpriced_calls), (1, 1));
+    let (row, _) = citations(&events, "audit");
+    assert_eq!(
+        row.map(|row| row["trace_id"].clone()),
+        Some(json!("child-trace-1"))
+    );
+    assert!(
+        error.message.contains("`report`") && error.message.contains("`^[0-9]+$`"),
+        "{}",
+        error.message
+    );
+}
+
 /// One voice: a failed child surfaces the CHILD's own spec code on the
 /// parent task, with the trace pointer in the message.
 #[tokio::test]
@@ -418,6 +462,7 @@ async fn child_failure_surfaces_the_child_code() {
                 (Some("t-9".to_owned()), Some("headxyz".to_owned()), None),
             )),
             failure: Some(("NIKA-EXEC-002".to_owned(), "exit 3".to_owned())),
+            stopped: false,
             paused: None,
         })
     }));
@@ -587,6 +632,7 @@ fn failed_child(call: &ChildCall, trace_id: &str) -> ChildOutcome {
             (Some(trace_id.to_owned()), Some("head".to_owned()), None),
         )),
         failure: Some(("NIKA-EXEC-002".to_owned(), "exit 3".to_owned())),
+        stopped: false,
         paused: None,
     }
 }

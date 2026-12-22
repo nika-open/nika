@@ -34,9 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use nika_event::EventKind;
 use nika_types::id::ExecutionId;
-use nika_types::resource::Value as FieldValue;
 use serde_json::Value;
 
 /// How a task's frames settle it.
@@ -76,6 +74,8 @@ pub(crate) struct TaskFact {
     /// What a `task_completed` frame whose outcome class is `success` returned, when its
     /// `output` is a JSON string (a `nika:write` returns the path it wrote).
     pub(crate) output: Option<String>,
+    /// What that completion returned, when a model may have answered it.
+    pub(crate) answer: Option<Value>,
 }
 
 /// One permit decision the run recorded (`permit_checked`).
@@ -202,6 +202,8 @@ pub struct RunFacts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RecoveredItem {
     pub(crate) task: String,
+    /// Its place in the list.
+    pub(crate) index: Option<u64>,
     pub(crate) item: String,
     pub(crate) code: String,
     pub(crate) documentation_host: bool,
@@ -458,13 +460,17 @@ fn pause_approval(frame: &Value) -> Option<nika_runtime::approval::ApprovalTicke
     if minted < 0 {
         return None;
     }
-    Some(nika_runtime::approval::ApprovalTicket::new(
-        field("approval_shown_hash")?.as_str()?.to_owned(),
-        field("approval_nonce")?.as_str()?.to_owned(),
-        field("task")?.as_str()?.to_owned(),
-        minted,
-        u32::try_from(field("approval_ttl_seconds")?.as_u64()?).ok()?,
-    ))
+    let released = field("approval_released").and_then(Value::as_str);
+    Some(
+        nika_runtime::approval::ApprovalTicket::new(
+            field("approval_shown_hash")?.as_str()?.to_owned(),
+            field("approval_nonce")?.as_str()?.to_owned(),
+            field("task")?.as_str()?.to_owned(),
+            minted,
+            u32::try_from(field("approval_ttl_seconds")?.as_u64()?).ok()?,
+        )
+        .with_released(released.and_then(nika_runtime::approval::Released::from_json)),
+    )
 }
 
 /// A gate a standing consent record let through: nobody was asked, and the line says which record,
@@ -855,7 +861,11 @@ impl RunFacts {
         if let Some(reason) = text(f, "cost_unpriced") {
             self.unpriced_reasons.insert(reason);
         }
+        let answer = (kind == "task_completed").then(|| no_value::answer(f));
         let task = self.task_mut(&id);
+        if let Some(answer) = answer {
+            task.answer = answer;
+        }
         if let Some(note) = note
             && kind != "task_cache_hit"
         {
@@ -900,6 +910,7 @@ impl RunFacts {
             let message = item["message"].as_str().unwrap_or_default();
             self.recovered_items.push(RecoveredItem {
                 task: task.clone(),
+                index: item["index"].as_u64(),
                 item: (item["item"].as_str())
                     .map_or_else(|| item["item"].to_string(), str::to_owned),
                 code: item["code"].as_str().unwrap_or_default().to_owned(),
@@ -1264,6 +1275,9 @@ impl RunFacts {
             let _ = write!(view, "\n  {line}");
         }
         for line in self.reached_lines(french) {
+            let _ = write!(view, "\n  {line}");
+        }
+        for line in self.no_value_lines(root, workflow, french) {
             let _ = write!(view, "\n  {line}");
         }
         for line in self.sent_lines(root, workflow, french) {
@@ -1652,7 +1666,9 @@ impl RunFacts {
         if let Some(again) = live_again_in(&self.trace, french) {
             let _ = write!(view, "\n  {again}");
         }
-        let _ = write!(view, "\n  « {message} »");
+        // Each line the message adds stands behind a bar: none reads as a line of this view.
+        let message = message.trim_end().lines().collect::<Vec<_>>();
+        let _ = write!(view, "\n  « {} »", message.join("\n    | "));
         let after = if mode == "choice" {
             say("after your choice", "après votre choix")
         } else {
@@ -1950,8 +1966,8 @@ fn human_ms(ms: u64) -> String {
     }
 }
 
-/// The completed tasks a resume of the paused journal `trace` is sure to run again, live (C10 ·
-/// Q8): each completion its resume plan does not carry (no resume identity, an output that does
+/// The completed tasks a resume of the paused journal `trace` runs again, live, where a task left
+/// to run reads them (C10 · Q8): each completion its resume plan does not carry (no resume identity, an output that does
 /// not read back, or one that withholds opaque bytes), judged by the resume's own fold
 /// ([`nika_dap::resume::fold_plan`]), in journal order, each named once. Empty when the plan
 /// carries every completion, or when the journal cannot be recovered at all (a resume refuses it
@@ -1967,21 +1983,13 @@ pub fn resumed_live(trace: &Path) -> Vec<String> {
         return Vec::new();
     };
     let plan = nika_dap::resume::fold_plan(&recovered.events).plan;
-    let mut live: Vec<String> = Vec::new();
-    for event in &recovered.events {
-        if let (EventKind::TaskCompleted | EventKind::TaskCacheHit, Some(FieldValue::String(task))) =
-            (&event.kind, event.field("task"))
-            && !plan.contains_key(task)
-            && !live.contains(task)
-        {
-            live.push(task.clone());
-        }
-    }
-    live
+    nika_dap::resume::completed_outside(&recovered.events, &plan)
 }
 
 /// The line a host says before the answer that resumes `trace`, naming [`resumed_live`]:
 /// `None` when the plan carries every completion (nothing is said then, and nothing promised).
+/// A journal does not say which task reads another or acts outside the run, so the line states the
+/// rule the resume applies ([`nika_dap::continuation::RefusedWhy::EffectNotServed`]).
 #[must_use]
 pub fn live_again(trace: &Path) -> Option<String> {
     live_again_in(trace, false)
@@ -1994,12 +2002,12 @@ pub fn live_again_in(trace: &Path, french: bool) -> Option<String> {
     (!live.is_empty()).then(|| {
         if french {
             format!(
-                "toute réponse reprend le run, et ces tâches terminées tournent à nouveau, en direct · {} (le journal ne peut pas les resservir)",
+                "toute réponse reprend le run · le journal n'a pas gardé ce que ces tâches terminées ont rendu, et celles qu'une tâche restante lit tournent à nouveau, en direct · {} (si l'une d'elles agit hors du run, la reprise s'arrête avant toute tâche ; les autres ne tournent pas à nouveau, sauf une lecture d'octets)",
                 live.join(" · ")
             )
         } else {
             format!(
-                "any answer resumes the run, and these completed tasks run again, live · {} (the journal cannot serve them back)",
+                "any answer resumes the run · the journal did not keep what these completed tasks returned, and those a task left to run reads run again, live · {} (if one of these acts outside the run, the resume stops before any task instead; the others do not run again, a read of bytes excepted)",
                 live.join(" · ")
             )
         }
@@ -2157,6 +2165,8 @@ pub use join::{ComponentRun, ComponentTask};
 mod kept;
 pub use kept::KeptRun;
 
+mod no_value;
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod identity_tests;
@@ -2164,6 +2174,10 @@ mod identity_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod completed_write_tests;
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod no_value_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]

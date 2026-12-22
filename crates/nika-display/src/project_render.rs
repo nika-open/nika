@@ -5,11 +5,15 @@
 //!
 //! Renders from PRIMITIVES, never from `nika-vocab`'s types: this crate
 //! renders and owes no dependency on the grammar it renders. The caller
-//! reads the parsed project and hands over the pieces.
+//! reads the parsed project and hands over the pieces. The rows show what the file holds with its
+//! special characters escaped; the machine verdict carries it whole, as JSON strings.
+
+use crate::render::escape_controls;
 
 /// The green verdict, and why this document was judged as a project.
 #[must_use]
 pub fn verdict(path: &str, name: &str, governs: &str) -> String {
+    let [path, name, governs] = [path, name, governs].map(escape_controls);
     format!(
         "nika check · {path}\n \
          ✔ PROJECT  {name} · {governs}\n   \
@@ -23,11 +27,7 @@ pub fn verdict(path: &str, name: &str, governs: &str) -> String {
 /// not grow.
 #[must_use]
 pub fn refusal(path: &str, line: Option<usize>, slug: &str, detail: &str, remedy: &str) -> String {
-    let at = line.map_or_else(String::new, |l| format!(":{l}"));
-    format!(
-        "nika check · {path}\n \
-         ✖ PROJECT  {path}{at} · {slug} · {detail}\n   fix: {remedy}\n"
-    )
+    refusals_at(path, &[(line, [slug, detail, remedy])])
 }
 
 /// Several refusals in the project grammar's vocabulary, each `[slug, detail, remedy]` row with
@@ -35,13 +35,24 @@ pub fn refusal(path: &str, line: Option<usize>, slug: &str, detail: &str, remedy
 /// them together.
 #[must_use]
 pub fn refusals(path: &str, rows: &[[&str; 3]]) -> String {
+    let rows: Vec<(Option<usize>, [&str; 3])> = rows.iter().map(|row| (None, *row)).collect();
+    refusals_at(path, &rows)
+}
+
+/// [`refusals`], each row led by its line when its text carries one: a project file's key-level
+/// faults, named at once with the place of each. One row renders as [`refusal`] does.
+#[must_use]
+pub fn refusals_at(path: &str, rows: &[(Option<usize>, [&str; 3])]) -> String {
     use std::fmt::Write as _;
 
+    let path = escape_controls(path);
     let mut text = format!("nika check · {path}\n");
-    for [slug, detail, remedy] in rows {
+    for (line, row) in rows {
+        let at = line.map_or_else(String::new, |l| format!(":{l}"));
+        let [slug, detail, remedy] = row.map(escape_controls);
         let _ = write!(
             text,
-            " ✖ PROJECT  {path} · {slug} · {detail}\n   fix: {remedy}\n"
+            " ✖ PROJECT  {path}{at} · {slug} · {detail}\n   fix: {remedy}\n"
         );
     }
     text
@@ -51,8 +62,18 @@ pub fn refusals(path: &str, rows: &[[&str; 3]]) -> String {
 ///
 /// A project that governs nothing says so, rather than rendering an
 /// empty list that reads like a measurement.
+///
+/// `beats` counts the entries of `arm:` and `suspended` those among them the file switches off
+/// (`actif: false`). The file only declares a beat: the words never say one is armed, and the
+/// command that arms is named once (#2570).
 #[must_use]
-pub fn governs(ceiling: Option<f64>, traces: bool, registry: bool, beats: usize) -> String {
+pub fn governs(
+    ceiling: Option<f64>,
+    traces: bool,
+    registry: bool,
+    beats: usize,
+    suspended: usize,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(c) = ceiling {
         parts.push(format!("ceiling ${}", crate::vocab::stated_usd(c)));
@@ -63,17 +84,35 @@ pub fn governs(ceiling: Option<f64>, traces: bool, registry: bool, beats: usize)
     if registry {
         parts.push("a registry floor".to_owned());
     }
-    match beats {
-        0 => {}
-        1 => parts.push("1 beat armed".to_owned()),
-        n => parts.push(format!("{n} beats armed")),
-    }
+    let counted = |n: usize, state: &str| match n {
+        0 => None,
+        1 => Some(format!("1 beat {state}")),
+        n => Some(format!("{n} beats {state}")),
+    };
+    let declared = counted(beats.saturating_sub(suspended), "declared");
+    let to_arm = declared.is_some().then(|| {
+        format!(
+            "declared is not armed: `nika arm --emit {SCHEDULER} --write`, then the load command \
+             it prints"
+        )
+    });
+    parts.extend(declared);
+    parts.extend(counted(suspended, "suspended"));
+    parts.extend(to_arm);
     if parts.is_empty() {
         "governs nothing (every knob falls to its built-in default)".to_owned()
     } else {
         parts.join(" · ")
     }
 }
+
+/// The scheduler of this machine, as `nika arm --emit` names it: one word, so the command
+/// pastes as it stands.
+const SCHEDULER: &str = if cfg!(target_os = "macos") {
+    "launchd"
+} else {
+    "systemd"
+};
 
 /// The machine verdict · `report_version: 1`, the same envelope the
 /// workflow lane's `--json` speaks, with `kind: "project"` naming which
@@ -134,22 +173,50 @@ mod tests {
     }
 
     #[test]
+    fn refusals_name_the_line_each_sits_on() {
+        let rows = [(Some(2), ["a", "b", "c"]), (None, ["d", "e", "f"])];
+        assert_eq!(
+            refusals_at("nika.yaml", &rows),
+            "nika check · nika.yaml\n ✖ PROJECT  nika.yaml:2 · a · b\n   fix: c\n ✖ PROJECT  \
+             nika.yaml · d · e\n   fix: f\n"
+        );
+        assert_eq!(
+            refusal("nika.yaml", Some(2), "a", "b", "c"),
+            refusals_at("nika.yaml", &rows[..1])
+        );
+    }
+
+    #[test]
     fn a_project_that_declares_nothing_says_so() {
-        assert!(governs(None, false, false, 0).contains("governs nothing"));
+        assert!(governs(None, false, false, 0, 0).contains("governs nothing"));
     }
 
     #[test]
     fn every_declared_knob_is_named_once() {
-        let g = governs(Some(0.5), true, true, 3);
+        let g = governs(Some(0.5), true, true, 3, 0);
         assert!(g.contains("ceiling $0.50"), "{g}");
         assert!(g.contains("trace retention"), "{g}");
         assert!(g.contains("a registry floor"), "{g}");
-        assert!(g.contains("3 beats armed"), "{g}");
+        assert!(g.contains("3 beats declared"), "{g}");
     }
 
+    /// The file declares and the machine arms: no count reads as « armed », the command is named
+    /// once whatever the count, and never for a file whose every beat is suspended.
     #[test]
-    fn one_beat_is_singular() {
-        assert!(governs(None, false, false, 1).contains("1 beat armed"));
+    fn a_declared_beat_is_never_called_armed_and_the_command_is_named_once() {
+        let to_arm = format!(
+            " · declared is not armed: `nika arm --emit {SCHEDULER} --write`, then the load \
+             command it prints"
+        );
+        for (beats, suspended, counts) in [
+            (1, 0, "1 beat declared"),
+            (3, 0, "3 beats declared"),
+            (3, 1, "2 beats declared · 1 beat suspended"),
+        ] {
+            let said = governs(None, false, false, beats, suspended);
+            assert_eq!(said, format!("{counts}{to_arm}"));
+        }
+        assert_eq!(governs(None, false, false, 2, 2), "2 beats suspended");
     }
 
     #[test]
@@ -213,6 +280,36 @@ mod tests {
             ),
             r#"{"report_version":1,"file":"nika.yaml","kind":"project","clean":false,"findings":[{"code":"project.unknown-key","message":"unknown field `celing`"}]}"#,
         );
+    }
+
+    /// Every field a row prints shows an escape character and a line break escaped, and a field
+    /// without any reads as it is.
+    #[test]
+    fn every_field_of_the_project_rows_is_shown_escaped() {
+        let field = |name: &str| format!("{name}\u{1b}[2J\nx é");
+        let shown = |name: &str| format!("{name}\\u{{1b}}[2J\\u{{a}}x é");
+        let [path, one, two, three] = ["path", "one", "two", "three"].map(field);
+        assert_eq!(
+            refusals_at(&path, &[(Some(3), [&one, &two, &three])]),
+            format!(
+                "nika check · {0}\n ✖ PROJECT  {0}:3 · {1} · {2}\n   fix: {3}\n",
+                shown("path"),
+                shown("one"),
+                shown("two"),
+                shown("three"),
+            )
+        );
+        let clean = verdict(&path, &one, &two);
+        assert!(
+            clean.starts_with(&format!(
+                "nika check · {}\n ✔ PROJECT  {} · {}\n",
+                shown("path"),
+                shown("one"),
+                shown("two"),
+            )),
+            "{clean}"
+        );
+        assert_eq!(clean.lines().count(), 3, "{clean}");
     }
 
     #[test]

@@ -1,0 +1,20 @@
+nika: p91w-amounts-added-as-decimals
+permits:
+  tools: ["nika:read", "nika:convert", "nika:jq", "nika:write"]
+  fs: { read: ["./data/expenses.csv"], write: ["./out/totals.md"] }
+tasks:
+  source:
+    invoke: { tool: "nika:read", args: { path: "./data/expenses.csv" } }
+  rows:
+    with: { text: "${{ tasks.source.output }}" }
+    invoke: { tool: "nika:convert", args: { input: "${{ with.text }}", from: csv, to: json } }
+  totals:
+    with: { rows: "${{ tasks.rows.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.rows }}"
+        expression: 'group_by(.team) | map("- \(.[0].team): \(map(.amount | tonumber) | add)\n") | join("")'
+  save:
+    with: { report: "${{ tasks.totals.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/totals.md", content: "${{ with.report }}", create_dirs: true, overwrite: true } }

@@ -23,6 +23,7 @@
 //!   unlisted host). A path/host built from a `${{ }}` value is dynamic and
 //!   stays the runtime `NIKA-SEC-004` check.
 
+use nika_cap::ToolGrant;
 use nika_schema::raw::{
     RawAction, RawCommand, RawExecAction, RawInvokeAction, RawTask, RawWorkflow,
 };
@@ -215,6 +216,11 @@ fn check_action(
             let args = a.args.as_ref().map(|s| &s.value);
             // Declared blocks require proven purity; only absence may defer
             // an unresolved effect slot (the nika-cap predicates own this rule).
+            // A `!` line of the block denies a pure call all the same.
+            if let Some(line) = denied_by(permits, &tool.value) {
+                denied_tool(id, "invoke", &tool.value, line, out);
+                return;
+            }
             if (undeclared && nika_cap::is_pure_internal_call(&tool.value, args))
                 || nika_cap::is_pure_internal_call_proven(&tool.value, args)
             {
@@ -236,21 +242,7 @@ fn check_action(
             }
         }
         RawAction::Agent(a) => {
-            // Exclusions restrict the whitelist; only positive rules demand authority.
-            for tool in a.tools.iter().filter(|tool| !tool.value.starts_with('!')) {
-                // A whitelist has no call args: declared blocks exempt only
-                // names pure for every call; absence keeps runtime deferral.
-                if (undeclared && nika_cap::is_pure_internal(&tool.value))
-                    || nika_cap::pure_internal_for_all_calls(&tool.value)
-                {
-                    continue;
-                }
-                if permits.covers_tool_pattern(&tool.value) {
-                    check_agent_fs(id, &tool.value, permits, out);
-                } else {
-                    escapes_tool(id, "agent", &tool.value, out);
-                }
-            }
+            check_agent_tools(id, a, permits, undeclared, out);
             check_images_save(id, a, permits, consts, out);
             check_images_draw(id, a, permits, out);
             check_vision_reads(id, &a.vision, Reader::Seat, permits, consts, out);
@@ -265,6 +257,39 @@ fn check_action(
             reason = "non_exhaustive future variant — enum and checker ship together; fail loud beats silently-wrong output"
         )]
         _ => unreachable!("an action kind this checker does not know"),
+    }
+}
+
+/// Each entry of an agent's `tools:` against the boundary. Exclusions restrict the whitelist: only
+/// a positive rule demands authority, and none for a tool a later exclusion denies.
+fn check_agent_tools(
+    id: &str,
+    a: &nika_schema::raw::RawAgentAction,
+    permits: &Permits,
+    undeclared: bool,
+    out: &mut Escapes<'_>,
+) {
+    let asked: Vec<&str> = a.tools.iter().map(|tool| tool.value.as_str()).collect();
+    for (&tool, held) in asked.iter().zip(permits.tool_grants(&asked)) {
+        if tool.starts_with('!') {
+            continue;
+        }
+        if let ToolGrant::Denied(line) = held {
+            denied_tool(id, "agent", tool, line, out);
+            continue;
+        }
+        // A whitelist has no call args: declared blocks exempt only
+        // names pure for every call; absence keeps runtime deferral.
+        if (undeclared && nika_cap::is_pure_internal(tool))
+            || nika_cap::pure_internal_for_all_calls(tool)
+        {
+            continue;
+        }
+        if held == ToolGrant::Granted {
+            check_agent_fs(id, tool, permits, out);
+        } else {
+            escapes_tool(id, "agent", tool, out);
+        }
     }
 }
 
@@ -332,8 +357,12 @@ fn check_images_draw(
 ) {
     let draws = (a.images.as_ref()).is_some_and(|images| images.value.draw.is_some());
     let tool = nika_schema::raw::RawAgentDraw::TOOL;
-    if draws && !permits.allows_tool(tool) {
-        escapes_tool(id, "agent `images.draw`", tool, out);
+    if !draws || permits.allows_tool(tool) {
+        return;
+    }
+    match denied_by(permits, tool) {
+        Some(line) => denied_tool(id, "agent `images.draw`", tool, line, out),
+        None => escapes_tool(id, "agent `images.draw`", tool, out),
     }
 }
 
@@ -531,6 +560,37 @@ fn escapes_tool(id: &str, surface: &str, tool: &str, out: &mut Escapes<'_>) {
         category: "tools",
         detail: format!("{surface} tool `{tool}` is outside permits.tools"),
         fix: (!is_phantom_builtin).then(|| format!("add \"{tool}\" to permits.tools")),
+        floor: false,
+        undeclared: false,
+    });
+}
+
+/// The `!` line of `permits.tools` that denies the tool `tool`.
+fn denied_by<'a>(permits: &'a Permits, tool: &str) -> Option<&'a str> {
+    match permits.tool_grants(&[tool]).pop() {
+        Some(ToolGrant::Denied(line)) => Some(line),
+        _ => None,
+    }
+}
+
+/// Record a tool the `!` line `line` of `permits.tools` denies, asked for by `tool`, a tool id or
+/// an entry of an agent's `tools:`. The repair is never a grant: an agent's glob takes the same `!`
+/// line in its own list, and a call the file denies is changed, or the line that denies it is, by
+/// the file's author.
+fn denied_tool(id: &str, surface: &str, tool: &str, line: &str, out: &mut Escapes<'_>) {
+    let fix = if surface == "agent" && tool.contains('*') {
+        format!("add \"{line}\" to the agent's `tools:`, after \"{tool}\"")
+    } else {
+        format!(
+            "use a tool the file grants; only its author can decide to remove \"{line}\" from \
+             permits.tools"
+        )
+    };
+    out.push(CapabilityEscape {
+        task: id.to_owned(),
+        category: "tools",
+        detail: format!("{surface} tool `{tool}` is denied by `{line}` in permits.tools"),
+        fix: Some(fix),
         floor: false,
         undeclared: false,
     });
@@ -1015,7 +1075,11 @@ fn check_builtin_effect(
             for path in &paths {
                 for (active, dir_writes, cat) in faces {
                     if active && !permits.allows_path(path, dir_writes) {
-                        out.push(fs_escape(id, tool, path, cat, permits, dir_writes, opener));
+                        out.push(if path.is_empty() {
+                            names_no_file(id, tool, a, path_arg, cat)
+                        } else {
+                            fs_escape(id, tool, path, cat, permits, dir_writes, opener)
+                        });
                     }
                 }
                 // The chart vega sibling is a SECOND gated write — same
@@ -1137,6 +1201,49 @@ enum Opener {
     /// An `exec:` child opens it under the OS jail, which binds the literal
     /// prefix of an entry ([`Permits::jail_admits_read`]).
     Child,
+}
+
+/// The escape of a call whose judged path is EMPTY: no file is outside the
+/// boundary, none is named, so the message says where the emptiness comes
+/// from (a constant left empty while a person is asked, one element of a
+/// known collection, or the argument itself) and the repair is the path to
+/// write, never an empty grant. A call stays admitted beside the empty entry
+/// a compile writes on both sides of a question.
+fn names_no_file(
+    id: &str,
+    tool: &str,
+    a: &RawInvokeAction,
+    path_arg: &str,
+    cat: &'static str,
+) -> CapabilityEscape {
+    let raw = raw_arg(a, path_arg).unwrap_or_default().trim();
+    let (why, fix) = if let Some(("const.", name)) = crate::walk::bare_static_ref(raw) {
+        (
+            format!("reads `const.{name}`, which is empty"),
+            format!(
+                "write the path in `const.{name}` and list the same path in permits.{cat}; while \
+                 that path is still a question to a person, leave both empty (`\"\"`)"
+            ),
+        )
+    } else if raw.is_empty() {
+        (
+            "is empty".to_owned(),
+            format!("write the path there and list the same path in permits.{cat}"),
+        )
+    } else {
+        (
+            format!("is `{raw}`, and one element of the collection is empty"),
+            "take the empty element out of the collection, or write its path".to_owned(),
+        )
+    };
+    CapabilityEscape {
+        task: id.to_owned(),
+        category: "fs",
+        detail: format!("`{tool}` names no file: its `{path_arg}` {why}"),
+        fix: Some(fix),
+        floor: false,
+        undeclared: false,
+    }
 }
 
 /// One fs boundary escape — and the shovel stays in the shed (user

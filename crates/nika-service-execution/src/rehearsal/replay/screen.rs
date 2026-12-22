@@ -6,13 +6,18 @@
 //! outside every room. A fetch is exercised when it GETs an address a capture holds, or one known
 //! only at run time: the room then serves an exact capture, or refuses. A crawl, a web read
 //! through jq (it would run in this process, with no bound), a request other than GET and an
-//! address no capture holds are not exercised. Pure: the workflow is read, nothing is run.
+//! address no capture holds are not exercised. A capture is a real request, sent before anyone
+//! agreed to a run: none is asked for a read that stands after a person's answer or after another
+//! workflow (which may ask one), nor for one whose answer nothing uses, which is an action. Pure:
+//! the workflow is read, nothing is run.
 
 use std::collections::BTreeMap;
 
+use nika_check::analyzer::{EdgeKind, role_of_field};
 use nika_schema::VarDecl;
 use nika_schema::expression::{NamespaceRef, expr_refs, scan_templates};
 use nika_schema::raw::{ForEachValue, RawAction, RawInvokeTarget, RawTask, RawWorkflow};
+use nika_schema::types::OnErrorAction;
 use serde_json::Value;
 
 use super::Captures;
@@ -26,8 +31,9 @@ mod tests;
 pub struct ReplayScreen {
     /// The tasks the trial does not exercise, in the workflow's order, each with what it needs
     /// in plain words: `the model step`, `a process`, `a request other than GET`, `the network`,
-    /// `a crawl`, `a web read through jq`, `a notification`, `a person`, `an mcp server` or
-    /// `a provider`.
+    /// `a web read after a person's answer`, `a web read after another workflow`, `a web read
+    /// nothing uses`, `a crawl`, `a web read through jq`, `a notification`, `a person`, `an mcp
+    /// server` or `a provider`.
     pub unexercised: Vec<(String, String)>,
     /// Every task, with the tasks it reads, each once: each `tasks.<id>` and each member of a
     /// `group.<name>` in its `with:` values, its arguments and its collection, then its `after:`
@@ -142,7 +148,8 @@ pub fn screen(workflow: &RawWorkflow, captures: &Captures) -> ReplayScreen {
 
 /// The addresses `workflow` GETs that are known before the run, each once, in the workflow's
 /// order: what a host captures for a trial. A crawl, a web read through jq and a request other than
-/// GET are left out, as the trial leaves them unexercised.
+/// GET are left out, as the trial leaves them unexercised, and so is a GET that waits for a person's
+/// answer, or whose own answer nothing uses.
 #[must_use]
 pub fn sources(workflow: &RawWorkflow) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
@@ -163,6 +170,7 @@ pub fn sources(workflow: &RawWorkflow) -> Vec<String> {
         let url = arg("url").and_then(|url| known(workflow, url));
         if let Some(url) = url.filter(|_| plain && get)
             && !found.contains(&url)
+            && withheld(workflow, &task.value).is_none()
         {
             found.push(url);
         }
@@ -182,11 +190,10 @@ fn need(workflow: &RawWorkflow, task: &RawTask, captures: &Captures) -> Option<&
         return None;
     };
     match tool.value.as_str() {
-        "nika:fetch" => fetched(
-            workflow,
-            invoke.args.as_ref().map(|args| &args.value),
-            captures,
-        ),
+        "nika:fetch" => {
+            let args = invoke.args.as_ref().map(|args| &args.value);
+            fetched(workflow, (task, args), captures)
+        }
         "nika:notify" => Some("a notification"),
         "nika:prompt" => Some("a person"),
         "nika:image_generate" | "nika:tts_generate" => Some("a provider"),
@@ -195,11 +202,75 @@ fn need(workflow: &RawWorkflow, task: &RawTask, captures: &Captures) -> Option<&
     }
 }
 
-/// What a fetch with `args` needs beyond a trial over `captures`, if anything. A GET of an
+/// Why no host captures the GET `task` sends, if anything holds it back: it stands after a step
+/// that may ask a person ([`asks`]), or nothing uses its answer, so it is sent for its effect.
+fn withheld(workflow: &RawWorkflow, task: &RawTask) -> Option<&'static str> {
+    let (mut seen, mut open) = (Vec::new(), reads(workflow, task));
+    while let Some(id) = open.pop() {
+        if seen.contains(&id) {
+            continue;
+        }
+        let before = (workflow.tasks.iter()).find(|task| task.value.id.value == id);
+        if let Some(before) = before.map(|task| &task.value) {
+            if let Some(why) = asks(&before.action) {
+                return Some(why);
+            }
+            open.extend(reads(workflow, before));
+        }
+        seen.push(id);
+    }
+    (!used(workflow, &task.id.value)).then_some("a web read nothing uses")
+}
+
+/// What a read that stands after `action` waits for, when `action` may ask a person: the question
+/// itself, an agent that may put one, or another workflow, whose own questions are not read here.
+fn asks(action: &RawAction) -> Option<&'static str> {
+    const ANSWER: &str = "a web read after a person's answer";
+    const PROMPT: &str = "nika:prompt";
+    // An agent's tool list may name it by a glob: any whose start fits it is read as one.
+    let globbed =
+        |tool: &str| (tool.split_once('*')).is_some_and(|(head, _)| PROMPT.starts_with(head));
+    match action {
+        RawAction::Invoke(invoke) => match &invoke.target {
+            RawInvokeTarget::Workflow(_) => Some("a web read after another workflow"),
+            RawInvokeTarget::Tool(tool) => (tool.value == PROMPT).then_some(ANSWER),
+        },
+        RawAction::Agent(agent) => (agent.tools.iter())
+            .any(|tool| tool.value == PROMPT || globbed(&tool.value))
+            .then_some(ANSWER),
+        _ => None,
+    }
+}
+
+/// Whether another task, or the workflow's `outputs:`, uses what the task `id` answers. To wait
+/// for it (`after:`) or to read how it ended (`.status`, `.error`) uses no answer.
+fn used(workflow: &RawWorkflow, id: &str) -> bool {
+    let mut found = Vec::new();
+    for (_, output) in &workflow.outputs {
+        text_references(&output.value().value, &mut found);
+    }
+    for task in workflow.tasks.iter().map(|task| &task.value) {
+        data_references(task, &mut found);
+        if let Some(on_error) = &task.on_error
+            && let OnErrorAction::Recover(value) = &on_error.value.action
+        {
+            references(&value.value, &mut found);
+        }
+    }
+    found.iter().any(|reference| match reference {
+        NamespaceRef::Tasks { id: read, field } => {
+            read == id && role_of_field(field.as_deref()) == EdgeKind::Value
+        }
+        NamespaceRef::Group(name) => members(workflow, name).iter().any(|member| member == id),
+        _ => false,
+    })
+}
+
+/// What the fetch `task` with `args` needs beyond a trial over `captures`, if anything. A GET of an
 /// address known only at run time is exercised: the room serves an exact capture, or refuses.
 fn fetched(
     workflow: &RawWorkflow,
-    args: Option<&Value>,
+    (task, args): (&RawTask, Option<&Value>),
     captures: &Captures,
 ) -> Option<&'static str> {
     let arg = |name: &str| args.and_then(|args| args.get(name));
@@ -217,7 +288,7 @@ fn fetched(
         return Some("a request other than GET");
     }
     let url = arg("url").and_then(|url| known(workflow, url))?;
-    captures.get(&url).is_none().then_some("the network")
+    (captures.get(&url).is_none()).then(|| withheld(workflow, task).unwrap_or("the network"))
 }
 
 /// The text a value holds before the run: a literal, or a `${{ const.NAME }}` whose value is a
@@ -259,19 +330,7 @@ fn tool_of(task: &RawTask) -> Option<&str> {
 /// in its `with:` values, its arguments and its collection, then its `after:` producers.
 fn reads(workflow: &RawWorkflow, task: &RawTask) -> Vec<String> {
     let mut found = Vec::new();
-    for (_, value) in &task.with {
-        references(&value.value, &mut found);
-    }
-    if let RawAction::Invoke(invoke) = &task.action
-        && let Some(args) = &invoke.args
-    {
-        references(&args.value, &mut found);
-    }
-    match task.for_each.as_ref().map(|fan| &fan.value) {
-        Some(ForEachValue::Expression(source)) => text_references(source, &mut found),
-        Some(ForEachValue::List(list)) => references(list, &mut found),
-        _ => {}
-    }
+    data_references(task, &mut found);
     let named = found.into_iter().flat_map(|reference| match reference {
         NamespaceRef::Tasks { id, .. } => vec![id],
         NamespaceRef::Group(name) => members(workflow, &name),
@@ -288,6 +347,23 @@ fn reads(workflow: &RawWorkflow, task: &RawTask) -> Vec<String> {
         }
     }
     read
+}
+
+/// Every root reference `task` holds in its `with:` values, its arguments and its collection.
+fn data_references(task: &RawTask, found: &mut Vec<NamespaceRef>) {
+    for (_, value) in &task.with {
+        references(&value.value, found);
+    }
+    if let RawAction::Invoke(invoke) = &task.action
+        && let Some(args) = &invoke.args
+    {
+        references(&args.value, found);
+    }
+    match task.for_each.as_ref().map(|fan| &fan.value) {
+        Some(ForEachValue::Expression(source)) => text_references(source, found),
+        Some(ForEachValue::List(list)) => references(list, found),
+        _ => {}
+    }
 }
 
 /// Every root reference the template strings of `value` hold, at any depth.

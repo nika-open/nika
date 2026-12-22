@@ -535,20 +535,50 @@ fn a_ready_verdict_keeps_its_stated_doubt() {
     assert_eq!(desk::stated_doubt(&nika_compile::initial()), None);
 }
 
+/// The author is told that `observe` reads no page: neither its tool nor its instructions let a
+/// price, a figure or a claim be taken from one.
+#[test]
+fn the_author_is_told_that_observe_reads_no_page() {
+    let told = instructions("deepseek/deepseek-flash");
+    assert!(
+        !told.contains(
+            "Nika can find it out (a project file with `read`, a public page with `observe`"
+        ),
+        "`observe` was taught as a way to find out a value"
+    );
+    assert!(
+        told.contains("`observe` reads none of a page's text"),
+        "never told"
+    );
+    let tools = super::tools::definitions();
+    let observe = (tools.iter()).find(|tool| tool.name == "observe").unwrap();
+    assert!(
+        observe.description.contains("not the page's text"),
+        "{}",
+        observe.description
+    );
+}
+
 /// The bytes a verification judged are kept once, redacted, by the digest its record carries.
 #[test]
 fn the_bytes_a_verification_judged_are_kept_by_their_digest() {
     let home = tempfile::tempdir().expect("a home");
     let dir = nika_fs::OwnedDir::create(home.path(), &["h"]).expect("the history");
     let source = "nika: news\n# key sk-live-ABCDEFGH12345678\n";
-    desk::keep_judged(&dir, source);
-    desk::keep_judged(&dir, source);
+    assert_eq!(desk::keep_judged(&dir, source), None, "not the exact bytes");
+    assert_eq!(desk::keep_judged(&dir, source), None);
     let name = format!("{}.nika", nika_compile::surface::sha256(source));
     let verified = dir.open_below(&["verified"]).expect("kept under verified/");
     let kept = verified.read(&name).expect("kept by its digest");
     assert!(kept.starts_with("nika: news\n"), "the judged bytes");
     assert!(!kept.contains("ABCDEFGH12345678"), "redacted");
     assert_eq!(verified.names().expect("listed").len(), 1, "kept once");
+    // Bytes nothing was taken from are named, so that the person can be told where they are.
+    let whole = "nika: news\n";
+    for _ in 0..2 {
+        let file = desk::keep_judged(&dir, whole).expect("the exact bytes are kept");
+        assert_eq!(std::fs::read_to_string(file).expect("read"), whole);
+    }
 }
 
 /// The author is told to declare a documented `low` effort for writing tasks, and the `models`

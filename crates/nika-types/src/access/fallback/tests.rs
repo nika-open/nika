@@ -36,6 +36,23 @@ fn the_classes_are_the_twelve_words_of_spec_17() {
     assert_eq!(at, ["launch", "session", "first_request", "skipped"]);
 }
 
+/// A sentence that names why or when a route was left writes the record's own word.
+#[test]
+fn a_left_route_is_written_with_the_records_words() {
+    assert_eq!(
+        alloc::format!(
+            "{} at {}",
+            RouteLeft::RateLimited,
+            RouteLeftAt::FirstRequest
+        ),
+        "rate_limited at first_request"
+    );
+    assert_eq!(
+        alloc::format!("{} at {}", RouteLeft::SignedOut, RouteLeftAt::Launch),
+        "signed_out at launch"
+    );
+}
+
 #[test]
 fn only_a_refusal_that_holds_for_the_run_lets_a_later_task_skip_the_route() {
     let held: Vec<&str> = (RouteLeft::ALL.iter())

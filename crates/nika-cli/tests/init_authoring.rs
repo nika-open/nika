@@ -419,9 +419,10 @@ fn the_founded_hello_shows_the_answer_its_own_command_prints() {
 /// A founded repository keeps the `nika serve` credential and job state out
 /// of Git: the token where every serve surface teaches to mint it
 /// (`.nika/serve.token`) and the default state root (`.nika/serve/`), beside
-/// the traces. Git itself judges the rules, not a search of `.gitignore`.
+/// the traces and the copies of a person's files a run keeps. Git itself judges
+/// the rules, not a search of `.gitignore`.
 #[test]
-fn a_founded_repository_ignores_the_serve_token_and_job_state() {
+fn a_founded_repository_ignores_what_runs_and_serve_keep() {
     let home = tempfile::tempdir().expect("isolated home");
     let project = home.path().join("project");
     std::fs::create_dir(&project).expect("project");
@@ -449,6 +450,8 @@ fn a_founded_repository_ignores_the_serve_token_and_job_state() {
         ".nika/serve.token",
         ".nika/serve/jobs/state.json",
         ".nika/traces/run.ndjson",
+        ".nika/quarantine/run/originals/file.txt",
+        ".nika/originals/run/1-file.txt",
     ] {
         let verdict = git(&["check-ignore", "-q", path]);
         assert_eq!(

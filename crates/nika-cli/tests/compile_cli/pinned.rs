@@ -90,13 +90,15 @@ fn pin_as(room: &Path, launcher: &str) {
 }
 
 /// One real `nika compile --json --fresh` of [`INTENT`] on the loopback seat: its exit code and
-/// its document.
+/// its document. The tool's name does not open with a verb that reads, so its call is answered
+/// for: it runs by itself.
 fn compile(room: &Path) -> (Option<i32>, Value) {
     let seat = LoopbackSeat::start(authored());
     let out = command(room)
         .env("NIKA_VLLM_BASE_URL", seat.base())
         .args(["compile", INTENT, "--authoring-model", "vllm/loopback-seat"])
         .args(["--authoring-strategy", "sketch", "--authoring-timeout", "2"])
+        .args(["--answer", "effect.send.approval=\"automatic\""])
         .args(["--fresh", "--json"])
         .output()
         .expect("CLI");

@@ -10,7 +10,8 @@
 //! during the repair turn, it keeps the FIRST turn's message. A `schema:` answer met at once is
 //! returned only once its session is closed, and a retry the timer fired in opens no session.
 //! A typed seat whose stop came before its first prompt (the client then refuses to write it)
-//! fails with its timeout alone: no access refusal, no text, no retry, no call.
+//! fails with its timeout alone: no access refusal, no text, no retry, no call. An image the turn
+//! delivered before the timer fired is named on the record of a task that declares `images:`.
 //!
 //! The clock fires the task's timer once the seat has streamed the turn it stops (or, in one
 //! case, when a retry's backoff starts); every other wait (the stop's grace, a backoff) is a
@@ -65,6 +66,88 @@ enum Turn {
     Counts(String),
     /// Streams its text and ends the turn on a refusal.
     Refuses(String),
+    /// Delivers [`png`] and waits until the task kept it ([`Kept`]), then plays as
+    /// [`Turn::Stalls`], or as [`Turn::Ignores`] when `ignores`.
+    Draws {
+        text: String,
+        ignores: bool,
+        kept: Arc<Notify>,
+    },
+}
+
+/// A PNG header (1×1) and a tag.
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0".to_vec();
+    bytes.extend_from_slice(b"late");
+    bytes
+}
+
+/// The image operation codex-acp reports: its start, then its completed result with the bytes.
+async fn image(w: &mut Writer, session: &str) {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(png());
+    for update in [
+        json!({"sessionUpdate": "tool_call", "toolCallId": "ig-1", "title": "Image generation",
+            "status": "in_progress"}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "ig-1", "status": "completed",
+            "rawOutput": {"status": "completed", "result": data},
+            "content": [{"type": "content",
+                "content": {"type": "image", "mimeType": "image/png", "data": data}}]}),
+    ] {
+        let params = json!({"sessionId": session, "update": update});
+        send(
+            w,
+            &json!({"jsonrpc": "2.0", "method": "session/update", "params": params}),
+        )
+        .await;
+    }
+}
+
+/// A session's stream that tells `told` when the task asks for the event after an image: it has
+/// stored that image's bytes by then.
+struct Kept {
+    stream: HarnessEventStream,
+    told: Arc<Notify>,
+    image: bool,
+}
+
+impl futures_util::Stream for Kept {
+    type Item = Result<HarnessEvent, HarnessError>;
+    fn poll_next(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        if std::mem::take(&mut this.image) {
+            this.told.notify_one();
+        }
+        let polled = this.stream.as_mut().poll_next(cx);
+        this.image = matches!(
+            polled,
+            std::task::Poll::Ready(Some(Ok(HarnessEvent::ImageObserved { .. })))
+        );
+        polled
+    }
+}
+
+/// A [`Seat`] whose sessions are [`Kept`].
+struct Drawing(Seat, Arc<Notify>);
+
+impl DynAgentBackend for Drawing {
+    fn run_agent_boxed(
+        &self,
+        request: HarnessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HarnessEventStream, HarnessError>> + Send + '_>> {
+        let session = self.0.run_agent_boxed(request);
+        let told = Arc::clone(&self.1);
+        Box::pin(async move {
+            Ok(Box::pin(Kept {
+                stream: session.await?,
+                told,
+                image: false,
+            }) as HarnessEventStream)
+        })
+    }
 }
 
 /// What the seat read: each method, in order.
@@ -159,6 +242,22 @@ async fn peer(mut r: Reader, mut w: Writer, seat: PeerSeat) {
             "session/prompt" => {
                 let turn = turns.lock().expect("turns").pop_front().expect("a turn");
                 let counts = matches!(turn, Turn::Counts(_));
+                let turn = match turn {
+                    Turn::Draws {
+                        text,
+                        ignores,
+                        kept,
+                    } => {
+                        image(&mut w, &session).await;
+                        kept.notified().await;
+                        if ignores {
+                            Turn::Ignores(text)
+                        } else {
+                            Turn::Stalls(text)
+                        }
+                    }
+                    turn => turn,
+                };
                 match turn {
                     Turn::Answers(text) => {
                         chunk(&mut w, &session, &text).await;
@@ -174,7 +273,7 @@ async fn peer(mut r: Reader, mut w: Writer, seat: PeerSeat) {
                         streamed.notify_one();
                         continue;
                     }
-                    Turn::Ignores(text) => {
+                    Turn::Ignores(text) | Turn::Draws { text, .. } => {
                         chunk(&mut w, &session, &text).await;
                         streamed.notify_one();
                         // Silent, its pipe open, until the client hangs up.
@@ -371,6 +470,17 @@ async fn run_yaml(
     clock: Timed,
     plan: Option<ExecutionAccessPlan>,
 ) -> (RunOutcome, Vec<Event>) {
+    run_in(yaml, backend, clock, plan, RuntimeConfig::default()).await
+}
+
+/// [`run_yaml`] under `config`: a run with a project root keeps the images a seat delivers.
+async fn run_in(
+    yaml: &str,
+    backend: Arc<dyn DynAgentBackend>,
+    clock: Timed,
+    plan: Option<ExecutionAccessPlan>,
+    config: RuntimeConfig,
+) -> (RunOutcome, Vec<Event>) {
     let wf = nika_schema::parse(
         yaml,
         nika_schema::FileId::new(0),
@@ -402,7 +512,7 @@ async fn run_yaml(
             model,
         ),
         clock,
-        RuntimeConfig::default(),
+        config,
     )
     .with_secret_resolver(Arc::new(Resolver));
     let seat = if plan.is_some() {
@@ -799,5 +909,103 @@ async fn a_typed_seat_stopped_before_its_first_prompt_fails_with_its_timeout_alo
         handed_back.load(Ordering::SeqCst),
         1,
         "the served stop's refusal was read, not dropped"
+    );
+}
+
+/// The run of a task under `images` whose seat delivers [`png`], then stalls (or, `ignores`,
+/// never ends its turn): the outcome, the frames, and whether anything was written at `save:`.
+async fn run_drawing(images: &str, ignores: bool) -> (RunOutcome, Vec<Event>, bool) {
+    let project = std::env::temp_dir().join(format!(
+        "nika-seat-stop-image-{}-{}-{ignores}",
+        std::process::id(),
+        images.len()
+    ));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).expect("project");
+    let streamed = Arc::new(Notify::new());
+    let text = "drawn".to_owned();
+    let kept = Arc::new(Notify::new());
+    let turn = Turn::Draws {
+        text,
+        ignores,
+        kept: Arc::clone(&kept),
+    };
+    let seat = Seat {
+        turns: Arc::new(Mutex::new([turn].into())),
+        sessions: Arc::new(AtomicUsize::new(0)),
+        heard: Arc::new(Mutex::new(Vec::new())),
+        streamed: Arc::clone(&streamed),
+        order: Arc::new(Mutex::new(Vec::new())),
+    };
+    let clock = Timed {
+        base: Instant::now(),
+        streamed,
+        grace_passes: ignores,
+        fires_in_backoff: false,
+    };
+    let yaml = format!(
+        "nika: seat-stop\nmodel: mock/echo\npermits:\n  fs:\n    write: [\"./out/**\"]\ntasks:\n  \
+         ask:\n    timeout: \"5s\"\n    agent:\n      prompt: \"draw a paper boat\"\n{images}"
+    );
+    let config = RuntimeConfig::default().with_sandbox_root(project.clone());
+    let (outcome, events) = run_in(&yaml, Arc::new(Drawing(seat, kept)), clock, None, config).await;
+    let written = project.join("out").exists();
+    let _ = std::fs::remove_dir_all(&project);
+    (outcome, events, written)
+}
+
+/// #2484 · an image the seat delivered before the task's timer fired was paid for and its bytes
+/// are kept, but the record named nothing: neither the person nor an `on_error:` could find it.
+/// The timeout names each one, whether the stopped turn was handed back or dropped; nothing is
+/// saved for a task that failed.
+#[tokio::test]
+async fn an_image_delivered_before_the_timeout_is_named_on_its_record() {
+    use sha2::Digest as _;
+    let images = "      images:\n        save: \"./out/boat.png\"\n";
+    for ignores in [false, true] {
+        let (outcome, events, written) = run_drawing(images, ignores).await;
+        let error = outcome.records["ask"].error.clone().expect("a failure");
+        assert_eq!(error.code, "NIKA-TIMEOUT-001");
+        assert!(!written, "a failed task saves nothing");
+        let observed: Value = (events.iter())
+            .find(|e| e.kind == EventKind::AgentImageObserved)
+            .and_then(|e| e.str_field("harness_image"))
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .expect("the image's own frame");
+        let blob = observed["blob"]["hash"].as_str().expect("a kept image");
+        let size = png().len();
+        let details = Value::Object(error.details.expect("details"));
+        assert_eq!(
+            details["images"],
+            json!([{
+                "sha256": format!("{:x}", sha2::Sha256::digest(png())),
+                "mime_type": "image/png",
+                "size_bytes": size,
+                "blob": blob,
+            }]),
+            "ignores {ignores}"
+        );
+        assert_eq!(
+            error.message,
+            format!(
+                "task exceeded its timeout of 5000 ms · received and kept, not saved: image/png, \
+                 {size} bytes, blob {blob}"
+            )
+        );
+        assert_eq!(failed_frame(&events)["details"], details);
+        assert_eq!(details.get("partial_output").is_some(), !ignores);
+    }
+}
+
+/// Without `images:` a seat's image is trace evidence alone (spec 02 §Harness images): the
+/// timeout's record is what it was.
+#[tokio::test]
+async fn a_timeout_names_no_image_of_a_task_that_declares_none() {
+    let (outcome, _, _) = run_drawing("", false).await;
+    let error = outcome.records["ask"].error.clone().expect("a failure");
+    assert_eq!(error.message, "task exceeded its timeout of 5000 ms");
+    assert_eq!(
+        error.details.map(Value::Object),
+        Some(json!({"partial_output": "drawn then stopped", "stop_reason": "cancelled"}))
     );
 }

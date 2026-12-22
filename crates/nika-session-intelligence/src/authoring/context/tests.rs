@@ -448,8 +448,9 @@ fn assert_opening_request(out: &CompileOutcome, body: &Value, intent: &str) {
 }
 
 /// A default session presents the recalled material in the instruction of its document call,
-/// the semantic call that opens the round. The off control sends the same intention without those
-/// references. A canned answer proves delivery only.
+/// the semantic call that opens the round, each in the form its pack states: a pattern as its line,
+/// which holds its whole rule, and the closest block whole. The off control sends the same
+/// intention without them. A canned answer proves delivery only.
 #[test]
 fn a_default_session_presents_recalled_references_in_the_native_instruction() {
     let intent = format!(
@@ -460,17 +461,19 @@ fn a_default_session_presents_recalled_references_in_the_native_instruction() {
         .compose(&intent)
         .expect("admitted")
         .expect("composed");
+    let line = |id: &str| pack.selection["one_line"]["rows"][id]["line"].as_str();
+    let pattern = "pattern:lang:typed-output";
+    assert!(
+        line(pattern).is_some_and(|line| line.contains("declares a type; untyped, an entry is")),
+        "{:?}",
+        line(pattern)
+    );
     let expected: Vec<_> = [
-        ("pattern", "pattern:lang:typed-output"),
-        ("block", "block:typed-inputs-outputs"),
+        (pack.references.iter()).find(|r| r.id == pattern),
+        (pack.references.iter()).find(|r| r.kind == "block" && line(&r.id).is_none()),
     ]
     .into_iter()
-    .map(|(kind, id)| {
-        pack.references
-            .iter()
-            .find(|r| r.kind == kind && r.id == id)
-            .expect("expected reference recalled")
-    })
+    .map(|found| found.expect("expected reference recalled"))
     .collect();
     let round = AuthoringRound::new(intent.clone());
     let (out, bodies) = dispatched(&context, QUALIFIED, &round);
@@ -479,7 +482,7 @@ fn a_default_session_presents_recalled_references_in_the_native_instruction() {
     assert_eq!(record["identity"]["source"], "embedded");
     assert_eq!(
         record["identity"]["snapshot_sha256"],
-        "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004"
+        "6793e59ef58c77850e30cb848b27fb3371b8d9290d21492ccd953fdc61328c82"
     );
     assert!(record["identity"].get("dir").is_none());
     assert_eq!(record["presented"], true);
@@ -503,12 +506,13 @@ fn a_default_session_presents_recalled_references_in_the_native_instruction() {
     );
     let off_body = opening_body(&unread, &unread_bodies);
     for reference in expected {
+        let read = line(&reference.id).unwrap_or(&reference.text);
         assert!(
-            system.contains(&reference.text),
+            system.contains(read),
             "the document's instruction carries {}",
             reference.id
         );
-        assert!(!wire_message(off_body, "system").contains(&reference.text));
+        assert!(!wire_message(off_body, "system").contains(read));
         assert!(
             record["references"]
                 .as_array()

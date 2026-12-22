@@ -34,9 +34,9 @@
 //!   LAW-AUTH-0330): the mount-projection arm follows a symlinked bind
 //!   SOURCE at mount(2) time (the CVE-2024-42472 class) where the kernel
 //!   path-walk arm refuses at open — so before any projection the grant's
-//!   literal prefix is re-judged as its EFFECTIVE identity (longest
-//!   existing ancestor canonicalized, the not-yet-existing tail carried
-//!   lexically — the `FsBoundary::resolve_effective` algorithm, sync). An
+//!   literal prefix is re-judged as its EFFECTIVE identity (the place it
+//!   lands on once each folder it names and lacks is made —
+//!   [`nika_cap::landing`], the function the file builtins ask). An
 //!   identity that escapes the declared set is REFUSED before spawn and
 //!   attested (`fs.path_mismatch`), never silently rewritten or mounted:
 //!   the receipt does not lie — judged = mounted. The identity judged here
@@ -64,14 +64,20 @@ use nika_kernel::process::{EgressAllowlist, NetPolicy, SandboxSpec};
 use nika_schema::types::Permits;
 use nika_schema::types::project::{FILE_NAMES, MCP_STATE_FILES};
 
+#[cfg(test)]
+#[cfg(unix)]
+mod link_tests;
+mod places;
 mod write_folders;
 
+pub use places::{boundary_under, grants_held_by, grants_on_disk, refused_place};
 pub use write_folders::{FolderRefusal, MadeFolders, make_write_folders};
 
 /// One grant whose effective identity escaped the declared set (NEP-0009
 /// law 2): the judged prefix, the resolved target, and the access class —
 /// the caller refuses the dispatch and attests both paths.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct PathMismatch {
     /// The judged (declared · absolutized) literal prefix.
     pub grant: String,
@@ -79,6 +85,9 @@ pub struct PathMismatch {
     pub resolved: String,
     /// `read` | `write` — which declared set was escaped.
     pub access: &'static str,
+    /// The refusal in words a person can act on: the grant, the link on its way and where it
+    /// leads, the file that does not grant that place, and the entry to add there.
+    pub said: String,
 }
 
 /// Derive the OS-confinement spec from the declared boundary, anchored at
@@ -112,6 +121,23 @@ pub fn spec_of_with_home(
     root: &Path,
     home: Option<&str>,
 ) -> Result<SandboxSpec, Box<PathMismatch>> {
+    spec_of_called(permits, root, home, None)
+}
+
+/// [`spec_of_with_home`] for a workflow another one called: `permits` is the boundary it runs
+/// under ([`boundary_under`]), and `lineage` says which file grants what, so the place each grant
+/// leads to is judged against every one of them. `None` is a run nothing called.
+///
+/// # Errors
+///
+/// Same as [`spec_of`], and when a file above does not grant the place a grant leads to.
+pub fn spec_of_called(
+    permits: &Permits,
+    root: &Path,
+    home: Option<&str>,
+    lineage: Option<&nika_cap::Lineage>,
+) -> Result<SandboxSpec, Box<PathMismatch>> {
+    places::judge_places(permits, root, home, lineage)?;
     let (read, write) = permits
         .fs
         .as_ref()
@@ -121,14 +147,6 @@ pub fn spec_of_with_home(
     spec.fs_read = read.iter().map(|g| absolutize(root, g, home)).collect();
     spec.fs_write = write.iter().map(|g| absolutize(root, g, home)).collect();
     (spec.fs_write_denied, spec.fs_write_file_only) = held_writes(root, &spec.fs_write);
-    for (grant, access) in spec
-        .fs_read
-        .iter()
-        .map(|g| (g, "read"))
-        .chain(spec.fs_write.iter().map(|g| (g, "write")))
-    {
-        judge_identity(grant, access)?;
-    }
     spec.net = net_policy_of(permits);
     spec.fs_denied = denied_folders(root, home);
     Ok(spec)
@@ -355,112 +373,34 @@ fn net_policy_of(permits: &Permits) -> NetPolicy {
     NetPolicy::Allowlist(EgressAllowlist::new(net.http.clone()))
 }
 
-/// NEP-0009 law 1+2 — re-judge ONE grant's literal prefix: the mount point
-/// bwrap binds must be the identity the author lexically named. The test
-/// compares the FULLY resolved prefix against its parent-resolved form —
-/// the parent (existing ancestors · the run root · a `/tmp`→`/private/tmp`
-/// system link) canonicalized so a legitimately-symlinked ANCESTOR is
-/// tolerated, and the FINAL component held lexical so a planted symlink AT
-/// the mount point (the CVE-2024-42472 pivot) cannot masquerade. Equal →
-/// the identity holds; different → the final component redirects outside
-/// the judged path · REFUSE, never rewrite (NEP-0009 backwards-compat: the
-/// author declares the effective path). A not-yet-existing tail (the legal
-/// new-write · law 5) folds identically on both sides → admitted. Non-
-/// absolute leftover (`~user` · a preserved escape) pass through untouched —
-/// the launchers' `grant_subpath` owns their fail-closed refusal, as before.
-/// `~/` · `$HOME/` · `${HOME}/` are expanded against the operator home before this
-/// gate sees them.
-fn judge_identity(grant: &str, access: &'static str) -> Result<(), Box<PathMismatch>> {
-    if !grant.starts_with('/') {
-        return Ok(());
-    }
-    let lit = literal_root(grant);
-    let lit_path = Path::new(&lit);
-    let effective = resolve_effective(lit_path);
-    let expected = match (lit_path.parent(), lit_path.file_name()) {
-        // Parent resolved (ancestor symlinks absorbed), final name lexical.
-        (Some(parent), Some(name)) if parent != lit_path => resolve_effective(parent).join(name),
-        // A bare root (`/` · `/**`) has no final component to redirect.
-        _ => effective.clone(),
-    };
-    if effective == expected {
-        return Ok(());
-    }
-    Err(Box::new(PathMismatch {
-        grant: lit,
-        resolved: effective.display().to_string(),
-        access,
-    }))
-}
-
-/// The glob's longest literal directory prefix — every component up to
-/// (not including) the first one containing `*` (the builtin
-/// `FsBoundary`'s exact split, restated for the sync arm).
-fn literal_root(glob: &str) -> String {
-    if !glob.contains('*') {
-        return glob.to_owned();
-    }
-    let mut root = PathBuf::new();
-    for comp in Path::new(glob).components() {
-        if comp.as_os_str().to_string_lossy().contains('*') {
-            break;
-        }
-        root.push(comp.as_os_str());
-    }
-    root.to_string_lossy().into_owned()
-}
-
-/// Resolve a literal prefix to its EFFECTIVE absolute identity (symlinks +
-/// `..` against the live fs) — the sync twin of the builtin
-/// `FsBoundary::resolve_effective`: an existing path canonicalizes
-/// directly; a not-yet-existing tail (the legal new-write case · NEP-0009
-/// law 5) canonicalizes its longest existing ancestor — resolving every
-/// symlink up to that point — then folds the trailing components lexically
-/// (they don't exist, so none can be a symlink, making the fold sound).
-fn resolve_effective(path: &Path) -> PathBuf {
+/// Where a literal prefix lands on the live filesystem ([`nika_cap::landing`], the function the
+/// file builtins ask too): an existing path canonicalizes directly; a name that does not stand yet
+/// (the legal new-write case · NEP-0009 law 5) is read as it will stand once its folders are
+/// made, a link that leads nowhere yet included. `None` when nothing says where.
+fn landing_of(path: &Path) -> Option<nika_cap::Landing> {
     // The security gate must see the REAL filesystem the jail will mount —
     // a mocked seam here would blind the re-gate, so the bypass is the
     // deliberate, reviewable exception (the nika:uuid entropy precedent).
     let whole = std::fs::canonicalize(path); // seam-bypass-ok: judge the LIVE fs
     if let Ok(canon) = whole {
-        return canon;
+        return Some(nika_cap::Landing::at(canon));
     }
-    let mut trailing: Vec<Component<'_>> = Vec::new();
-    let mut cur = path;
-    loop {
-        let ancestor = std::fs::canonicalize(cur); // seam-bypass-ok: judge the LIVE fs
-        if let Ok(base) = ancestor {
-            return fold_trailing(base, trailing.iter().rev());
-        }
-        match cur.parent() {
-            Some(parent) if parent != cur => {
-                // Keep the LAST component (file_name OR a `..`/`.`) to fold.
-                if let Some(last) = cur.components().next_back() {
-                    trailing.push(last);
-                }
-                cur = parent;
-            }
-            // No existing ancestor: fold lexically — nothing on this path
-            // could be canonicalized anyway, so the lexical form IS the
-            // judged identity.
-            _ => return PathBuf::from(lexically_normalize(path)),
-        }
-    }
+    let from = if path.is_absolute() {
+        PathBuf::from("/")
+    } else {
+        let here = std::fs::canonicalize("."); // seam-bypass-ok: judge the LIVE fs
+        here.unwrap_or_default()
+    };
+    nika_cap::landing(&from, path, &places::look)
 }
 
-/// Fold trailing path components onto an already-canonical base.
-fn fold_trailing<'a>(base: PathBuf, comps: impl Iterator<Item = &'a Component<'a>>) -> PathBuf {
-    let mut out = base;
-    for comp in comps {
-        match comp {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+/// The place `path` lands on ([`landing_of`]), its words when nothing says where: for a path a
+/// judge only compares or shows. A grant and a path asked for keep the undecided answer.
+fn resolve_effective(path: &Path) -> PathBuf {
+    landing_of(path).map_or_else(
+        || PathBuf::from(lexically_normalize(path)),
+        |landing| landing.place,
+    )
 }
 
 /// Absolutize one declared glob against the run root: a relative glob
@@ -486,12 +426,7 @@ fn absolutize(root: &Path, glob: &str, home: Option<&str>) -> String {
     if glob.starts_with('/') {
         return glob;
     }
-    if glob.starts_with('~')
-        || glob == "$HOME"
-        || glob.starts_with("$HOME/")
-        || glob == "${HOME}"
-        || glob.starts_with("${HOME}/")
-    {
+    if home_anchored(&glob) {
         return glob;
     }
     // Path::components erases terminal separators and `.`. Preserve the
@@ -502,6 +437,14 @@ fn absolutize(root: &Path, glob: &str, home: Option<&str>) -> String {
         absolute.push('/');
     }
     absolute
+}
+
+/// Whether a grant is written from a home folder: `~`, `~user`, `$HOME` or `${HOME}`.
+fn home_anchored(glob: &str) -> bool {
+    glob.starts_with('~')
+        || ["$HOME", "${HOME}"].iter().any(|home| {
+            (glob.strip_prefix(home)).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// Textual `.`/`..` fold (the `nika-cap` `fit::lexically_normalize`

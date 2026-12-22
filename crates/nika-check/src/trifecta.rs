@@ -196,7 +196,34 @@ pub fn scan_trifecta_with_readers(
                 .replacen(" · fix: ", &format!(" · fix: {state}"), 1);
         }
     }
+    name_computed_channel(&mut verdict, wf);
     verdict
+}
+
+/// A refusal whose sink is a `nika:notify` with a computed `channel:` says that this is why the
+/// task counts. The gate stays the one way out: check refuses any literal but `webhook`.
+fn name_computed_channel(verdict: &mut nika_cap::TrifectaVerdict, wf: &RawWorkflow) {
+    for v in &mut verdict.violations {
+        let computed = wf.tasks.iter().any(|t| {
+            t.value.id.value == v.task
+                && matches!(&t.value.action, RawAction::Invoke(inv) if computed_channel(inv))
+        });
+        if computed {
+            let why = format!(
+                " · the `channel:` of `{}` is computed and counts as `webhook`, the one channel \
+                 this engine delivers · fix: ",
+                v.task
+            );
+            v.detail = v.detail.replacen(" · fix: ", &why, 1);
+        }
+    }
+}
+
+/// Whether `inv` is a `nika:notify` whose `channel:` is not a literal. The run resolves such a
+/// channel, to the webhook as to another.
+fn computed_channel(inv: &nika_schema::raw::RawInvokeAction) -> bool {
+    inv.tool().is_some_and(|tool| tool.value == "nika:notify")
+        && crate::order::notify_channel_is_not_a_literal(inv.args.as_ref().map(|a| &a.value))
 }
 
 /// The boundary leg ① is read from. In a closed workflow its own
@@ -410,8 +437,10 @@ pub(crate) fn egress_capable(action: &RawAction) -> bool {
                 // Server-side effects — the `tools:` grant is the boundary.
                 return true;
             }
-            let args = inv.args.as_ref().map(|a| &a.value);
-            match nika_cap::builtin_effect(id, args) {
+            if computed_channel(inv) {
+                return true;
+            }
+            match nika_cap::builtin_effect(id, inv.args.as_ref().map(|a| &a.value)) {
                 Some(nika_cap::BuiltinEffect::Net { .. }) => true,
                 Some(nika_cap::BuiltinEffect::Fs { writes, .. }) => writes,
                 None => false,
@@ -714,6 +743,81 @@ mod tests {
             codes.iter().filter(|c| *c == "NIKA-SEC-009").count(),
             1,
             "one SEC-009 per finding: {codes:?}"
+        );
+    }
+
+    /// A fetched page and a private file in the message of a `nika:notify`
+    /// whose `channel:` is written as given.
+    fn notifying(channel: &str) -> String {
+        format!(
+            "nika: t\nconst: {{ ch: webhook }}\ninputs:\n  ch: {{ type: string, required: true }}\n\
+             permits:\n  tools: [\"nika:fetch\", \"nika:read\", \"nika:notify\"]\n  \
+             fs: {{ read: [\"./notes.txt\"] }}\n  \
+             net: {{ http: [\"docs.example.com\", \"hooks.example.com\"] }}\ntasks:\n  \
+             page:\n    invoke: {{ tool: \"nika:fetch\", args: {{ url: \"https://docs.example.com/p\" }} }}\n  \
+             notes:\n    invoke: {{ tool: \"nika:read\", args: {{ path: \"./notes.txt\" }} }}\n  \
+             send:\n    with: {{ p: \"${{{{ tasks.page.output }}}}\", n: \"${{{{ tasks.notes.output }}}}\" }}\n    \
+             invoke:\n      tool: \"nika:notify\"\n      \
+             args: {{ {channel}target: \"https://hooks.example.com/x\", message: \"${{{{ with.p }}}} ${{{{ with.n }}}}\" }}\n"
+        )
+    }
+
+    /// Spec 10 §Order: a `nika:notify` is net-effecting with no `channel:`,
+    /// with the literal `webhook`, and with a `channel:` that is not a
+    /// literal. The three-legs law reads the same table, so each of these is
+    /// refused alike, and only a literal channel that is not the webhook is
+    /// no egress.
+    #[test]
+    fn a_notify_whose_channel_is_not_a_literal_counts_as_the_webhook() {
+        for channel in [
+            "",
+            "channel: webhook, ",
+            "channel: \"${{ const.ch }}\", ",
+            "channel: \"${{ inputs.ch }}\", ",
+            "channel: \"web${{ inputs.ch }}\", ",
+            "channel: 3, ",
+        ] {
+            let r = report(&notifying(channel));
+            let found: Vec<(&str, Option<&str>)> = (r.trifecta_findings.iter())
+                .map(|v| (v.task.as_str(), v.source.as_deref()))
+                .collect();
+            assert_eq!(found, [("send", Some("page"))], "`{channel}`");
+        }
+        let told = |channel: &str| {
+            let r = report(&notifying(channel));
+            let detail = r.trifecta_findings.first().map(|v| v.detail.clone());
+            detail.unwrap_or_default()
+        };
+        let computed = told("channel: \"${{ inputs.ch }}\", ");
+        assert!(
+            computed.contains(
+                " · the `channel:` of `send` is computed and counts as `webhook`, the one channel \
+                 this engine delivers · fix: a blocking `invoke: nika:prompt` must dominate"
+            ),
+            "the computed channel is the reason, the gate the one way out: {computed}"
+        );
+        for channel in ["", "channel: webhook, "] {
+            let detail = told(channel);
+            assert!(!detail.contains("`channel:`"), "`{channel}`: {detail}");
+        }
+        // The way out, applied: a gate both sources wait on.
+        let gated = notifying("channel: \"${{ inputs.ch }}\", ")
+            .replace("\"nika:notify\"]", "\"nika:notify\", \"nika:prompt\"]")
+            .replace(
+                "tasks:\n",
+                "tasks:\n  ask:\n    invoke: { tool: \"nika:prompt\", args: { mode: \"confirm\", message: \"Send?\" } }\n",
+            )
+            .replace("  page:\n", "  page:\n    after: { ask: success }\n")
+            .replace("  notes:\n", "  notes:\n    after: { ask: success }\n");
+        let r = report(&gated);
+        assert!(r.trifecta_findings.is_empty(), "{:?}", r.trifecta_findings);
+        // Another literal is no egress here, and is refused under its own code: no way out.
+        let desktop = report(&notifying("channel: desktop, "));
+        let (legs, codes) = (&desktop.trifecta_findings, &desktop.findings);
+        assert!(legs.is_empty(), "{legs:?}");
+        assert!(
+            (codes.iter()).any(|f| f.code.as_deref() == Some("NIKA-BUILTIN-NOTIFY-001")),
+            "{codes:?}"
         );
     }
 

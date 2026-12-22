@@ -5,56 +5,51 @@
 //! (CSS select). `article.rs` reuses the htmd leg on
 //! readability-cleaned HTML.
 
-use ego_tree::iter::Edge;
+use std::sync::Arc;
+
 use nika_types::extract::ExtractMode;
-use scraper::{Html, Node, Selector};
+use scraper::{ElementRef, Html, Selector};
+use selectors::SelectorList;
+use selectors::context::{
+    MatchingContext, MatchingForInvalidation, MatchingMode, NeedsSelectorFlags, QuirksMode,
+    SelectorCaches,
+};
+use selectors::matching::matches_selector_list;
+use selectors::parser::ParseRelative;
 
 use crate::ExtractError;
 
+mod attributes;
+mod ceiling;
+mod counted;
 mod depth_guard;
+mod runs;
+mod table;
+mod text;
+mod tree;
 
-pub(crate) use depth_guard::guard_depth;
+use depth_guard::guard_depth;
+pub(crate) use text::text;
+pub(crate) use tree::{admitted, document, fragment, scorable};
 // The cap itself is read only by the depth-bomb tests of the callers
 // (`digest.rs`) — a plain re-export would be an unused import in a
 // non-test build.
 #[cfg(test)]
 pub(crate) use depth_guard::MAX_HTML_DEPTH;
 
-/// Tags whose SUBTREES never contribute content (any mode).
-const SKIP_TAGS: &[&str] = &["script", "style", "noscript", "template"];
-
 /// Chrome stripped in `markdown` mode per the spec ("removes scripts ·
 /// styles · nav · footer · ads") — `text` mode keeps page furniture
 /// ("headers/footers preserved").
 const MARKDOWN_SKIP_TAGS: &[&str] = &["script", "style", "noscript", "template", "nav", "footer"];
 
-/// Block-level elements whose close emits a line break in `text` mode.
-const BLOCK_TAGS: &[&str] = &[
-    "p",
-    "div",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "li",
-    "ul",
-    "ol",
-    "tr",
-    "table",
-    "section",
-    "article",
-    "header",
-    "footer",
-    "blockquote",
-    "pre",
-    "title",
-];
+/// The stack one conversion is given, on the calling thread. htmd converts an element inside the
+/// conversion of the one around it, so a page at the depth cap takes more than the 2 MiB of a
+/// worker; the segment is mapped for the call, and committed only as far as the page reaches.
+const CONVERSION_STACK: usize = 32 * 1024 * 1024;
 
 /// `mode: markdown` — HTML → cleaned Markdown via `htmd`.
 pub(crate) fn markdown(body: &str) -> Result<serde_json::Value, ExtractError> {
-    convert_markdown(body, ExtractMode::Markdown, MARKDOWN_SKIP_TAGS)
+    convert_markdown(body, body.len(), ExtractMode::Markdown, MARKDOWN_SKIP_TAGS)
 }
 
 /// The shared htmd leg (`markdown` strips chrome; `article` receives
@@ -62,19 +57,30 @@ pub(crate) fn markdown(body: &str) -> Result<serde_json::Value, ExtractError> {
 /// handler resolves LAZY-loaded images (the placeholder-`src` +
 /// `data-src`/`srcset` pattern) so they emit the real URL, not a blank
 /// `data:` placeholder — Firecrawl does the same (the SOTA cheap win).
+///
+/// The markup is read under a budget ([`tree`]) and its Markdown is capped against the bytes of
+/// the `page` it comes from ([`ceiling`]).
 pub(crate) fn convert_markdown(
     html: &str,
+    page: usize,
     mode: ExtractMode,
     skip: &[&str],
 ) -> Result<serde_json::Value, ExtractError> {
+    guard_depth(html, mode)?;
+    let tree = tree::for_markdown(html, mode)?;
+    let ceiling = ceiling::Ceiling::of(page);
     let converter = htmd::HtmlToMarkdown::builder()
-        .skip_tags(skip.to_vec())
         .add_handler(vec!["img"], lazy_img_handler)
+        .add_handler(vec!["table"], table::handler(Arc::clone(&ceiling)))
+        // Last registered, first asked: it counts what the handlers before it write.
+        .add_handler(
+            ceiling::CONVERTED.to_vec(),
+            ceiling::counting(Arc::clone(&ceiling)),
+        )
+        .skip_tags(skip.to_vec())
         .build();
-    let md = converter.convert(html).map_err(|e| ExtractError::Html {
-        mode,
-        reason: e.to_string(),
-    })?;
+    let written = stacker::grow(CONVERSION_STACK, || converter.tree_to_markdown(&tree));
+    let md = ceiling.judge(written, mode)?;
     Ok(serde_json::Value::String(md))
 }
 
@@ -141,16 +147,13 @@ fn lazy_img_handler(
 /// largest density, else the last entry (srcset is conventionally
 /// ascending). `None` when empty.
 fn best_srcset(srcset: Option<&str>) -> Option<String> {
-    let srcset = srcset?;
-    let mut best: Option<(u64, String)> = None;
-    for entry in srcset.split(',') {
-        let mut parts = entry.split_whitespace();
-        let Some(url) = parts.next() else {
-            continue;
-        };
+    let mut rest = srcset?;
+    let mut best: Option<(u64, &str)> = None;
+    while let Some((url, descriptor, after)) = next_candidate(rest) {
+        rest = after;
         // Rank: width descriptor (×1000 to dominate density) > density >
         // bare/last (rank 1, so a later bare entry wins over an earlier one).
-        let rank = parts.next().map_or(1, |d| {
+        let rank = descriptor.split_whitespace().next().map_or(1, |d| {
             let digits: String = d.chars().take_while(char::is_ascii_digit).collect();
             let n: u64 = digits.parse().unwrap_or(0);
             if d.ends_with('w') {
@@ -161,11 +164,44 @@ fn best_srcset(srcset: Option<&str>) -> Option<String> {
                 1
             }
         });
-        if best.as_ref().is_none_or(|(r, _)| rank >= *r) {
-            best = Some((rank, url.to_owned()));
+        if best.is_none_or(|(r, _)| rank >= r) {
+            best = Some((rank, url));
         }
     }
-    best.map(|(_, url)| url)
+    best.map(|(_, url)| url.to_owned())
+}
+
+/// The next `(url, descriptor, rest)` of a `srcset`. A comma may stand inside
+/// an address (`w_800,h_400/a.jpg`), so it ends one where the HTML standard
+/// says: at the end of the address, or after its descriptor. A comma inside
+/// that is followed by a whole address (`a.png 1x,b.png`, `a.png,https://…`)
+/// is read as the separator the page meant.
+fn next_candidate(srcset: &str) -> Option<(&str, &str, &str)> {
+    let list = srcset.trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+    if list.is_empty() {
+        return None;
+    }
+    let end = list
+        .char_indices()
+        .find(|(at, c)| c.is_whitespace() || (*c == ',' && is_absolute(&list[at + 1..])))
+        .map_or(list.len(), |(at, _)| at);
+    let (word, after) = list.split_at(end);
+    if let Some(next) = after.strip_prefix(',') {
+        return Some((word, "", next));
+    }
+    let url = word.trim_end_matches(',');
+    if url.len() < word.len() {
+        return Some((url, "", after));
+    }
+    let (descriptor, rest) = after.split_once(',').unwrap_or((after, ""));
+    Some((url, descriptor, rest))
+}
+
+/// Whether `word` starts with an http(s) address.
+fn is_absolute(word: &str) -> bool {
+    ["https://", "http://"]
+        .iter()
+        .any(|scheme| (word.get(..scheme.len())).is_some_and(|s| s.eq_ignore_ascii_case(scheme)))
 }
 
 /// The tag name the fast path looks for, as bytes.
@@ -216,90 +252,12 @@ pub(crate) fn noscript_source(body: &str) -> Option<String> {
     if !mentions_noscript(body) {
         return None;
     }
-    let doc = Html::parse_document(body);
+    let doc = document(body);
     let selector = Selector::parse("noscript").ok()?;
     doc.select(&selector)
         .map(|el| el.text().collect::<String>())
         .filter(|raw| raw.len() >= NOSCRIPT_MIN_SOURCE && raw.contains('<'))
         .max_by_key(String::len)
-}
-
-/// `mode: text` — tags stripped, text preserved with block-level line
-/// breaks. Iterative tree walk (parser-hostile depth must never become
-/// stack depth); script/style subtrees skipped via a depth counter.
-/// Infallible: html5ever error-recovers, the walk is total.
-pub(crate) fn text(body: &str) -> serde_json::Value {
-    let doc = Html::parse_document(body);
-    // Plain text is never longer than the HTML it came from — one
-    // allocation up front beats ~26 reallocs growing into a 64 MiB body.
-    let mut out = String::with_capacity(body.len());
-    let mut skip_depth = 0usize;
-
-    for edge in doc.root_element().traverse() {
-        match edge {
-            Edge::Open(node) => match node.value() {
-                Node::Element(el) => {
-                    let name = el.name();
-                    if SKIP_TAGS.contains(&name) {
-                        skip_depth += 1;
-                    } else if skip_depth == 0 && name == "br" {
-                        out.push('\n');
-                    }
-                }
-                Node::Text(t) if skip_depth == 0 => out.push_str(t),
-                _ => {}
-            },
-            Edge::Close(node) => {
-                if let Node::Element(el) = node.value() {
-                    let name = el.name();
-                    if SKIP_TAGS.contains(&name) {
-                        skip_depth = skip_depth.saturating_sub(1);
-                    } else if skip_depth == 0 && BLOCK_TAGS.contains(&name) {
-                        out.push('\n');
-                    }
-                }
-            }
-        }
-    }
-
-    serde_json::Value::String(tidy_text(&out))
-}
-
-/// Collapse intra-line whitespace runs and blank-line runs (HTML
-/// whitespace is presentation, not content). Single streaming pass into
-/// ONE buffer — no `Vec<String>` of every line, no per-line join — so a
-/// 64 MiB text body costs one output copy, not three. Output contract
-/// (unchanged): content lines `\n`-joined, at most one blank line
-/// between content blocks, no leading/trailing blanks.
-fn tidy_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut collapsed = String::new(); // reused across lines (one alloc)
-    let mut pending_blank = false; // a blank seen AFTER content — emit iff more content follows
-    let mut wrote_content = false;
-    for line in raw.lines() {
-        collapsed.clear();
-        for word in line.split_whitespace() {
-            if !collapsed.is_empty() {
-                collapsed.push(' ');
-            }
-            collapsed.push_str(word);
-        }
-        if collapsed.is_empty() {
-            // Suppress leading blanks; remember an interior one (collapsing runs).
-            pending_blank = wrote_content;
-        } else {
-            if pending_blank {
-                out.push('\n');
-                pending_blank = false;
-            }
-            if wrote_content {
-                out.push('\n');
-            }
-            out.push_str(&collapsed);
-            wrote_content = true;
-        }
-    }
-    out // trailing blanks never emitted (pending_blank discarded at EOF)
 }
 
 /// Output ceiling for `mode: selector`: NESTED matches each serialize
@@ -311,14 +269,41 @@ const SELECTOR_OUTPUT_CEILING: usize = 64 * 1024 * 1024;
 
 /// `mode: selector` — raw HTML of every match, concatenated (spec: "if
 /// multiple match · concatenated") under [`SELECTOR_OUTPUT_CEILING`].
-pub(crate) fn selector(body: &str, sel: &str) -> Result<serde_json::Value, ExtractError> {
-    let parsed = Selector::parse(sel).map_err(|e| ExtractError::Selector {
+pub(crate) fn selector(doc: &Html, sel: &str) -> Result<serde_json::Value, ExtractError> {
+    // The parse that says what is wrong with a selector, then the list it holds and does not give.
+    Selector::parse(sel).map_err(|e| ExtractError::Selector {
         selector: sel.to_owned(),
         reason: e.to_string(),
     })?;
-    let doc = Html::parse_document(body);
+    let mut input = cssparser::ParserInput::new(sel);
+    let list = SelectorList::parse(
+        &scraper::selector::Parser,
+        &mut cssparser::Parser::new(&mut input),
+        ParseRelative::No,
+    )
+    .map_err(|_| ExtractError::Selector {
+        selector: sel.to_owned(),
+        reason: "not a selector".to_owned(),
+    })?;
+    // One set of caches for all the elements, as `Html::select` keeps, but the stop is asked
+    // before each: one that matches nothing may be compared with all its siblings.
+    let mut caches = SelectorCaches::default();
+    let mut matching = MatchingContext::new(
+        MatchingMode::Normal,
+        None,
+        &mut caches,
+        QuirksMode::NoQuirks,
+        NeedsSelectorFlags::No,
+        MatchingForInvalidation::No,
+    );
     let mut out = String::new();
-    for el in doc.select(&parsed) {
+    for el in doc.tree.nodes().filter_map(ElementRef::wrap) {
+        if crate::stop::asked() {
+            break;
+        }
+        if el.parent().is_none() || !matches_selector_list(&list, &el, &mut matching) {
+            continue;
+        }
         if !out.is_empty() {
             out.push('\n');
         }
@@ -340,28 +325,7 @@ pub(crate) fn selector(body: &str, sel: &str) -> Result<serde_json::Value, Extra
 mod tests {
     use scraper::{Html, Selector};
 
-    use super::{best_srcset, mentions_noscript, noscript_source, selector, tidy_text};
-
-    // The single-pass rewrite's contract: intra-line whitespace collapses,
-    // blank-line RUNS collapse to at most one, leading/trailing blanks are
-    // stripped. Pins behavior the end-to-end `text()` tests don't fully
-    // exercise (multi-blank runs · padded edges).
-    #[test]
-    fn tidy_text_collapses_runs_and_strips_edges() {
-        // intra-line runs → single spaces; the line keeps its content.
-        assert_eq!(tidy_text("  a   b\tc  "), "a b c");
-        // a single interior blank survives (paragraph break).
-        assert_eq!(tidy_text("one\n\ntwo"), "one\n\ntwo");
-        // a RUN of blanks collapses to exactly one.
-        assert_eq!(tidy_text("one\n\n\n\ntwo"), "one\n\ntwo");
-        // adjacent content lines stay single-`\n` separated.
-        assert_eq!(tidy_text("one\ntwo"), "one\ntwo");
-        // leading + trailing blank runs are stripped entirely.
-        assert_eq!(tidy_text("\n\n  \nhi\n  \n\n"), "hi");
-        // whitespace-only input yields empty (no spurious blank line).
-        assert_eq!(tidy_text("   \n\t\n  "), "");
-        assert_eq!(tidy_text(""), "");
-    }
+    use super::{best_srcset, mentions_noscript, noscript_source, selector};
 
     // Markdown path drives `lazy_img_handler`. Helper returns the rendered
     // markdown string so a flipped img-resolver operator changes the output.
@@ -569,7 +533,7 @@ mod tests {
         // reproduces the body, so out.len() ≈ 1.5 MiB.
         let big = "x".repeat(1_500_000);
         let body = format!("<p id=\"m\">{big}</p>");
-        let res = selector(&body, "p#m");
+        let res = selector(&super::document(&body), "p#m");
         assert!(
             res.is_ok(),
             "1.5 MiB output is under the real 64 MiB ceiling — every shrunk \
@@ -588,7 +552,8 @@ mod tests {
         // A tiny selector output: the `/`-mutant ceilings (0 and 64) reject
         // even this; the real path accepts. Belt-and-suspenders against the
         // division mutants, independent of the big-output allocation.
-        let res = selector("<div class=\"c\">hello world content</div>", "div.c");
+        let page = super::document("<div class=\"c\">hello world content</div>");
+        let res = selector(&page, "div.c");
         assert!(res.is_ok(), "a tiny match is well under any sane ceiling");
         match res {
             Ok(serde_json::Value::String(s)) => {
@@ -596,5 +561,36 @@ mod tests {
             }
             other => panic!("expected Ok(String), got {other:?}"),
         }
+    }
+
+    /// The elements a selector gives, and their order, are the ones `Html::select` gives.
+    #[test]
+    fn a_selector_matches_what_the_library_matches() {
+        let row = "<li>a</li><li class=\"b c\">b<a href=x>l</a></li><li>c</li><h2>t</h2><p>d</p>";
+        let page = super::document(&format!(
+            "<title>t</title><ul>{}</ul><p><b>e",
+            row.repeat(9)
+        ));
+        for sel in [
+            "li:nth-child(odd)",
+            "li:nth-last-child(3n+1), h2 ~ p",
+            "ul > li.b + li",
+            "li:has(> a[href])",
+            "p:has(~ h2)",
+            ":root > head title",
+            "li:not(.c):first-of-type, *:last-child",
+            "nothing",
+        ] {
+            let library = Selector::parse(sel).expect("a selector");
+            let theirs: Vec<String> = page.select(&library).map(|el| el.html()).collect();
+            assert_eq!(
+                selector(&page, sel).expect("a reading"),
+                theirs.join("\n"),
+                "{sel}"
+            );
+        }
+        let refusal = selector(&page, "p[").expect_err("no selector").to_string();
+        let library = Selector::parse("p[").expect_err("no selector").to_string();
+        assert!(refusal.contains(&library), "{refusal}");
     }
 }

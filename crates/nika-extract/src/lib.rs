@@ -21,8 +21,13 @@
 //! | `raw` | identity | String (the decoded body) |
 //! | `jq` | **NOT here** — the builtin composes its jq engine | — |
 //!
+//! Three more readers of a site's text live here, called by the builtin and not by a mode:
+//! [`web_link`] (the `Link` headers of an answer), [`robots`] (what a crawl may read) and
+//! [`echo_views`] (an answer decoded, for the scan that looks for a credential in it).
+//!
 //! Charset is the CALLER's contract (`nika-builtin` decodes — v0.1 is
-//! strict UTF-8 per the spec's `raw` rule); this crate never sees bytes.
+//! strict UTF-8 per the spec's `raw` rule); no mode sees bytes
+//! (`robots` and `echo_views` do, each within its own bound).
 
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
@@ -30,17 +35,21 @@
 mod article;
 mod blocks;
 mod digest;
+pub mod echo_views;
 mod feed;
 mod html;
-pub mod link_header;
 mod metadata;
 mod page_type;
+pub mod robots;
 mod sitemap;
+mod stop;
+pub mod web_link;
 mod zones;
 
 pub use digest::{page_digest, page_digest_discovering};
 pub use feed::feed_from_bytes;
 pub use nika_types::extract::{EXTRACT_MODE_NAMES, ExtractMode, UnknownExtractMode};
+pub use stop::while_wanted;
 
 /// Mode-specific options for [`extract`] (`selector:` for `mode:
 /// selector`, the fetch URL as `base_url` for link/canonical
@@ -135,37 +144,27 @@ pub fn extract(
     mode: ExtractMode,
     opts: &ExtractOptions<'_>,
 ) -> Result<serde_json::Value, ExtractError> {
-    // Every HTML-DOM mode passes the body to a parser/recursive
-    // consumer (htmd → markup5ever_rcdom recursive Drop · dom_smoothie ·
-    // scraper). One cheap byte-scan depth guard up front stops the
-    // stack-overflow-on-teardown DoS for ALL of them before any parse
-    // (raw/jq are passthrough; feed/sitemap are streaming XML, not an
-    // HTML DOM — no recursive teardown).
-    if matches!(
-        mode,
-        ExtractMode::Markdown
-            | ExtractMode::Article
-            | ExtractMode::Text
-            | ExtractMode::Selector
-            | ExtractMode::Metadata
-            | ExtractMode::Links
-    ) {
-        html::guard_depth(body, mode)?;
-    }
-    match mode {
+    // Every HTML-DOM mode reads the tree of a page that was admitted: the
+    // byte-scan depth guard first (htmd and dom_smoothie walk a tree by
+    // recursion), then a parse under a budget (`html::tree`). raw/jq are
+    // passthrough; feed/sitemap are streaming XML, not an HTML DOM.
+    let value = match mode {
         ExtractMode::Raw => Ok(serde_json::Value::String(body.to_owned())),
         ExtractMode::Markdown => html::markdown(body),
-        ExtractMode::Article => article::article(body, opts.base_url),
-        ExtractMode::Text => Ok(html::text(body)),
+        ExtractMode::Article => {
+            html::admitted(body, mode)?;
+            article::article(body, opts.base_url)
+        }
+        ExtractMode::Text => Ok(html::text(&html::admitted(body, mode)?)),
         ExtractMode::Selector => {
             let selector = opts.selector.ok_or(ExtractError::MissingArg {
                 mode: ExtractMode::Selector,
                 arg: "selector",
             })?;
-            html::selector(body, selector)
+            html::selector(&html::admitted(body, mode)?, selector)
         }
-        ExtractMode::Metadata => Ok(metadata::metadata(body, opts.base_url)),
-        ExtractMode::Links => Ok(metadata::links(body, opts.base_url)),
+        ExtractMode::Metadata => metadata::metadata(body, opts.base_url),
+        ExtractMode::Links => metadata::links(body, opts.base_url),
         ExtractMode::Feed => feed::feed(body),
         ExtractMode::Sitemap => sitemap::sitemap(body),
         ExtractMode::Jq => Err(ExtractError::Unsupported {
@@ -176,7 +175,8 @@ pub fn extract(
             mode: other,
             hint: "future stdlib mode — not in this build",
         }),
-    }
+    }?;
+    stop::checked(value, mode)
 }
 
 #[cfg(test)]

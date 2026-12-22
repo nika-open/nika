@@ -53,7 +53,7 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     // A request that left may have rendered and billed (C-D3).
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
-    let mut batch = parse_response(response.status, &response.body, args)
+    let mut batch = parse_response(response.status, &response.body, key, args)
         .map_err(|failure| crate::media::cost::unusable_answer(response.status, failure))?;
     batch.warnings.splice(0..0, warnings);
     Ok(batch)
@@ -201,10 +201,11 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
 fn parse_response(
     status: u16,
     body: &[u8],
+    key: &Secret,
     args: &ImageArgs,
 ) -> Result<ProviderBatch, BuiltinFailure> {
     if !(200..300).contains(&status) {
-        return Err(map_error_status(status, body));
+        return Err(map_error_status(status, body, key));
     }
     let parsed: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
         BuiltinFailure::new(
@@ -288,18 +289,16 @@ fn parse_response(
 /// Map a non-2xx envelope to the spec error planes (xAI documents status
 /// codes 400/401/403/404/405/415/422/429 but no envelope schema — parse
 /// best-effort, never trust shape).
-fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-    let message: String = envelope
+fn map_error_status(status: u16, body: &[u8], key: &Secret) -> BuiltinFailure {
+    let envelope = wire::refusal(body, Some(key));
+    let said = envelope
         .get("error")
         .and_then(|e| e.get("message"))
         .and_then(serde_json::Value::as_str)
         .or_else(|| envelope.get("error").and_then(serde_json::Value::as_str))
         .or_else(|| envelope.get("msg").and_then(serde_json::Value::as_str))
-        .unwrap_or("no error message")
-        .chars()
-        .take(300)
-        .collect();
+        .unwrap_or("no error message");
+    let message = nika_cap::jq_error_within_bound(said);
     BuiltinFailure::new(C_REQUEST, format!("xai HTTP {status}: {message}"))
         .with_transient(wire::transient_status(status))
         .with_details(serde_json::json!({ "status_code": status }))

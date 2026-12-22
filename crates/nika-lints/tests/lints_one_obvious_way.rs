@@ -196,8 +196,8 @@ tasks:
 }
 
 #[test]
-fn rule_008_silent_on_a_genuine_pipeline() {
-    // A `|` means the author genuinely needs `/bin/sh -c` — keep the string.
+fn rule_008_flags_a_pipeline_and_keeps_the_shell_line() {
+    // A `|` means the author genuinely needs `/bin/sh -c`: the line stays, the value leaves it.
     let yaml = "\
 nika: pipe
 tasks:
@@ -207,7 +207,14 @@ tasks:
     with: { out: \"${{ tasks.produce.output }}\" }
     exec: { shell: \"cat ${{ with.out }} | wc -l\" }
 ";
-    assert!(lints_008(yaml).is_empty(), "a real pipeline is not flagged");
+    let eight = lints_008(yaml);
+    assert_eq!(eight.len(), 1, "exactly one /008");
+    assert_eq!(eight[0].task_id, "consume");
+    assert!(
+        eight[0].suggestion.contains("`stdin:") && !eight[0].suggestion.contains("array form"),
+        "{}",
+        eight[0].suggestion
+    );
 }
 
 #[test]

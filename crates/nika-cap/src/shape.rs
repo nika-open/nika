@@ -667,6 +667,12 @@ fn check_image_fx_op_enums(
     }
 }
 
+/// The keys `chart:` takes in a `nika:chart` call. The run reads this list too: a key outside it
+/// (`titel:`) was ignored in silence, and the chart came out without its title.
+pub const CHART_KEYS: [&str; 10] = [
+    "type", "x", "y", "y_lo", "y_hi", "y2", "color", "title", "width", "height",
+];
+
 /// `nika:chart` static contracts (stdlib §Media · CHT): the closed
 /// `type`/`semantic`/`compile_to` enums + the per-type channel requirements,
 /// mirroring the runtime parser (`nika-builtin::chart` — same values,
@@ -683,6 +689,17 @@ fn check_chart_shape(args: Option<&serde_json::Value>, out: &mut Vec<String>) {
             (!value.contains("${{")).then(|| value.to_owned())
         };
 
+    for key in chart.into_iter().flat_map(serde_json::Map::keys) {
+        if !CHART_KEYS.contains(&key.as_str()) {
+            let near = nika_types::suggest::did_you_mean(key, CHART_KEYS);
+            let near = near.map_or(String::new(), |near| format!(" — did you mean `{near}`?"));
+            out.push(format!(
+                "`chart.{key}:` is not a key of `chart:`{near} (the keys: {}) \
+                 (NIKA-BUILTIN-CHART-004)",
+                CHART_KEYS.join(" | ")
+            ));
+        }
+    }
     let chart_type = literal(chart, "type");
     if let Some(t) = &chart_type
         && !["bar", "line", "area_band", "scatter", "heatmap"].contains(&t.as_str())

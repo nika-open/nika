@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
+use nika_cli_host::display::run_story::RunFrame;
 use nika_session::intelligence::{
     IntelligenceCensus, IntelligenceKind, ResolvedSessionIntelligence, UserIntelligencePreference,
 };
@@ -1145,4 +1146,64 @@ fn a_job_refused_before_any_task_ran_is_a_run_that_did_not_start() {
         settled["snapshot"]["work"]["run"].is_null(),
         "a run that never started is never observed: {settled}"
     );
+}
+
+/// The reason a run's stream gave when it was refused before its first frame.
+const TOLD: &str = "✖ refused · the ceiling is under what this run may cost";
+
+/// The first frame of a run that started.
+const STARTED: &str = r#"{"chain":"7466341540fd02fca9ec21937862176b7821a52495b86d81bb5f30d16c8462dc","correlation":null,"execution":{"uuid":"01a0ef11-0212-70de-a8b3-99de9427fccc"},"fields":[{"key":"workflow","value":"copy"}],"id":{"uuid":"01a0ef11-03a1-73d9-a2bc-2548bdab1943"},"kind":"workflow_started","run":null,"timestamp":1790717264801000000}"#;
+
+/// A run door whose run leaves no trace and one line of story: its reason, when it is refused
+/// before its first frame, or a line of its own once it `started`.
+struct Untraced {
+    started: bool,
+}
+
+impl RunDoor for Untraced {
+    fn run(&mut self, _root: &Path, _run: &RunRequest, sink: &dyn RunSink) -> RunStep {
+        if self.started {
+            sink.frame(RunFrame::decode(STARTED).expect("a frame"));
+        }
+        sink.said(TOLD.to_owned());
+        RunStep::Observed {
+            exit: 2,
+            trace: None,
+            leg: None,
+        }
+    }
+
+    fn resume(
+        &mut self,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &dyn RunSink,
+    ) -> RunStep {
+        panic!("no run paused")
+    }
+
+    fn answer_review(&mut self, _: bool, _: &dyn RunSink) -> RunStep {
+        panic!("no review waits")
+    }
+}
+
+/// A run refused before it started says why in the result the person reads, never only
+/// « refused before running »; the story of one that started is not a reason, and stays out.
+#[test]
+fn a_run_refused_before_it_started_says_why_in_its_result() {
+    for started in [false, true] {
+        let root = world();
+        let door = Box::new(Untraced { started });
+        let host = SessionHost::start(runtime(root.path()), door, Vec::new()).expect("host");
+        assert_eq!(kinds(&settle(&host, "c-1", COPY)), ["proposal"]);
+        let _saved = settle(&host, "c-2", "yes");
+        let ran = settle(&host, "c-3", "run it");
+        assert_eq!(kinds(&ran), ["run_requested", "facts"], "{ran}");
+        let said = ran["outcomes"][1]["text"].as_str().expect("text");
+        assert!(said.starts_with("run observed · exit 2 · "), "{said}");
+        assert_eq!(said.contains(TOLD), !started, "started {started}: {said}");
+    }
 }

@@ -896,6 +896,22 @@ fn fold_unknown_arg(a: &crate::UnknownArg) -> UnifiedFinding {
         f.task = Some(a.task.clone());
         return f;
     }
+    // A literal the run always refuses, under the code it answers.
+    if let (Some(code), Some(value)) = (a.refused_as, &a.invalid_value) {
+        let why = a.declared.join(" · ");
+        let mut f = UnifiedFinding::new(
+            "unknown_arg",
+            "ARGS",
+            format!(
+                "`{}` `{}: {value}` — the run refuses it: {why} (task `{}`)",
+                a.tool, a.arg, a.task
+            ),
+        );
+        f.docs_url = Some(format!("{}/{code}", super::ERROR_DOCS_BASE));
+        f.code = Some(code.to_owned());
+        f.task = Some(a.task.clone());
+        return f;
+    }
     // A literal outside the builtin's closed value set (C05 · #1590) —
     // the run's own arg-plane code (`NIKA-BUILTIN-<TOOL>-001`), so check
     // and run name ONE refusal, and the set itself is the teaching.

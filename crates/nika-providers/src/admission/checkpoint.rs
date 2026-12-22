@@ -258,16 +258,29 @@ impl KeptAttempt {
         let reserved = cost(&self.reserved)?;
         let estimated = self.estimated.as_deref().map(cost).transpose()?;
         let reported = self.reported_estimate.as_deref().map(cost).transpose()?;
-        let price = self.usage.as_ref().and_then(|u| {
-            crate::retry::cache_writes(u).and_then(|written| {
-                tariff.price_written(
-                    u.input_tokens,
-                    u.output_tokens,
-                    u.cache_read_tokens.unwrap_or(0),
-                    written,
-                )
-            })
+        let at = |priced: nika_catalog::admission::InferenceTariff| {
+            let u = self.usage.as_ref()?;
+            priced.price_written(
+                u.input_tokens,
+                u.output_tokens,
+                u.cache_read_tokens.unwrap_or(0),
+                crate::retry::cache_writes(u)?,
+            )
+        };
+        // A settled attempt is priced by the model that answered it, any other by the one it
+        // reserved, as the account wrote them. A retired name that answered as itself reads back
+        // at its own price too: the one an account kept before the replacement's was counted.
+        let named = self.response_model.as_deref();
+        let own = Some(tariff).filter(|t| {
+            named.is_some_and(|model| t.serves(model)) && estimated.is_some() && at(*t) == estimated
         });
+        let answering =
+            own.or_else(|| super::answering_tariff(&tariff, endpoint, named, self.usage.as_ref()?));
+        let priced = match self.phase {
+            Phase::Settled => answering,
+            _ => Some(tariff),
+        };
+        let price = priced.and_then(at);
         // A provider-reported charge is its own evidence (it may exceed the
         // reservation); a catalog settlement is the tariff's price within it.
         let charged = if super::settles_at_reported_charge(&tariff) {
@@ -282,12 +295,8 @@ impl KeptAttempt {
                 self.sent
                     && charged
                     && reported == price
-                    && self
-                        .response_model
-                        .as_deref()
-                        .is_some_and(|model| tariff.serves(model))
-                    && self.usage.as_ref().is_some_and(|u| {
-                        u.input_tokens <= tariff.context_tokens
+                    && self.usage.as_ref().zip(answering).is_some_and(|(u, t)| {
+                        u.input_tokens <= t.context_tokens
                             && u.output_tokens <= u64::from(self.max_output_tokens)
                     })
             }

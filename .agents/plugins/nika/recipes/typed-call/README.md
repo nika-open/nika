@@ -8,4 +8,4 @@
 
 **Limits.** the grounding law checks quotes, not the judgment; a long text costs input tokens the estimate leaves unpriced.
 
-**Evidence.** `nika check --json --native-strict` clean on nika 0.128.0. Rehearsal: mock run: admit_quotes refuses the stub quote and save is skipped, so nothing is written, by design. Measured: no live run yet.
+**Evidence.** `nika check --json --native-strict` clean. Rehearsal: mock run: admit_quotes refuses the stub quote and save is skipped, so nothing is written, by design. Measured: no live run yet.

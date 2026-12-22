@@ -425,7 +425,11 @@ impl ReqwestHttp {
             // Choices · 304 Not Modified · 305/306 carry no Location and
             // are returned to the caller verbatim (304 in particular is a
             // normal conditional-GET answer, not an error).
-            let followable = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308);
+            // One of them that names no Location leads nowhere: it is the answer of a request
+            // that judges its statuses, and an error for one that does not.
+            let leads = response.headers().contains_key(reqwest::header::LOCATION);
+            let followable = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
+                && (leads || request.accepted.is_none());
             if followable && request.follow_redirects {
                 let hop_state = (&mut method, &mut body, &mut headers);
                 let guards = (credential.as_ref(), &secrets);
@@ -622,13 +626,16 @@ fn prepare_next_hop(
     ),
 ) -> Result<url::Url, HttpError> {
     let status = response.status();
-    let location = response
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| HttpError::Other {
-            reason: format!("redirect {status} without a Location header"),
-        })?;
+    let location = location_of(response).ok_or_else(|| {
+        let named = response.headers().contains_key(reqwest::header::LOCATION);
+        HttpError::Other {
+            reason: if named {
+                format!("redirect {status} whose Location header is not UTF-8")
+            } else {
+                format!("redirect {status} without a Location header")
+            },
+        }
+    })?;
     let next = redirect_target(vetted, location)?;
     let demote = (status == reqwest::StatusCode::SEE_OTHER && *method != reqwest::Method::HEAD)
         || ((status == reqwest::StatusCode::MOVED_PERMANENTLY
@@ -660,9 +667,16 @@ fn same_request(a: &str, b: &str) -> bool {
     sent(a) == sent(b)
 }
 
-/// One answer of a chain, as received: the URL it came from, its status, its `Location` and
-/// `Content-Type` as the server wrote them (a value that is not visible ASCII is absent), the
-/// time to its head, and every response header in the order received (#2331; the kernel bounds
+/// The `Location` of an answer, as the server wrote it. Many write it in raw UTF-8, which a
+/// browser follows; `None` when it is not even that, or is absent.
+fn location_of(response: &reqwest::Response) -> Option<&str> {
+    let value = response.headers().get(reqwest::header::LOCATION)?;
+    std::str::from_utf8(value.as_bytes()).ok()
+}
+
+/// One answer of a chain, as received: the URL it came from, its status, its `Location`
+/// ([`location_of`]) and `Content-Type` as the server wrote them (a type that is not visible
+/// ASCII is absent), the time to its head, and every response header in the order received (#2331; the kernel bounds
 /// and redacts them).
 fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> RedirectHop {
     let header = |name: reqwest::header::HeaderName| {
@@ -674,7 +688,7 @@ fn answer_of(url: &str, response: &reqwest::Response, elapsed: Duration) -> Redi
     };
     RedirectHop::new(url, response.status().as_u16())
         .with_elapsed(elapsed)
-        .with_location(header(reqwest::header::LOCATION))
+        .with_location(location_of(response).map(str::to_owned))
         .with_content_type(header(reqwest::header::CONTENT_TYPE))
         .with_headers(response.headers().iter().map(|(name, value)| {
             (
@@ -870,13 +884,16 @@ fn same_origin(a: &url::Url, b: &url::Url) -> bool {
         && a.port_or_known_default() == b.port_or_known_default()
 }
 
-/// A response cannot introduce URL credentials on a different origin.
+/// A response cannot introduce URL credentials, on any origin: the next URL keeps only the ones
+/// the request already had for its own.
 /// Parse diagnostics deliberately omit the untrusted Location value.
 fn redirect_target(current: &url::Url, location: &str) -> Result<url::Url, HttpError> {
     let mut next = current.join(location).map_err(|e| HttpError::Other {
         reason: format!("invalid redirect Location: {e}"),
     })?;
-    if !same_origin(current, &next) && (!next.username().is_empty() || next.password().is_some()) {
+    let had = same_origin(current, &next)
+        && (next.username(), next.password()) == (current.username(), current.password());
+    if !had && (!next.username().is_empty() || next.password().is_some()) {
         next.set_username("").map_err(|()| HttpError::Other {
             reason: "cannot remove redirect URL credentials".to_owned(),
         })?;

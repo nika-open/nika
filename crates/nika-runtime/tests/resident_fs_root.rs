@@ -271,6 +271,7 @@ impl ChildRunner for SnapshotChildren {
                 unpriced_calls: 0,
                 trace: None,
                 failure,
+                stopped: false,
                 paused: None,
             })
         })

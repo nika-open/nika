@@ -167,12 +167,14 @@ done
 # file refuses at `check`, and `wire detected --dry-run` previews
 # without a single write under HOME. (The payload rides a HERESTRING,
 # never an `echo | run` pipe: a piped function runs in a subshell and
-# its OUT would never reach the need() checks below.)
-run guard-clean 0 -- "$BIN" guard --stdin <<<'{"command":"nika run first.nika","cwd":"."}'
+# its OUT would never reach the need() checks below. The folder is a full
+# path, as every client sends it: in any other the guard refuses to place a
+# relative workflow.)
+run guard-clean 0 -- "$BIN" guard --stdin <<<"{\"command\":\"nika run first.nika\",\"cwd\":\"$PWD\"}"
 need guard-clean '"permission":"allow"'
 # shellcheck disable=SC2016 # the workflow must reach the file UNEXPANDED
 printf 'nika: consent-dirty\npermits:\n  exec: ["git"]\n  tools: ["nika:prompt"]\ntasks:\n  ask:\n    invoke:\n      tool: "nika:prompt"\n      args: { mode: confirm, message: "push?", default: false }\n  push:\n    after: { ask: success }\n    exec: { command: ["git", "push"] }\n' >consent-dirty.nika
-run guard-dirty 2 -- "$BIN" guard --stdin <<<'{"command":"nika run consent-dirty.nika","cwd":"."}'
+run guard-dirty 2 -- "$BIN" guard --stdin <<<"{\"command\":\"nika run consent-dirty.nika\",\"cwd\":\"$PWD\"}"
 need guard-dirty '"permission":"deny"'
 need guard-dirty 'NIKA-SEC-014'
 run consent-check 2 -- "$BIN" check consent-dirty.nika

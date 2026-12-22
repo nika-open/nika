@@ -318,6 +318,8 @@ mod tests {
     #[test]
     fn known_families_read_as_names_and_any_other_id_stays_as_it_is() {
         for (id, name) in [
+            ("anthropic/claude-sonnet-5-6", "Claude Sonnet 5.6"),
+            ("anthropic/claude-opus-5-6", "Claude Opus 5.6"),
             ("anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"),
             ("anthropic/claude-opus-5-5", "Claude Opus 5.5"),
             (

@@ -26,7 +26,7 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     let response = (http.post(request).await)
         .map_err(|error| crate::media::cost::transport_failure(error, map_transport))?;
     if !(200..300).contains(&response.status) {
-        return Err(map_error_status(response.status, &response.body));
+        return Err(map_error_status(response.status, &response.body, key));
     }
     Ok(ProviderAudio {
         bytes: response.body.to_vec(),
@@ -117,27 +117,16 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
     }
 }
 
-fn map_error_status(status: u16, body: &[u8]) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+fn map_error_status(status: u16, body: &[u8], key: &Secret) -> BuiltinFailure {
+    let envelope = wire::refusal(body, Some(key));
     // ElevenLabs error shape: {"detail": {"status": "...", "message": "..."}}
-    // (or a bare {"detail": "..."} string) — never the raw body (the local
-    // adapter's reflected-credential lesson applies to every vendor).
-    let message: String = envelope
+    // (or a bare {"detail": "..."} string) — never the raw body.
+    let said = envelope
         .get("detail")
-        .map_or_else(
-            || "no error message".to_owned(),
-            |d| {
-                d.get("message")
-                    .and_then(serde_json::Value::as_str)
-                    .or_else(|| d.as_str())
-                    .unwrap_or("no error message")
-                    .to_owned()
-            },
-        )
-        .chars()
-        .take(300)
-        .collect();
-    let code = if message.to_ascii_lowercase().contains("moderat") {
+        .and_then(|d| d.get("message").unwrap_or(d).as_str())
+        .unwrap_or("no error message");
+    let message = nika_cap::jq_error_within_bound(said);
+    let code = if said.to_ascii_lowercase().contains("moderat") {
         C_POLICY
     } else {
         C_REQUEST

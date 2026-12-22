@@ -2424,7 +2424,9 @@ pub fn nika_cli_host::oracle::model_finding_rows(findings: &[nika_display::check
 pub fn nika_cli_host::oracle::models_audit(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, access_pin: core::option::Option<&str>) -> nika_display::check_models::ModelsAudit
 pub fn nika_cli_host::oracle::native_hints(report: &nika_check::CheckReport) -> usize
 pub fn nika_cli_host::oracle::project_file_reader(base: &std::path::Path) -> impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::vec::Vec<u8>, nika_schema::project_file::ProjectFileRead> + use<>
+pub fn nika_cli_host::oracle::resumed_models_audit(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, access_pin: core::option::Option<&str>) -> nika_display::check_models::ModelsAudit
 pub fn nika_cli_host::oracle::seat_blockers(wf: &nika_schema::raw::workflow::RawWorkflow, report: &nika_check::CheckReport, plan: &nika_providers::plan::ExecutionAccessPlan) -> alloc::vec::Vec<alloc::string::String>
+pub fn nika_cli_host::oracle::settle_readme_hints(hints: &mut alloc::vec::Vec<nika_check::hints::Hint>, wf: &nika_schema::raw::workflow::RawWorkflow, root: &std::path::Path)
 pub fn nika_cli_host::oracle::signed_out(plan: &nika_providers::plan::ExecutionAccessPlan, probes: &[nika_providers_access::probe::ProviderProbe]) -> alloc::vec::Vec<nika_cli_host::oracle::Action>
 pub fn nika_cli_host::oracle::withheld_read(stores: &nika_runtime_guard::connections::WithheldStores, path: &std::path::Path) -> core::option::Option<nika_schema::project_file::ProjectFileRead>
 pub fn nika_cli_host::oracle::withheld_stores(base: &std::path::Path) -> nika_runtime_guard::connections::WithheldStores
@@ -3430,7 +3432,7 @@ pub fn nika_cli_host::run_settlement::plan_waves(workflow: &nika_schema::raw::wo
 pub fn nika_cli_host::run_settlement::refusal_settlement(err: &nika_runtime_laws::errors::RuntimeError) -> nika_event::settlement::RunSettlement
 pub fn nika_cli_host::run_settlement::sensitive_journey(report: &nika_check::CheckReport) -> bool
 pub fn nika_cli_host::run_settlement::settlement_error(outcome: &nika_runtime::RunOutcome) -> core::option::Option<nika_event::settlement::SettlementError>
-pub fn nika_cli_host::run_settlement::write_local_run_settlement<T: serde_core::ser::Serialize, W: core::io::write::Write>(writer: &mut nika_dap::journal::JsonSink<W>, settlement: &nika_event::settlement::RunSettlement, outputs: &T, execution: nika_types::id::ExecutionId, snapshot_digest: &str, evidence: nika_cli_host::run_settlement::LocalEvidence<'_>, access_plan: core::option::Option<&[serde_json::value::Value]>, resumed_from: core::option::Option<&str>, gc: &nika_cli_host::retention::RunStartGc) -> core::io::error::Result<()>
+pub fn nika_cli_host::run_settlement::write_local_run_settlement<T: serde_core::ser::Serialize, W: core::io::write::Write>(writer: &mut nika_dap::journal::JsonSink<W>, settlement: &nika_event::settlement::RunSettlement, outputs: &T, execution: nika_types::id::ExecutionId, snapshot_digest: &str, evidence: nika_cli_host::run_settlement::LocalEvidence<'_>, access_plan: core::option::Option<&[serde_json::value::Value]>, resumed_from: core::option::Option<(&str, bool)>, gc: &nika_cli_host::retention::RunStartGc) -> core::io::error::Result<()>
 pub fn nika_cli_host::run_settlement::write_run_settlement<T: serde_core::ser::Serialize>(writer: &mut impl core::io::write::Write, settlement: &nika_event::settlement::RunSettlement, outputs: &T, receipt: core::option::Option<nika_cli_host::run_settlement::LocalRunReceipt<'_>>) -> core::io::error::Result<()>
 pub mod nika_cli_host::seat_advice
 pub struct nika_cli_host::seat_advice::SeatAsk<'a>
@@ -3812,3 +3814,4 @@ pub fn nika_cli_host::wire::WireOptions::null_value() -> T
 pub fn nika_cli_host::wire::run(target: nika_cli_host::wire::WireTarget, dir: &str) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli_host::wire::run_with(target: nika_cli_host::wire::WireTarget, dir: &str, options: nika_cli_host::wire::WireOptions) -> nika_cli_host::output::VerbOutput
 pub fn nika_cli_host::find_git_root(start: &std::path::Path) -> core::option::Option<(std::path::PathBuf, core::option::Option<alloc::string::String>)>
+pub fn nika_cli_host::ignored_by_git(dir: &std::path::Path, path: &str) -> core::option::Option<bool>

@@ -1307,15 +1307,21 @@ async fn an_empty_chunk_a_thought_or_a_notice_changes_no_message() {
     );
 }
 
-/// claude-agent-acp 0.118.1 announces an MCP call with its tool's name, then asks about it with
-/// only what changed (its title, raw input and server), as measured on 2026-12-17. Nika's own
-/// `candidate_read` is allowed once by its announcement; an ask that names another server, a
-/// call announced as a foreign tool and a call never announced are rejected.
+/// claude-agent-acp 0.118.1 and 0.119.0 announce an MCP call with its tool's name, then ask about
+/// it with only what changed (its title, raw input and server), as measured on 2026-12-17 and
+/// 2026-12-22. Nika's own `candidate_read` is allowed once by its announcement; an ask that names
+/// another server, a call announced as a foreign tool and a call never announced are rejected.
 #[tokio::test]
 async fn a_0118_ask_naming_only_nikas_server_is_for_the_call_it_announced() {
+    for release in ["0.118.1", "0.119.0"] {
+        an_ask_naming_only_the_server(release).await;
+    }
+}
+
+async fn an_ask_naming_only_the_server(release: &'static str) {
     let (mut agent, read, write) = pipe();
     let script = tokio::spawn(async move {
-        handshake(&mut agent, initialized(true, "0.118.1")).await;
+        handshake(&mut agent, initialized(true, release)).await;
         let turn = agent.expect("session/prompt").await;
         let announced = |id: &str, tool: &str| {
             json!({"sessionUpdate": "tool_call", "toolCallId": id, "name": tool,
@@ -1345,8 +1351,8 @@ async fn a_0118_ask_naming_only_nikas_server_is_for_the_call_it_announced() {
     });
     let conversation = open(read, write, opening(offer(), ConversationSetup::new()), ())
         .await
-        .expect("0.118.1 opens a conversation");
-    assert_eq!(conversation.record()["adapter_version"], "0.118.1");
+        .expect("a measured release opens a conversation");
+    assert_eq!(conversation.record()["adapter_version"], release);
     let seen = beats(conversation.prompt("Read the candidate.").expect("a turn")).await;
     let (_, decided) = told(&seen);
     assert_eq!(

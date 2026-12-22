@@ -47,15 +47,22 @@ mod builtin_shape;
 mod capacity;
 pub mod classify;
 mod dag;
+pub mod data_sink;
 pub mod edges;
+pub mod exec_floor;
 pub mod exec_read_path;
+mod floor_words;
 pub mod folder_grant;
 pub mod gates;
 pub mod graph_advice;
 pub mod hint_catalog;
 pub mod journey_seat;
 pub mod journey_types;
+mod jq_as_map;
 mod jq_lint;
+mod jq_read;
+mod jq_status_word;
+pub mod literal_args;
 pub mod matching;
 mod mcp_cost;
 mod media_quote;
@@ -64,6 +71,8 @@ pub mod native_first;
 pub mod producer_edges;
 pub mod read_paths;
 mod rendered;
+pub mod retry_safety;
+pub mod run_decl;
 mod scan;
 mod schema_lint;
 mod schema_paths;
@@ -80,6 +89,7 @@ pub mod status_gate;
 mod task_scope;
 mod thinking;
 pub mod types_contract;
+pub mod unread_binding;
 
 use std::collections::BTreeMap;
 
@@ -94,6 +104,11 @@ pub use classify::{
     ClassifyFinding, classify_findings, classify_outputs, floor_hints, free_output_call_usd,
 };
 pub use edges::{Edge, EdgeKind, RecoveryRead, Route, SettledState, role_of_field, witness_routes};
+pub use floor_words::{
+    child_floor_words, floor_refusal_words, model_floor_words, tool_floor_words,
+};
+pub use jq_as_map::jq_as_map_advice;
+pub use jq_status_word::jq_status_word_advice;
 pub use mcp_cost::{
     McpCalls, McpCatalogLookup, McpCost, McpCostClass, McpPriceData, McpRegistryEntry, mcp_costs,
 };
@@ -110,7 +125,7 @@ pub use static_ref::{bare_static_ref, static_literal_of};
 pub use task_scope::scope_to_task;
 pub use thinking::{
     MIN_REASONING_MAX_TOKENS, REASONING_COMFORT_MAX_TOKENS, ThinkingFinding, catalog_knows,
-    reasoning_cap_hints, thinking_findings,
+    reasoning_cap_hints, thinking_findings, thinking_not_sent,
 };
 pub use types_contract::{images_outputs, lowered_returns, returns_type, verb_outputs};
 

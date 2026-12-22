@@ -19,6 +19,7 @@
 //! the present side and intersect collapses to `None`.
 
 use crate::subsume::{host_glob_contains, path_glob_contains, tool_glob_contains};
+use crate::tool_whitelist::lists;
 use crate::{ExecPermit, FsPermits, NetPermits, Permits};
 
 /// List union preserving order, de-duplicated.
@@ -78,7 +79,9 @@ fn exec_intersect(a: Option<&ExecPermit>, b: Option<&ExecPermit>) -> Option<Exec
 }
 
 impl Permits {
-    /// The loosest boundary that admits everything EITHER operand admits (join).
+    /// The loosest boundary that admits everything EITHER operand admits (join). Exact, except
+    /// where a `tools:` list denies (`!`): it then may admit a tool one side denies and the other
+    /// does not name, never less than either admits.
     #[must_use]
     pub fn union(&self, other: &Self) -> Self {
         Self {
@@ -104,6 +107,9 @@ impl Permits {
                 (None, None) => None,
                 (Some(x), None) => Some(x.to_vec()),
                 (None, Some(y)) => Some(y.to_vec()),
+                (Some(x), Some(y)) if lists::denies_any(x) || lists::denies_any(y) => {
+                    Some(lists::join(x, y))
+                }
                 (Some(x), Some(y)) => Some(list_union(x, y)),
             },
             env: match (self.env.as_deref(), other.env.as_deref()) {
@@ -131,7 +137,9 @@ impl Permits {
     /// A path grant that leaves the workspace (absolute · `~/` · climbing) or
     /// names `..` meets by its exact spelling only, and the exact-name planes
     /// (`exec` programs · `env`) keep the exact meet. The result admits the
-    /// same values whichever operand comes first.
+    /// same values whichever operand comes first. A `!` line of either `tools:`
+    /// list still denies in the meet, a pure builtin the other side does not
+    /// name included.
     #[must_use]
     pub fn intersect(&self, other: &Self) -> Self {
         Self {
@@ -150,6 +158,9 @@ impl Permits {
             },
             exec: exec_intersect(self.exec.as_ref(), other.exec.as_ref()),
             tools: match (self.tools.as_deref(), other.tools.as_deref()) {
+                (x, y) if [x, y].into_iter().flatten().any(lists::denies_any) => {
+                    Some(lists::meet(x.unwrap_or_default(), y.unwrap_or_default()))
+                }
                 (Some(x), Some(y)) => Some(glob_meet(x, y, tool_glob_contains)),
                 _ => None,
             },

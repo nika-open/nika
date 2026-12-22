@@ -88,7 +88,13 @@ say it in one line:
    mean that the seat's own tools act outside the file's permits. Leave
    `model:` out of the file: a seat is the route of a run on this machine, not
    a property of the job, and the run takes it with `--access harness`;
-3. a local model that answers (`nika doctor --ping`), written as `model:`;
+3. a local model that answers, written as `model:`. `nika doctor --ping` finds
+   it. No command asks the local servers alone, so say before running it what it
+   sends: a request for its model list to each local server (Ollama, LM Studio,
+   llama.cpp, LocalAI, vLLM), at the address `NIKA_<ID>_BASE_URL` or
+   `OLLAMA_HOST` gives when one is set; and each cloud API key set here to that
+   key's own provider, in one free request that runs no model (never to an
+   address a variable sets). Skip it when no local server is expected here;
 4. an API key that is set, on its provider's `strongest_model`
    (`nika catalog --json`; its `default_model` when the catalog names none),
    written as `model:` and said to be billed per call, under the ceiling.

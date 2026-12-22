@@ -98,7 +98,7 @@ pub fn jq::guarded                       // one evaluation on a stack segment of
 pub trait jq::JqIsolation: Send + Sync { fn answer(&self, request: &[u8], cancel: &JqCancel) -> Result<Vec<u8>, JqNoAnswer>; }
 pub fn jq::{isolate, is_isolated, answer_isolated}
 pub fn jq::{eval_run_binding, answer_binding}          // a binding as request bytes, and its answer
-pub struct jq::{JqCancel, JqCancelOnDrop}              // new · cancel · is_cancelled · is_cancellable · watch · release · scope · current · on_drop
+pub struct jq::{JqCancel, JqCancelOnDrop}              // new · bounded · cancel · is_cancelled · is_cancellable · within · watch · release · scope · current · on_drop
 pub const jq::{JQ_HELPER_READY, JQ_HELPER_PROTOCOL}; pub fn jq::jq_helper_ready(identity: &str) -> Vec<u8>;
 pub fn jq::{read_jq_frame, write_jq_frame, serve_jq_requests}
 
@@ -243,7 +243,16 @@ current cancellation is one nothing can cancel
 (`JqCancel::is_cancellable` is false): an `extract:` binding is evaluated
 there, after its task's attempt, and an isolation must never make it wait
 for a helper, since its thread may be the one the timers that would free a
-helper run on.
+helper run on. No caller is left to abandon such an evaluation, so it carries
+the time it may run (`JqCancel::within`): five minutes outside any scope, or
+what `JqCancel::bounded` states. An isolation closes its helper then and
+answers `JqNoAnswer::TimedOut`. A cancellable one carries no time: its task's
+`timeout:` ends it. In a process that registered no isolation (a library use)
+nothing bounds the time of an evaluation, except where its caller counts its
+terms: `Segment::ctx_within` takes the `Steps` one evaluation may enter, and
+past them it stops as it does at the end of the stack
+(`JqEvalBound::TooLong`). The verifier of a proposed transform is that caller;
+no run of a workflow is.
 
 ### The stack one jq evaluation runs on
 

@@ -27,7 +27,10 @@ pub(crate) async fn generate<H: HttpPostDyn>(
     args: &TtsArgs,
 ) -> Result<ProviderAudio, BuiltinFailure> {
     let request = build_request(base_url, key, args)?;
-    let response = http.post(request).await.map_err(map_transport)?;
+    let response = http
+        .post(request)
+        .await
+        .map_err(|error| map_transport(error, key))?;
     if !(200..300).contains(&response.status) {
         return Err(map_error_status(response.status, &response.body, key));
     }
@@ -80,7 +83,8 @@ fn build_request(
     Ok(request)
 }
 
-fn map_transport(error: HttpError) -> BuiltinFailure {
+fn map_transport(error: HttpError, key: Option<&Secret>) -> BuiltinFailure {
+    let shown = |said: &str| wire::failure_without_key(said, key);
     match error {
         HttpError::Timeout { duration_ms } => BuiltinFailure::new(
             C_REQUEST,
@@ -95,8 +99,9 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
         | HttpError::Tls { reason } => BuiltinFailure::new(
             C_REQUEST,
             format!(
-                "no local TTS server answered ({reason}) — start one (LocalAI :8080 · \
-                 Kokoro-FastAPI · Speaches) or point NIKA_TTS_LOCAL_URL at it"
+                "no local TTS server answered ({}) — start one (LocalAI :8080 · \
+                 Kokoro-FastAPI · Speaches) or point NIKA_TTS_LOCAL_URL at it",
+                shown(&reason)
             ),
         )
         .with_transient(true),
@@ -107,30 +112,22 @@ fn map_transport(error: HttpError) -> BuiltinFailure {
                  split the script across tasks"
             ),
         ),
-        other => BuiltinFailure::new(C_REQUEST, format!("local TTS request failed: {other}")),
+        other => BuiltinFailure::new(
+            C_REQUEST,
+            format!("local TTS request failed: {}", shown(&other.to_string())),
+        ),
     }
 }
 
 /// Best-effort error mapping with the raw-body fallback that makes local
-/// errors USEFUL — and the same reflected-Bearer scrub the image family
-/// carries (a verbose self-hosted server may echo the Authorization
-/// header into its error body).
+/// errors USEFUL. The words of a provider's refusal never hold the key
+/// ([`wire::refusal`]).
 fn map_error_status(status: u16, body: &[u8], key: Option<&Secret>) -> BuiltinFailure {
-    let envelope: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
-    let mut message: String = envelope
-        .get("error")
-        .and_then(|e| e.get("message"))
+    let envelope = wire::refusal(body, key);
+    let said = (envelope.pointer("/error/message").or(Some(&envelope)))
         .and_then(serde_json::Value::as_str)
-        .map_or_else(|| String::from_utf8_lossy(body).into_owned(), str::to_owned)
-        .chars()
-        .take(300)
-        .collect();
-    if let Some(key) = key {
-        let exposed = key.expose();
-        if !exposed.is_empty() && message.contains(exposed) {
-            message = message.replace(exposed, "***");
-        }
-    }
+        .map_or_else(|| envelope.to_string(), str::to_owned);
+    let message = nika_cap::jq_error_within_bound(&said);
     BuiltinFailure::new(
         C_REQUEST,
         format!("local TTS server HTTP {status}: {message}"),
@@ -183,6 +180,6 @@ mod tests {
             .await
             .expect_err("401");
         assert!(!err.message.contains("local-TTS-key"), "{}", err.message);
-        assert!(err.message.contains("***"));
+        assert!(err.message.contains("[withheld]"));
     }
 }

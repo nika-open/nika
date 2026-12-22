@@ -78,7 +78,7 @@ use std::path::{Path, PathBuf};
 use nika_event::settlement::RunState;
 use nika_event::{Event, EventKind};
 use nika_runtime::resume::ResumePlan;
-use nika_runtime::{CreatedFile, RunOutcome, TaskStatus, TerminalCause, WriteOrigin};
+use nika_runtime::{CreatedFile, RunOutcome, TaskStatus, TerminalCause, WriteOrigin, WriteOrigins};
 use nika_schema::raw::{RawAction, RawInvokeTarget, RawTask, RawWorkflow};
 use nika_schema::types::AfterPredicate;
 use nika_types::id::EventId;
@@ -98,27 +98,30 @@ pub use designed::{designed_refusal, failure_path_outputs};
 const WRITER_TOOLS: [&str; 2] = ["nika:write", "nika:edit"];
 
 /// The quarantine effect for one settled run, folded for the seal's
-/// `covers` — `None` unless the run settled FAILED (a cancelled run
-/// keeps its confirmed effects for resume) AND at least one
-/// Success-settled writer/edit task left an output path. `journal` is
+/// `covers`. A FAILED run moves what its Success-settled writer/edit tasks
+/// left and what its resume had put back, whatever became of the task that
+/// wrote it, and names the files its child workflows wrote, which stay (a
+/// cancelled run keeps its confirmed effects for resume). A run that ended
+/// any other way folds only the bytes it replaced although its served read
+/// never saw them, kept under `originals/`. `None` when there is nothing to
+/// say. The run's staged originals are released here. `journal` is
 /// the run journal's path once the `TraceFileSink` opened one: its
 /// file stem IS the run-stamp (the honest run identifier the first
 /// event's `UUIDv7` minted — the same stamp the journal file carries),
 /// tying the debt dir to the journal whose `run_sealed` line attests
 /// it. A disabled/broken journal falls back to a fresh mint in the
 /// journal's own naming shape — the debt exists either way; the move
-/// never waits on the receipt surface. `origin_of` answers what each
-/// path's first write found there (the host's write-origins ledger);
-/// only a [`WriteOrigin::Created`] path moves, and only while the very
-/// file the run created stands there.
+/// never waits on the receipt surface. `origins` is the host's write-origins
+/// ledger: only a [`WriteOrigin::Created`] path moves, and only while the
+/// very file the run created stands there.
 #[must_use]
 pub fn attend(
     wf: &RawWorkflow,
     outcome: &RunOutcome,
     journal: Option<&Path>,
-    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+    origins: &WriteOrigins,
 ) -> Option<serde_json::Value> {
-    attend_at(Path::new(""), wf, outcome, journal, origin_of)
+    attend_at(Path::new(""), wf, outcome, journal, origins)
 }
 
 /// [`attend`] for a run whose relative paths resolve at `root`: a served
@@ -130,29 +133,160 @@ pub fn attend_at(
     wf: &RawWorkflow,
     outcome: &RunOutcome,
     journal: Option<&Path>,
-    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+    origins: &WriteOrigins,
 ) -> Option<serde_json::Value> {
+    let origin_of = |path: &str| origins.origin(path);
+    let ledger = Ledger::of(origins, &origin_of);
     // ADR-128: the typed settlement owns the terminal state. Operator
     // cancellation is not failure; moving its completed writes would leave
     // resume cache hits pointing at files the teardown itself removed.
-    if outcome.settlement.state != RunState::Failed {
-        return None;
+    let debt = if outcome.settlement.state == RunState::Failed {
+        Debt::of_failure(root, wf, outcome, &ledger)
+    } else {
+        Debt::unseen_only(&ledger)
+    };
+    settled(root, &debt, journal, origins)
+}
+
+/// [`attend_at`] for a run its host stopped before the runtime settled it: no
+/// file moves, and the bytes it replaced although its served read never saw
+/// them are kept as at any other end.
+#[must_use]
+pub fn attend_interrupted(
+    root: &Path,
+    journal: Option<&Path>,
+    origins: &WriteOrigins,
+) -> Option<serde_json::Value> {
+    let origin_of = |path: &str| origins.origin(path);
+    let debt = Debt::unseen_only(&Ledger::of(origins, &origin_of));
+    settled(root, &debt, journal, origins)
+}
+
+/// The fold of `debt`, `None` when it is empty, and the run's staging released.
+fn settled(
+    root: &Path,
+    debt: &Debt,
+    journal: Option<&Path>,
+    origins: &WriteOrigins,
+) -> Option<serde_json::Value> {
+    let fold = (!debt.is_empty()).then(|| {
+        quarantine(root, debt, &run_stamp(journal), &|path: &str| {
+            origins.origin(path)
+        })
+    });
+    release_staging(&root.join(origins.staging()), fold.as_ref());
+    fold
+}
+
+/// What the write-origins ledger answers a teardown.
+struct Ledger<'l> {
+    /// What each path's first write found there.
+    origin_of: &'l dyn Fn(&str) -> Option<WriteOrigin>,
+    /// The files a resume put back.
+    adopted: Vec<String>,
+    /// The files the run's child workflows wrote.
+    children: Vec<String>,
+    /// The bytes the run replaced or removed without knowing them.
+    unseen: Vec<Unseen>,
+}
+
+/// Bytes a resumed run replaced without knowing them: the path, with their
+/// staged copy or why there is none.
+type Unseen = (String, Result<PathBuf, String>);
+
+impl<'l> Ledger<'l> {
+    fn of(origins: &WriteOrigins, origin_of: &'l dyn Fn(&str) -> Option<WriteOrigin>) -> Self {
+        let copied = origins.unseen().into_iter();
+        let uncopied = origins.uncopied().into_iter();
+        Self {
+            origin_of,
+            adopted: origins.adopted(),
+            children: origins.children(),
+            unseen: (copied.map(|(path, copy)| (path, Ok(copy))))
+                .chain(uncopied.map(|(path, why)| (path, Err(why))))
+                .collect(),
+        }
     }
-    let reports = report_paths(wf, outcome, origin_of);
-    let paths: Vec<String> = written_paths(wf, outcome, origin_of)
-        .into_iter()
-        .filter(|path| !reports.contains(path))
-        .collect();
-    if paths.is_empty() && reports.is_empty() {
-        return None; // no semi-written debt and no report — nothing to attest
+}
+
+/// What a teardown attends to.
+#[derive(Debug, Default)]
+struct Debt {
+    /// The files a failed run wrote, or its resume put back: what it created
+    /// moves, a person's own file stays with its original aside.
+    paths: Vec<String>,
+    /// The failed run's report (`keep_on_failure: true`): it stays.
+    reports: Vec<String>,
+    /// The files its child workflows wrote: they stay, and are named.
+    children: Vec<String>,
+    /// The child workflow calls a resumed run served from its journal: what
+    /// their earlier leg wrote stays too, under names this run does not know.
+    earlier_children: Vec<String>,
+    /// The bytes replaced or removed although the run did not know them, each
+    /// path with its staged copy, which is kept, or why there is none.
+    unseen: Vec<Unseen>,
+}
+
+impl Debt {
+    fn of_failure(
+        root: &Path,
+        wf: &RawWorkflow,
+        outcome: &RunOutcome,
+        ledger: &Ledger<'_>,
+    ) -> Self {
+        let stands = |path: &str| std::fs::symlink_metadata(root.join(path)).is_ok();
+        let reports = report_paths(wf, outcome, ledger.origin_of);
+        let mut paths: Vec<String> = (written_paths(wf, outcome, ledger.origin_of).into_iter())
+            .filter(|path| !reports.contains(path))
+            .collect();
+        // A file the resume put back is this leg's debt whatever became of its
+        // writer: it never ran, it was refused, or another task wrote there.
+        for path in &ledger.adopted {
+            if !paths.contains(path) && !reports.contains(path) && stands(path) {
+                paths.push(path.clone());
+            }
+        }
+        let children = (ledger.children.iter())
+            .filter(|path| !paths.contains(path) && !reports.contains(path) && stands(path))
+            .cloned()
+            .collect();
+        Self {
+            paths,
+            reports,
+            children,
+            earlier_children: served_children(wf, outcome),
+            unseen: ledger.unseen.clone(),
+        }
     }
-    Some(quarantine(
-        root,
-        &paths,
-        &reports,
-        &run_stamp(journal),
-        origin_of,
-    ))
+
+    /// What any end of a run attends to.
+    fn unseen_only(ledger: &Ledger<'_>) -> Self {
+        Self {
+            unseen: ledger.unseen.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// No semi-written debt, no report, no file to name: nothing to attest. A
+    /// served child call alone names nothing.
+    fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+            && self.reports.is_empty()
+            && self.children.is_empty()
+            && self.unseen.is_empty()
+    }
+}
+
+/// The tasks whose child workflow call a resumed run served from its journal.
+fn served_children(wf: &RawWorkflow, outcome: &RunOutcome) -> Vec<String> {
+    (wf.tasks.iter())
+        .filter(|task| {
+            matches!(&task.value.action, RawAction::Invoke(invoke)
+                if matches!(invoke.target, RawInvokeTarget::Workflow(_)))
+        })
+        .map(|task| task.value.id.value.clone())
+        .filter(|id| outcome.cache_hits.iter().any(|hit| hit == id))
+        .collect()
 }
 
 /// Whether `task` invokes one of the [`WRITER_TOOLS`] (a child-workflow
@@ -314,6 +448,21 @@ pub const MANIFEST: &str = "manifest.json";
 /// write left in place: part of the run's report.
 pub const KEPT_REPORT: &str = "keep_on_failure";
 
+/// The `reason` of a fold's `kept` entry for a file a child workflow wrote:
+/// a failed run leaves it in place and names it.
+pub const CHILD_FILE: &str = "child_workflow";
+
+/// The `reason` of a fold's `kept` entry whose `original` holds bytes a resumed
+/// run replaced or removed without recognising them. An entry with no `original`
+/// says in `original_error` why no copy of them could be made.
+pub const CHANGED_SINCE_READ: &str = "changed_since_read";
+
+/// The key under which a quarantined file is stated with the sha256 of the
+/// bytes the run left in it, and stated again when a resume puts it back: other
+/// bytes in the file by then are a person's correction, copied aside before a
+/// task writes over them.
+pub const WRITTEN_SHA256: &str = "written_sha256";
+
 /// The `reason` of a fold's `outputs` entry for a marked file that no longer
 /// held the bytes its marked write left (another write, or a change, came
 /// after it): quarantined like any other created file.
@@ -432,7 +581,7 @@ fn open_below(root: &held::Root, parts: &[&str], leaf: Option<&str>) -> Result<F
 }
 
 /// The moves + the fold. Every enumeration entry is STATED. A file the
-/// run created moves and rides `{path, quarantined_to}`; a move that
+/// run created moves and rides `{path, quarantined_to, written_sha256}`; a move that
 /// failed or was refused rides `{path, error, action: "left_in_place"}` —
 /// the debt is named, the teardown never aborts. A file that existed stays
 /// and rides `{path, action: "kept_in_place", original}` once its staged
@@ -440,13 +589,14 @@ fn open_below(root: &held::Root, parts: &[&str], leaf: Option<&str>) -> Result<F
 /// not be kept); a path of unknown origin stays and rides
 /// `{path, action: "kept_in_place", origin: "unknown"}`. The name inside a
 /// dir is the source's file name, collision-suffixed (`out.txt` → `out--2.txt`)
-/// when two paths share one name. The `kept` key and the manifest appear
-/// only when they have something to say. Every path, the fold's and the
-/// staged originals', is relative to `root`, where the effects land.
+/// when two paths share one name. A child workflow's file rides `{path,
+/// action: "kept_in_place", reason: "child_workflow"}`. The `kept` and
+/// `earlier_children` keys and the manifest appear only when they have
+/// something to say. Every path, the fold's and the staged originals', is
+/// relative to `root`, where the effects land.
 fn quarantine(
     root: &Path,
-    paths: &[String],
-    reports: &[String],
+    debt: &Debt,
     stamp: &str,
     origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
 ) -> serde_json::Value {
@@ -456,16 +606,15 @@ fn quarantine(
     let mut outputs = Vec::new();
     let mut kept = Vec::new();
     let mut taken = BTreeSet::new();
-    let mut taken_originals = BTreeSet::new();
-    for path in paths {
+    let mut aside = Originals::new(&originals, &debt.unseen);
+    for path in &debt.paths {
         match origin_of(path) {
             Some(WriteOrigin::Created { file }) => {
                 let moved = move_aside(&mut place, path, file.as_ref(), &mut taken);
-                outputs.push(output_entry(&dir, path, moved));
+                outputs.push(output_entry(&dir, path, file.as_ref(), moved));
             }
             Some(WriteOrigin::Existed { original }) => {
-                let moved = keep_original(&mut place, path, original, &mut taken_originals);
-                kept.push(kept_entry(&originals, path, moved));
+                kept.push(aside.keep(&mut place, path, original));
             }
             _ => kept.push(serde_json::json!({
                 "path": path,
@@ -474,7 +623,7 @@ fn quarantine(
             })),
         }
     }
-    for path in reports {
+    for path in &debt.reports {
         match origin_of(path) {
             // The run's report stays only while it holds the very bytes its
             // marked write left; rewritten since, it is debt like the rest.
@@ -491,7 +640,7 @@ fn quarantine(
                     })),
                     Err(why) => {
                         let moved = move_aside(&mut place, path, file.as_ref(), &mut taken);
-                        let mut entry = output_entry(&dir, path, moved);
+                        let mut entry = output_entry(&dir, path, file.as_ref(), moved);
                         if let Some(map) = entry.as_object_mut() {
                             map.insert("reason".to_owned(), serde_json::json!(NOT_THE_REPORT));
                             map.insert("why".to_owned(), serde_json::json!(why));
@@ -503,8 +652,7 @@ fn quarantine(
             // A person's file stays where they keep it, as after any write
             // over it, its original aside: it is theirs, not a report.
             Some(WriteOrigin::Existed { original }) => {
-                let moved = keep_original(&mut place, path, original, &mut taken_originals);
-                kept.push(kept_entry(&originals, path, moved));
+                kept.push(aside.keep(&mut place, path, original));
             }
             _ => kept.push(serde_json::json!({
                 "path": path,
@@ -513,14 +661,24 @@ fn quarantine(
             })),
         }
     }
+    kept.extend(debt.children.iter().map(
+        |path| serde_json::json!({ "path": path, "action": "kept_in_place", "reason": CHILD_FILE }),
+    ));
+    kept.extend(aside.keep_the_rest(&mut place));
     let mut fold = serde_json::json!({
         "dir": dir.to_string_lossy(),
         "outputs": outputs,
     });
-    if let Some(map) = fold.as_object_mut()
-        && !kept.is_empty()
-    {
-        map.insert("kept".to_owned(), serde_json::Value::Array(kept));
+    if let Some(map) = fold.as_object_mut() {
+        if !kept.is_empty() {
+            map.insert("kept".to_owned(), serde_json::Value::Array(kept));
+        }
+        if !debt.earlier_children.is_empty() {
+            map.insert(
+                "earlier_children".to_owned(),
+                debt.earlier_children.clone().into(),
+            );
+        }
     }
     if place.opened() {
         record_manifest(&mut place, &dir, &mut fold);
@@ -528,13 +686,25 @@ fn quarantine(
     fold
 }
 
-/// The fold entry of one created file: where it moved, or why it stays.
-fn output_entry(dir: &Path, path: &str, moved: Result<String, String>) -> serde_json::Value {
+/// The fold entry of one created file: where it moved, with the sha256 of the
+/// bytes the run left in it when they were read back, or why it stays.
+fn output_entry(
+    dir: &Path,
+    path: &str,
+    file: Option<&CreatedFile>,
+    moved: Result<String, String>,
+) -> serde_json::Value {
     match moved {
-        Ok(target) => serde_json::json!({
-            "path": path,
-            "quarantined_to": dir.join(target).to_string_lossy(),
-        }),
+        Ok(target) => {
+            let mut entry = serde_json::json!({
+                "path": path,
+                "quarantined_to": dir.join(target).to_string_lossy(),
+            });
+            if let Some(written) = file.and_then(CreatedFile::left_hex) {
+                entry[WRITTEN_SHA256] = written.into();
+            }
+            entry
+        }
         Err(error) => serde_json::json!({
             "path": path,
             "error": error,
@@ -557,6 +727,65 @@ fn kept_entry(originals: &Path, path: &str, moved: Result<String, String>) -> se
             "action": "kept_in_place",
             "original_error": reason,
         }),
+    }
+}
+
+/// The staged originals a teardown keeps under the run's `originals`.
+struct Originals<'q> {
+    /// That directory, as the fold names it.
+    dir: &'q Path,
+    /// The names already taken there.
+    taken: BTreeSet<String>,
+    /// The bytes a served read never saw, not stated yet.
+    unseen: Vec<&'q Unseen>,
+}
+
+impl<'q> Originals<'q> {
+    fn new(dir: &'q Path, unseen: &'q [Unseen]) -> Self {
+        Self {
+            dir,
+            taken: BTreeSet::new(),
+            unseen: unseen.iter().collect(),
+        }
+    }
+
+    /// Keep the `original` of a person's file at `path`, and state it. One
+    /// whose bytes a served read never saw says so; when it cannot move, its
+    /// staged copy stays and is named with the reason, and one that was never
+    /// copied has the reason alone.
+    fn keep(
+        &mut self,
+        place: &mut Place<'_>,
+        path: &str,
+        original: Result<PathBuf, String>,
+    ) -> serde_json::Value {
+        let staged = original.as_ref().ok().cloned();
+        let held = (self.unseen.iter()).position(|(at, copy)| match (copy, &original) {
+            (Ok(copy), Ok(staged)) => copy == staged,
+            (Err(_), Err(_)) => at == path,
+            _ => false,
+        });
+        let moved = keep_original(place, path, original, &mut self.taken);
+        let failed = moved.is_err();
+        let mut entry = kept_entry(self.dir, path, moved);
+        if let Some(at) = held {
+            self.unseen.remove(at);
+            entry["reason"] = CHANGED_SINCE_READ.into();
+            if let (true, Some(copy)) = (failed, staged) {
+                entry["original"] = copy.to_string_lossy().into();
+            }
+        }
+        entry
+    }
+
+    /// The bytes no attended path stated: of a run that did not fail, or of a
+    /// path another writer replaced.
+    fn keep_the_rest(&mut self, place: &mut Place<'_>) -> Vec<serde_json::Value> {
+        let mut entries = Vec::new();
+        while let Some((path, copy)) = self.unseen.first().copied() {
+            entries.push(self.keep(place, path, copy.clone()));
+        }
+        entries
     }
 }
 
@@ -637,7 +866,11 @@ fn record_manifest(place: &mut Place<'_>, dir: &Path, fold: &mut serde_json::Val
 /// The journal frame of a quarantine fold (`quarantine_recorded`): the dir,
 /// the created files moved and the moves that failed, the files kept in
 /// place, and the manifest with the sha256 of its bytes, or why it was not
-/// written. The fold's paths stay in the manifest, which the digest binds.
+/// written. The fold's paths stay in the manifest, which the digest binds; two
+/// kinds are named here too, as JSON lists: the files child workflows left in
+/// place (`child_files`, which open no quarantine and so no manifest; the calls
+/// served from an earlier leg's journal are `earlier_children`) and those whose
+/// bytes a served read never saw (`changed_since_read`).
 #[must_use]
 pub fn recorded_event(fold: &serde_json::Value) -> Event {
     let as_int = |n: usize| FieldValue::Int(i64::try_from(n).unwrap_or(i64::MAX));
@@ -660,6 +893,26 @@ pub fn recorded_event(fold: &serde_json::Value) -> Event {
                 key,
                 FieldValue::String(crate::escape_tty(text)),
             ));
+        }
+    }
+    let because = |reason: &str| -> Vec<&str> {
+        (fold["kept"].as_array().into_iter().flatten())
+            .filter(|entry| entry["reason"].as_str() == Some(reason))
+            .filter_map(|entry| entry["path"].as_str())
+            .collect()
+    };
+    let earlier = (fold["earlier_children"].as_array().into_iter().flatten())
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for (key, names) in [
+        ("child_files", because(CHILD_FILE)),
+        ("earlier_children", earlier),
+        ("changed_since_read", because(CHANGED_SINCE_READ)),
+    ] {
+        if !names.is_empty() {
+            let names: Vec<String> = names.into_iter().map(crate::escape_tty).collect();
+            let names = serde_json::Value::from(names).to_string();
+            fields.push(KeyValue::new(key, FieldValue::String(names)));
         }
     }
     Event::new(
@@ -689,7 +942,8 @@ pub fn journal_recorded(
 /// a file left in quarantine failed every task that read it. Each
 /// `{path, quarantined_to}` of the prior run's manifest returns to `path`
 /// when nothing stands there now and both ends stay in their places (the
-/// moved file inside the quarantine dir, the path inside the project).
+/// moved file inside the quarantine dir, the path inside the project), stated
+/// with the sha256 of the bytes the run had left in it ([`WRITTEN_SHA256`]).
 /// `None` when the prior run moved nothing. Paths resolve at the process
 /// cwd, the project root the CLI runs in, as the moves did.
 #[must_use]
@@ -714,16 +968,22 @@ fn restore_at(root: &Path, prior_journal: &Path) -> Option<serde_json::Value> {
         .get("outputs")?
         .as_array()?
         .iter()
-        .filter_map(|entry| {
-            let path = entry.get("path")?.as_str()?;
-            let moved = entry.get("quarantined_to")?.as_str()?;
+        .filter_map(|output| {
+            let path = output.get("path")?.as_str()?;
+            let moved = output.get("quarantined_to")?.as_str()?;
             let at = Quarantined {
                 root: &held_root,
                 dir: &quarantine,
                 stamp: &parts,
                 stamp_dir: &stamp_dir,
             };
-            put_back(&at, path, moved)
+            let mut entry = put_back(&at, path, moved)?;
+            if entry.get("restored_from").is_some()
+                && let Some(written) = output[WRITTEN_SHA256].as_str()
+            {
+                entry[WRITTEN_SHA256] = written.into();
+            }
+            Some(entry)
         })
         .collect();
     (!restored.is_empty()).then(|| {
@@ -850,9 +1110,19 @@ fn names_any(output: &serde_json::Value, paths: &BTreeSet<String>) -> bool {
 
 /// Remove a settled run's staged originals: a failed run's were moved
 /// beside its quarantine, and any other run's writes were the intent.
-/// Best effort — a staging dir that cannot be removed holds only copies.
-pub fn discard_staging(staging: &Path) {
-    let _ = std::fs::remove_dir_all(staging);
+/// Best effort: a staging dir that cannot be removed holds only copies. One
+/// that still holds bytes a served read never saw, because they could not
+/// move, stays: the fold names them there.
+fn release_staging(staging: &Path, fold: Option<&serde_json::Value>) {
+    let held = (fold
+        .and_then(|fold| fold["kept"].as_array())
+        .into_iter()
+        .flatten())
+    .filter(|entry| entry["reason"] == CHANGED_SINCE_READ)
+    .any(|entry| entry.get("original").is_some() && entry.get("original_error").is_some());
+    if !held {
+        let _ = std::fs::remove_dir_all(staging);
+    }
 }
 
 /// A collision-free name inside the quarantine dir: the first claim
@@ -881,11 +1151,51 @@ fn unique_name(name: &str, taken: &mut BTreeSet<String>) -> String {
     }
 }
 
+/// [`attend_at`] over a ledger that holds origins alone.
+#[cfg(test)]
+fn attend_origins(
+    root: &Path,
+    wf: &RawWorkflow,
+    outcome: &RunOutcome,
+    journal: Option<&Path>,
+    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+) -> Option<serde_json::Value> {
+    let ledger = Ledger {
+        origin_of,
+        adopted: Vec::new(),
+        children: Vec::new(),
+        unseen: Vec::new(),
+    };
+    let failed = outcome.settlement.state == RunState::Failed;
+    let debt = failed.then(|| Debt::of_failure(root, wf, outcome, &ledger))?;
+    (!debt.is_empty()).then(|| quarantine(root, &debt, &run_stamp(journal), origin_of))
+}
+
+/// [`quarantine`] over the paths a run wrote and its reports.
+#[cfg(test)]
+fn quarantine_paths(
+    root: &Path,
+    paths: &[String],
+    reports: &[String],
+    stamp: &str,
+    origin_of: &dyn Fn(&str) -> Option<WriteOrigin>,
+) -> serde_json::Value {
+    let debt = Debt {
+        paths: paths.to_vec(),
+        reports: reports.to_vec(),
+        ..Debt::default()
+    };
+    quarantine(root, &debt, stamp, origin_of)
+}
+
 #[cfg(test)]
 mod hardening_tests;
 
 #[cfg(test)]
 mod kept_tests;
+
+#[cfg(test)]
+mod resumed_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1045,7 +1355,7 @@ tasks:
             }
         };
 
-        let fold = quarantine(
+        let fold = quarantine_paths(
             root,
             &[notes_path.clone(), report_path.clone()],
             &[],
@@ -1095,7 +1405,7 @@ tasks:
         std::fs::write(&file, "x").expect("write");
         let path = "unseen.txt".to_owned();
 
-        let fold = quarantine(root, std::slice::from_ref(&path), &[], STAMP, &no_ledger);
+        let fold = quarantine_paths(root, std::slice::from_ref(&path), &[], STAMP, &no_ledger);
 
         assert!(file.exists(), "nothing moves without a known origin");
         assert!(!root.join(".nika").exists(), "no move, no dir, no manifest");
@@ -1117,7 +1427,7 @@ tasks:
         std::fs::write(root.join("out/report.md"), "half done").expect("write");
         let dir = Path::new(crate::store::QUARANTINE_DIR).join("2026-10-12T11-00-00Z-cd34");
 
-        let fold = quarantine(
+        let fold = quarantine_paths(
             root,
             &["out/report.md".to_owned()],
             &[],
@@ -1145,6 +1455,56 @@ tasks:
         assert_eq!(
             std::fs::read_to_string(root.join("out/report.md")).expect("back"),
             "half done"
+        );
+    }
+
+    /// The bytes the run left in a moved file are stated by their digest in the
+    /// manifest and again by the restore, whatever a person made of the file in
+    /// between; a file no digest was recorded for says nothing.
+    #[test]
+    fn a_restore_says_what_the_run_had_left_in_the_file() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        for name in ["known.md", "unknown.md"] {
+            std::fs::write(root.join(name), "half done").expect("write");
+        }
+        let digest = crate::seal::sha256_hex(b"half done");
+        let stamp = "2026-10-12T11-00-00Z-cd34";
+        let left = digest.clone();
+        let created = all_created(root);
+        let origin_of = |path: &str| match created(path) {
+            Some(WriteOrigin::Created { file: Some(file) }) if path == "known.md" => {
+                Some(WriteOrigin::Created {
+                    file: Some(file.leaving(&left)),
+                })
+            }
+            other => other,
+        };
+
+        let paths = ["known.md".to_owned(), "unknown.md".to_owned()];
+        let fold = quarantine_paths(root, &paths, &[], stamp, &origin_of);
+
+        let dir = Path::new(crate::store::QUARANTINE_DIR).join(stamp);
+        assert_eq!(
+            fold["outputs"][0][WRITTEN_SHA256],
+            serde_json::json!(digest)
+        );
+        assert!(fold["outputs"][1].get(WRITTEN_SHA256).is_none(), "{fold}");
+        std::fs::write(root.join(&dir).join("known.md"), "corrected").expect("a person");
+
+        let journal = format!(".nika/traces/{stamp}.ndjson");
+        let restored = restore_at(root, Path::new(&journal)).expect("something to restore");
+        let moved = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        assert_eq!(
+            restored["restored"],
+            serde_json::json!([
+                { "path": "known.md", "restored_from": moved("known.md"), "written_sha256": digest },
+                { "path": "unknown.md", "restored_from": moved("unknown.md") },
+            ])
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("known.md")).expect("back"),
+            "corrected"
         );
     }
 
@@ -1336,7 +1696,7 @@ tasks:
         std::fs::write(root.join("made.txt"), "half done").expect("write");
         let dir = Path::new(crate::store::QUARANTINE_DIR).join("2026-10-12T12-00-00Z-ef56");
 
-        let fold = quarantine(
+        let fold = quarantine_paths(
             root,
             &["made.txt".to_owned()],
             &[],
@@ -1461,7 +1821,7 @@ tasks:
             "the recover arm's value is no path this run wrote"
         );
         assert!(
-            attend(&wf, &outcome, None, &no_ledger).is_none(),
+            attend_origins(Path::new(""), &wf, &outcome, None, &no_ledger).is_none(),
             "no debt, no quarantine fold"
         );
     }
@@ -1498,7 +1858,7 @@ tasks:
             "the rehydrated output is the prior run's, not this run's debt"
         );
         assert!(
-            attend(&wf, &outcome, None, &no_ledger).is_none(),
+            attend_origins(Path::new(""), &wf, &outcome, None, &no_ledger).is_none(),
             "no debt, no quarantine fold"
         );
     }
@@ -1515,13 +1875,13 @@ tasks:
         )]);
         ok = ok.with_settlement(RunSettlement::new(RunState::Succeeded, RunCause::Normal));
         assert!(
-            attend(&wf, &ok, None, &no_ledger).is_none(),
+            attend_origins(Path::new(""), &wf, &ok, None, &no_ledger).is_none(),
             "a clean run: no key"
         );
 
         let empty = RunOutcome::new(false, BTreeMap::new(), BTreeMap::new());
         assert!(
-            attend(&wf, &empty, None, &no_ledger).is_none(),
+            attend_origins(Path::new(""), &wf, &empty, None, &no_ledger).is_none(),
             "a failed run with no debt: no key"
         );
     }
@@ -1545,7 +1905,7 @@ tasks:
                 outcome_with(&[("a", settled(TaskStatus::Success, serde_json::json!("/")))])
                     .with_settlement(RunSettlement::new(state, cause));
             assert_eq!(
-                attend(&wf, &outcome, None, &no_ledger).is_some(),
+                attend_origins(Path::new(""), &wf, &outcome, None, &no_ledger).is_some(),
                 quarantined,
                 "quarantine eligibility for {state:?}/{cause:?}"
             );
@@ -1568,7 +1928,7 @@ tasks:
         std::fs::write(&second, "second").expect("write");
 
         let paths = vec!["out.txt".to_owned(), "nested/out.txt".to_owned()];
-        let fold = quarantine(root, &paths, &[], STAMP, &all_created(root));
+        let fold = quarantine_paths(root, &paths, &[], STAMP, &all_created(root));
 
         assert!(
             !first.exists() && !second.exists(),
@@ -1622,7 +1982,7 @@ tasks:
                 made(root, path)
             }
         };
-        let fold = quarantine(root, &paths, &[], STAMP, &origin_of);
+        let fold = quarantine_paths(root, &paths, &[], STAMP, &origin_of);
 
         assert_eq!(
             fold["outputs"][0]["action"],

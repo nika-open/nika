@@ -106,7 +106,7 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
     if let Some(dir) = args.workflows.as_deref() {
         workflows_dir(dir).map_err(&fail)?;
     }
-    let (path, registry) = arm::load(&cwd).map_err(|out| fail(out.text))?;
+    let (path, registry) = project_of(&cwd, http.is_some()).map_err(&fail)?;
     // #1649 · a registry with no beat fires nothing, ever: a rehearsal of it
     // says so and returns, and the resident says it once and keeps watching
     // `nika.yaml` (arming it later still takes effect on the next reload).
@@ -143,6 +143,21 @@ fn go(args: &ServeArgs) -> Result<VerbOutput, VerbOutput> {
     nika_serve::serve_resident_process_with(&root, state_root, http, &options).map_err(fail)?;
     Ok(VerbOutput::ok(String::new()))
 }
+
+/// The project the resident watches: its `nika.yaml`, in `cwd` or above it. The HTTP door
+/// (`door`) needs one even when nothing is scheduled, since its workflows are named from the
+/// project root; without one, the refusal speaks of that door, not of beats nobody asked
+/// about (#2349).
+fn project_of(cwd: &Path, door: bool) -> Result<(PathBuf, ArmRegistry), String> {
+    if door && matches!(nika_vocab::project::discover(cwd), Ok(None)) {
+        return Err(arm::no_project_file(NO_PROJECT_FOR_THE_DOOR));
+    }
+    arm::load(cwd).map_err(|out| out.text)
+}
+
+/// What `nika serve --bind` says in a folder that belongs to no project.
+const NO_PROJECT_FOR_THE_DOOR: &str = "serve · --bind opens the HTTP door of a project, and there is \
+     no `nika.yaml` in this folder or above it";
 
 /// `--workflows` names the directory the registry opens, and it is opened
 /// here the same way ([`nika_fs::OwnedDir::open`]: real directories only, no

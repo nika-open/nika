@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use nika_check::CheckReport;
+use nika_check::{CheckReport, DataJourney, EndpointLocus, ModelEndpoint};
 
 use crate::check_render::mark;
 use crate::theme::{Role, Theme};
@@ -409,11 +409,93 @@ fn reaches_hosts(to: &str) -> bool {
         )
 }
 
+/// Where the task data of a call to `endpoint` goes, in the words of the JOURNEY rung: a cloud
+/// provider with its sourced retention and training (`unknown` stays the word), the seat the call
+/// goes through, this machine, or unknown. A surface that names a model before a file exists
+/// prints this sentence, so it says what `nika check` then says of the file. The terms of a seat
+/// are said unknown here: the few a dated source states are the rung's own rows.
+///
+/// « Stays on this machine » is said of one thing only: a local provider at its own address, with
+/// a model its name does not place in that provider's cloud. `moved` is the address
+/// (`localhost:4000`, empty when it cannot be read) a run dials when the person put their own
+/// endpoint in the provider's place: a server on this machine may send the data on, so where it
+/// ends is not known. `nika check` reads the file alone, which names no such address.
+#[must_use]
+pub fn journey_words(endpoint: &ModelEndpoint, moved: Option<&str>) -> String {
+    if let Some(seat) = &endpoint.seat {
+        return format!(
+            "{} · {} · its terms: unknown",
+            seat.label(),
+            seat_path(endpoint.locus == EndpointLocus::Local)
+        );
+    }
+    let provider = &endpoint.provider;
+    match (moved, endpoint.locus) {
+        (Some(""), _) => format!(
+            "your own endpoint for {provider} · whether task data leaves this machine is not known here"
+        ),
+        (Some(address), _) if this_machine(address) => format!(
+            "your own endpoint for {provider} at {address} on this machine · where that server sends task data is not known here"
+        ),
+        (Some(address), _) => {
+            format!("your own endpoint for {provider} at {address} · task data leaves this machine")
+        }
+        (None, EndpointLocus::Local) => {
+            format!("local endpoint {provider} · task data stays on this machine")
+        }
+        (None, EndpointLocus::Cloud) => {
+            let retention = endpoint.retention.as_deref().unwrap_or("unknown");
+            let trains = endpoint.trains.as_deref().unwrap_or("unknown");
+            format!(
+                "cloud endpoint {provider} · task data leaves this machine · retention {retention} · training {trains}"
+            )
+        }
+        // A local provider's model whose name marks that provider's cloud.
+        (None, _) if endpoint.recognized => format!(
+            "endpoint {provider} · the name of {} marks a model its cloud runs · where task data ends is not known here",
+            endpoint.model
+        ),
+        (None, _) => {
+            format!("endpoint {provider} · whether task data leaves this machine is unknown")
+        }
+    }
+}
+
+/// Whether a run can send data off this machine, read from the journey: a model endpoint not said
+/// local, a seat (an application of its own, whatever its model), a host that is not this machine,
+/// or an MCP tool. A program a task starts is not
+/// judged: the check names it.
+#[must_use]
+pub fn journey_leaves(journey: &DataJourney) -> bool {
+    (journey.model_endpoints.iter()).any(|e| e.seat.is_none() && e.locus != EndpointLocus::Local)
+        || !journey.seats.is_empty()
+        || (journey.destinations.iter())
+            .any(|d| d.kind == "mcp.tool" || (d.kind == "net.http" && !this_machine(&d.target)))
+}
+
+/// Whether `address` (a host, with or without its port) is a loopback literal.
+fn this_machine(address: &str) -> bool {
+    let host = match address.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => host,
+        _ => address,
+    };
+    nika_types::net::is_exact_loopback_literal(host)
+}
+
+/// How task data moves through a seat: on to a third party, or to a model on this machine.
+const fn seat_path(local_models: bool) -> &'static str {
+    if local_models {
+        "task data goes through the seat to a local model"
+    } else {
+        "task data leaves this machine through the seat"
+    }
+}
+
 /// One row per seat the file declares: task data goes through it, under its own terms, which are
 /// unknown unless a dated source states them for a model a task names. The row says the data
 /// leaves this machine, unless every task names a local model; the seat receives it either way.
 /// Then one row per model such a source covers.
-fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
+fn seat_rows(j: &DataJourney) -> Vec<(String, bool)> {
     let mut rows = Vec::new();
     for seat in &j.seats {
         // A dated source may state the terms of some of its models only: the rest stay unknown.
@@ -422,11 +504,7 @@ fn seat_rows(j: &nika_check::DataJourney) -> Vec<(String, bool)> {
             (false, true) => "its terms: below",
             (false, false) => "its terms: unknown, except the models below",
         };
-        let path = if seat.local_models {
-            "task data goes through the seat to a local model"
-        } else {
-            "task data leaves this machine through the seat"
-        };
+        let path = seat_path(seat.local_models);
         rows.push((
             format!(
                 "{} · {} · {path} · {terms}",
@@ -483,16 +561,12 @@ pub(crate) fn journey_rung(out: &mut String, report: &CheckReport, t: Theme) {
     // Each row with whether it is in order: a refused connection is not.
     let mut rows: Vec<(String, bool)> = Vec::new();
     // A call that goes through a seat is the seat's row, never its API provider's terms.
+    // A model a local provider's own cloud runs has its row too: it is not a local call.
     for e in &j.model_endpoints {
-        if e.locus != nika_check::EndpointLocus::Cloud || e.seat.is_some() {
+        if e.locus == EndpointLocus::Local || !e.recognized || e.seat.is_some() {
             continue;
         }
-        let retention = e.retention.as_deref().unwrap_or("unknown");
-        let trains = e.trains.as_deref().unwrap_or("unknown");
-        let row = format!(
-            "cloud endpoint {} · task data leaves this machine · retention {retention} · training {trains}",
-            e.provider
-        );
+        let row = journey_words(e, None);
         if !rows.iter().any(|(known, _)| *known == row) {
             rows.push((row, true));
         }
@@ -629,7 +703,7 @@ impl Sent {
 /// Every `(secret, destination, what)` the JOURNEY rung names: each
 /// external destination of a secret, and the model route of each task whose
 /// `model:` it reaches, in name order within the secret.
-fn named_flows(j: &nika_check::DataJourney) -> Vec<(&str, String, Sent)> {
+fn named_flows(j: &DataJourney) -> Vec<(&str, String, Sent)> {
     let mut flows = Vec::new();
     for s in &j.secrets_used {
         let mut rows: Vec<(String, Sent)> = (s.flows_to.iter())

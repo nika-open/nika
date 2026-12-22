@@ -7,26 +7,37 @@
 //! Presence law: an ABSENT optional field is fine; a PRESENT null is
 //! refused unless the field's type admits null (absence ≠ null).
 //! String newtypes check the FAMILY only (formats are the static
-//! contract); refined-string patterns are static-only here (no regex
-//! engine dependency — both evaluators agree on the honest gap).
+//! contract). A refined string's `pattern` is judged on the value by the
+//! matcher the caller hands in: this crate carries no
+//! regex engine, and no caller can judge a value without naming one.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 
 use serde_json::Value;
 
-use super::{NikaType, Primitive};
+use super::{NikaType, Primitive, StrBounds};
 
-/// `value ∈ T` — the run-time half of the contract.
+/// `value ∈ T` — the run-time half of the contract. `matches` answers for a
+/// declared pattern: `(pattern, text)`, in the dialect of spec 09 (an
+/// unanchored search, in linear time), and `false` for a pattern it cannot
+/// read, so nothing fits an unread contract.
 #[must_use]
-pub fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> bool {
+pub fn fits(
+    value: &Value,
+    t: &NikaType,
+    named: &BTreeMap<String, NikaType>,
+    matches: &dyn Fn(&str, &str) -> bool,
+) -> bool {
     use NikaType as T;
     match t {
-        T::Ref(n) => named.get(n).is_some_and(|rt| fits(value, rt, named)),
+        T::Ref(n) => named
+            .get(n)
+            .is_some_and(|rt| fits(value, rt, named, matches)),
         T::Unknown => true,
         T::Never => false,
         T::Prim(Primitive::Null) => value.is_null(),
-        T::Union(ms) => ms.iter().any(|m| fits(value, m, named)),
+        T::Union(ms) => ms.iter().any(|m| fits(value, m, named, matches)),
         T::Prim(Primitive::Bool) => value.is_boolean(),
         T::Prim(Primitive::Integer) => is_integerish(value),
         T::Prim(Primitive::Number) => value.is_number(),
@@ -44,16 +55,14 @@ pub fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> 
             .as_f64()
             .is_some_and(|n| b.min.is_none_or(|m| n >= m) && b.max.is_none_or(|m| n <= m)),
         T::RefinedStr(b) => value.as_str().is_some_and(|s| {
-            let len = s.chars().count() as u64;
-            b.min_len.is_none_or(|m| len >= m) && b.max_len.is_none_or(|m| len <= m)
-            // pattern: static-only (the honest gap · both evaluators)
+            within_length(s, b) && b.pattern.as_deref().is_none_or(|p| matches(p, s))
         }),
         T::Array(inner) => value
             .as_array()
-            .is_some_and(|xs| xs.iter().all(|v| fits(v, inner, named))),
+            .is_some_and(|xs| xs.iter().all(|v| fits(v, inner, named, matches))),
         T::Map(inner) => value
             .as_object()
-            .is_some_and(|m| m.values().all(|v| fits(v, inner, named))),
+            .is_some_and(|m| m.values().all(|v| fits(v, inner, named, matches))),
         T::Object { fields, additional } => {
             let Some(obj) = value.as_object() else {
                 return false;
@@ -61,7 +70,7 @@ pub fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> 
             for (k, f) in fields {
                 match obj.get(k) {
                     Some(v) => {
-                        if !fits(v, &f.ty, named) {
+                        if !fits(v, &f.ty, named, matches) {
                             return false;
                         }
                     }
@@ -75,6 +84,12 @@ pub fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> 
             true
         }
     }
+}
+
+/// Whether `text` holds as many characters as `b` allows.
+pub(super) fn within_length(text: &str, b: &StrBounds) -> bool {
+    let len = text.chars().count() as u64;
+    b.min_len.is_none_or(|m| len >= m) && b.max_len.is_none_or(|m| len <= m)
 }
 
 /// An integer value — a JSON int, or a float with zero fractional part
@@ -93,11 +108,16 @@ pub(super) fn is_integerish(value: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Field, NumBounds, StrBounds};
+    use super::super::{Field, NumBounds};
     use super::*;
     use alloc::borrow::ToOwned;
     use alloc::vec;
     use serde_json::json;
+
+    /// The judgement of a type that declares no pattern: a matcher asked here refuses.
+    fn fits(value: &Value, t: &NikaType, named: &BTreeMap<String, NikaType>) -> bool {
+        super::fits(value, t, named, &|_, _| false)
+    }
 
     fn env() -> BTreeMap<String, NikaType> {
         BTreeMap::new()
@@ -237,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refined_string_is_bounded_in_chars_and_never_by_its_pattern() {
+    fn a_refined_string_is_bounded_in_chars() {
         let n = env();
         let t = NikaType::RefinedStr(StrBounds::new(None, Some(2), Some(4)));
         assert!(fits(&json!("ab"), &t, &n), "min_len is inclusive");
@@ -248,8 +268,32 @@ mod tests {
         assert!(!fits(&json!(12), &t, &n), "a number is not a string");
         assert!(fits(&json!("éé"), &t, &n));
         assert!(!fits(&json!("é"), &t, &n));
-        let digits = NikaType::RefinedStr(StrBounds::new(Some("^[0-9]+$".to_owned()), None, None));
-        assert!(fits(&json!("not digits"), &digits, &n));
+    }
+
+    /// A declared pattern is the matcher's to judge, on the text itself and beside the length,
+    /// wherever the string stands in the value. A matcher that finds nothing refuses.
+    #[test]
+    fn a_refined_string_fits_where_its_pattern_matches() {
+        let n = env();
+        let starts = |pattern: &str, text: &str| text.starts_with(pattern);
+        let ab = NikaType::RefinedStr(StrBounds::new(Some("ab".to_owned()), None, Some(3)));
+        let held = |value: &Value, t: &NikaType| super::fits(value, t, &n, &starts);
+        assert!(held(&json!("abc"), &ab));
+        assert!(!held(&json!("bcd"), &ab), "the pattern refuses it");
+        assert!(!held(&json!("abcd"), &ab), "the length still refuses it");
+        assert!(!held(&json!(12), &ab), "a number is not a string");
+        let list = NikaType::Array(alloc::boxed::Box::new(ab.clone()));
+        assert!(held(&json!(["ab", "abc"]), &list));
+        assert!(!held(&json!(["ab", "bc"]), &list));
+        let map = NikaType::Map(alloc::boxed::Box::new(ab.clone()));
+        assert!(!held(&json!({ "k": "bc" }), &map));
+        let card = obj(&[("code", ab.clone(), true)], false);
+        assert!(held(&json!({}), &card), "an absent optional field is fine");
+        assert!(!held(&json!({ "code": "bc" }), &card));
+        let or_null = NikaType::union_of(vec![ab, NikaType::Prim(Primitive::Null)]);
+        assert!(held(&json!(null), &or_null) && !held(&json!("bc"), &or_null));
+        assert!(!super::fits(&json!("ab"), &list, &n, &|_, _| true));
+        assert!(!super::fits(&json!(["ab"]), &list, &n, &|_, _| false));
     }
 
     #[test]

@@ -610,7 +610,12 @@ async fn an_outbound_effect_repeated_per_item_of_a_read_source_is_asked_never_se
         "For each row",
     );
     // The judged answer round (R4 A11): this test reads the emitted send.
-    let out = judged(ALERTS_FOLD, &folded, &[RULE_CRITICAL]).await;
+    let out = judged(
+        ALERTS_FOLD,
+        &folded,
+        &[RULE_CRITICAL, ("effect.send.approval", "\"automatic\"")],
+    )
+    .await;
     assert_eq!(out.status, CompileStatus::Ready, "{out:#?}");
     let doc = document(&out);
     assert!(doc.get("inputs").is_none(), "{doc:#}");

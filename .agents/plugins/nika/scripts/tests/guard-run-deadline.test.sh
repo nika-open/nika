@@ -252,6 +252,77 @@ check "no temporary folder: refused, the judge is never called" "$ok" "rc=$rc st
 case "$err" in *"(No such file or directory)"*) ok=yes ;; *) ok=no ;; esac
 check "no temporary folder: the refusal says why it could not be made" "$ok" "stderr=$err"
 
+# There, a command that names nika nowhere still goes through, with the
+# no-opinion answer and without the judge (one that denies everything stands
+# in for it): on a full volume, `df` and `rm` are what frees it. The folder
+# is a real one nothing can be made in; root can write in any, so root's case
+# takes a missing one.
+mkdir -p "$root/readonly" "$root/never"
+chmod 555 "$root/readonly"
+[ ! -w "$root/readonly" ] || rmdir "$root/readonly"
+printf '%s\n' '#!/bin/sh' '/bin/cat >/dev/null' "printf '{\"permission\":\"deny\"}\\n'" 'exit 2' >"$root/never/nika"
+chmod +x "$root/never/nika"
+n=0
+while IFS= read -r payload; do
+  n=$((n + 1))
+  shim "unnamed$n" "$root/never" "$payload" "$root/readonly"
+  rc="$(cat "$root/unnamed$n.rc")"
+  [ "$rc" = 0 ] && [ "$(cat "$root/unnamed$n.out")" = '{}' ] && [ ! -s "$root/unnamed$n.err" ] && ok=yes || ok=no
+  check "no temporary folder, no nika named: $payload" "$ok" "rc=$rc stdout=$(cat "$root/unnamed$n.out") stderr=$(cat "$root/unnamed$n.err")"
+done <<'EOF'
+{"command":"df -h","cwd":"/tmp"}
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf \"$HOME/x\" 'a b'\nls -l"},"cwd":"/tmp"}
+{ "tool_input" : { "command" : "cd /tmp \u0026\u0026 du -sh * | sort -h" } }
+{"command":"npm run build && echo \"$HOME\" running","cwd":"/tmp"}
+EOF
+n=0
+while IFS= read -r payload; do
+  n=$((n + 1))
+  shim "named$n" "$root/fast" "$payload" "$root/readonly"
+  rc="$(cat "$root/named$n.rc")"
+  err="$(cat "$root/named$n.err")"
+  [ "$rc" = 2 ] && [ ! -s "$root/named$n.out" ] && [ "${err#"$want"}" != "$err" ] && ok=yes || ok=no
+  check "no temporary folder, nika named or not readable: $payload" "$ok" "rc=$rc stdout=$(cat "$root/named$n.out") stderr=$err"
+done <<'EOF'
+{"command":"nika run x","cwd":"/tmp"}
+{"command":"/opt/x/NIKA run x","cwd":"/tmp"}
+{"command":"n\\ika run x","cwd":"/tmp"}
+{"command":"ni\"k\"a run x","cwd":"/tmp"}
+{"command":"ni'k'a run x","cwd":"/tmp"}
+{"command":"ni$'k'a run x","cwd":"/tmp"}
+{"command":"ni\\\nka run x","cwd":"/tmp"}
+{"command":"ni\u006ba run x","cwd":"/tmp"}
+{"command":"ni\u0022k\u0022a run x","cwd":"/tmp"}
+{"command":"X=a; cat <<E | sh\nnika run x\nE","cwd":"/tmp"}
+{"command":"\"$BIN\" run \"$f\"","cwd":"/tmp"}
+{"command":"$(command -v x) run","cwd":"/tmp"}
+{"command":"ls","cwd":"/home/me/nika"}
+{"command":"ls","cwd":"/tmp"
+{"cwd":"/tmp"}
+not json
+
+EOF
+# A payload past the bound is not read to its end, so it is refused, and so
+# is one whose sender never closes it: neither holds the hook up.
+long="$(head -c 300000 /dev/zero | tr '\0' 'x')"
+shim long "$root/fast" "{\"command\":\"echo $long\"}" "$root/readonly"
+rc="$(cat "$root/long.rc")"
+[ "$rc" = 2 ] && [ ! -s "$root/long.out" ] && ok=yes || ok=no
+check "no temporary folder: a payload past the bound is refused" "$ok" "rc=$rc stdout=$(cat "$root/long.out")"
+mkfifo "$root/open.in"
+sleep 20 >"$root/open.in" &
+holder=$!
+start="$(date +%s)"
+open_rc=0
+env -i PATH="$root/fast:/usr/bin:/bin" HOME="$root/home" XDG_STATE_HOME="$root/state" \
+  TMPDIR="$root/readonly" /bin/bash "$SHIM" <"$root/open.in" >"$root/open.out" 2>"$root/open.err" || open_rc=$?
+took=$(($(date +%s) - start))
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+[ "$open_rc" = 2 ] && [ ! -s "$root/open.out" ] && [ "$took" -lt 12 ] && ok=yes || ok=no
+check "no temporary folder: a payload that never ends is refused in time" "$ok" "rc=$open_rc took ${took}s stdout=$(cat "$root/open.out") stderr=$(cat "$root/open.err")"
+[ ! -d "$root/readonly" ] || chmod 755 "$root/readonly"
+
 # A relative TMPDIR names a folder of the one the hook runs in, the open
 # project: the hook keeps the judge's answer under /tmp instead. The judge
 # looks for the hook's folder in the project while it runs.

@@ -629,6 +629,7 @@ mod tests {
         for (provider, model, as_of) in [
             ("deepseek", "deepseek-v4-pro", "2026-10-12"),
             ("claude", "claude-opus-5-5", "2026-10-12"),
+            ("claude", "claude-opus-5-6", "2026-12-22"),
             ("openai", "gpt-6-sol", "2026-10-16"),
         ] {
             let facts = model_facts(provider, model).expect(model);

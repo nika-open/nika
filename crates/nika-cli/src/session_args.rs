@@ -23,8 +23,28 @@ pub(crate) struct SessionArgs {
     intelligence: Option<String>,
 }
 
-/// `nika session --help`'s exit codes (the `help_card::RUN_EXITS` form).
-pub(crate) const SESSION_EXITS: &str = "exit codes · 0 the Session's log closed · 2 the command line is not the door's: `nika session --json [--intelligence <WORDS>]`, display flags aside · 3 the Session could not open (one `refused` frame on stdout says why) or stdio failed";
+/// What `nika session --help` says after its flags: the commands the door reads, each op with the
+/// fields it takes (`nika_session_host::Command::parse` is their one reader), then the exit codes
+/// (the `help_card::RUN_EXITS` form).
+pub(crate) const SESSION_LINES: &str = r#"commands · one JSON object per line on stdin, for example:
+  {"contract":"nika/session-host@1","op":"submit","command":"c1","snapshot":"snp_…","line":"run it"}
+
+each states `contract`, `op` and exactly the fields of its op:
+  submit      command, snapshot, line            one line, as a person types it
+  answer      command, snapshot, question, line  the answer to that question alone
+  delegate    command, snapshot, question        that question left to Nika
+  stop        command                            stop the turn or the run under way
+  steer       command, line                      a line for the turn under way
+  follow_up   command, line                      a line for when that turn would end
+  snapshot                                       the current snapshot
+  details                                        the details card
+  close                                          end the Session
+
+  `command` is an identity of yours, new for each command: up to 128 of A-Z a-z 0-9 . _ : -
+  `snapshot` is `snapshot.snapshot` of the newest `opened` or `result` frame on stdout
+  `question` is the identity of a question that snapshot shows
+
+exit codes · 0 the Session's log closed · 2 the command line is not the door's: `nika session --json [--intelligence <WORDS>]`, display flags aside · 3 the Session could not open (one `refused` frame on stdout says why) or stdio failed"#;
 
 /// A `session` line clap reads that the native machine door did not take (a trailing `--`):
 /// the door opens in [`front_door`](crate::front_door) on its exact line only, so this names

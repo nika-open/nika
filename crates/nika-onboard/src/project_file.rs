@@ -104,9 +104,16 @@ pub enum TraceIgnore {
     Covered,
 }
 
-/// The entries a protecting `.gitignore` holds: the traces, the `nika serve`
-/// token and its job state.
-pub const TRACE_IGNORE_ENTRIES: [&str; 3] = [".nika/traces/", ".nika/serve.token", ".nika/serve/"];
+/// The entries a protecting `.gitignore` holds: the traces, what a failed run
+/// wrote and the copies of the files a run changed, the `nika serve` token and
+/// its job state.
+pub const TRACE_IGNORE_ENTRIES: [&str; 5] = [
+    ".nika/traces/",
+    ".nika/quarantine/",
+    ".nika/originals/",
+    ".nika/serve.token",
+    ".nika/serve/",
+];
 
 /// Protect local run traces beside an explicitly materialized workflow.
 /// Uses the same adds-only ignore policy as project bootstrap. The traces

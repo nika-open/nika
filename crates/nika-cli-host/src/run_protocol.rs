@@ -16,7 +16,12 @@ use std::collections::BTreeMap;
 /// consumer needs to deliver an answer (`--answer <task>=<value>` at
 /// resume · or a serve webhook later). The F-P4 approval ticket rides
 /// additively (NEP-0013): the machine consumer sees EXACTLY what an
-/// answer would sign — shown-hash · digest · nonce · mint · TTL.
+/// answer would sign — shown-hash · digest · nonce · mint · TTL · the values
+/// it releases by name and digest, and the ones it does not cover
+/// (`released`, absent on a ticket that names none). `asked_again` says why a
+/// question already answered is put once more, and `workflow_changed` that
+/// the file is not the one the resumed run paused on; both are absent
+/// otherwise.
 /// `resume_carry` (issue 772 · additive) is the run's own `--var`/
 /// `--model` tail, shell-quoted verbatim — the taught line's carry, so
 /// a machine consumer reconstructing the resume command drops nothing
@@ -25,25 +30,36 @@ use std::collections::BTreeMap;
 #[must_use]
 pub fn paused_envelope_line(pause: &WorkflowPause, carry: &str) -> String {
     let approval = pause.approval.as_ref().map(|t| {
-        serde_json::json!({
+        let mut ticket = serde_json::json!({
             "digest": t.digest(),
             "shown_hash": t.content_hash,
             "run_nonce": t.run_nonce,
             "minted_at_ms": t.minted_at_ms,
-            "ttl_seconds": t.ttl_seconds,
-        })
-    });
-    serde_json::json!({
-        "paused": {
-            "task": pause.task,
-            "mode": pause.mode,
-            "message": pause.message,
-            "choices": pause.choices,
-            "approval": approval,
-            "resume_carry": carry,
+        });
+        // An ask of an agent has no window.
+        if t.ttl_seconds > 0 {
+            ticket["ttl_seconds"] = t.ttl_seconds.into();
         }
-    })
-    .to_string()
+        if let Some(released) = &t.released {
+            ticket["released"] = released.value();
+        }
+        ticket
+    });
+    let mut paused = serde_json::json!({
+        "task": pause.task,
+        "mode": pause.mode,
+        "message": pause.message,
+        "choices": pause.choices,
+        "approval": approval,
+        "resume_carry": carry,
+    });
+    if let Some(why) = &pause.asked_again {
+        paused["asked_again"] = why.as_str().into();
+    }
+    if pause.workflow_changed {
+        paused["workflow_changed"] = true.into();
+    }
+    serde_json::json!({ "paused": paused }).to_string()
 }
 
 /// The stderr resume teaching a PAUSED machine run prints beside its

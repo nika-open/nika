@@ -33,7 +33,9 @@ fn facts(m: &ProviderModelEntry) -> Facts<'_> {
 /// A row's facts are whole and sourced: `limits_source` and `as_of` arrive
 /// together, every source is `https://`, every date `YYYY-MM-DD`, and a
 /// lifecycle successor is another wire of the same provider. Two rows that
-/// name one wire carry the same facts.
+/// name one wire carry the same facts. A retired model is never the default
+/// or the cheap model, and neither its successor nor the wire that answers
+/// its name is retired itself.
 pub(crate) fn validate(p: &ProviderEntry, ctx: &str) -> Result<(), CodegenError> {
     let wires: Vec<&str> = p.models.iter().map(|m| m.model.as_str()).collect();
     let mut seen: HashMap<&str, Facts<'_>> = HashMap::new();
@@ -70,6 +72,7 @@ pub(crate) fn validate(p: &ProviderEntry, ctx: &str) -> Result<(), CodegenError>
                     life.successor
                 )));
             }
+            retired_law(p, m, life).map_err(refuse)?;
         }
         let these = facts(m);
         match seen.get(m.model.as_str()) {
@@ -86,6 +89,43 @@ pub(crate) fn validate(p: &ProviderEntry, ctx: &str) -> Result<(), CodegenError>
         }
     }
     Ok(())
+}
+
+/// What a retired row must keep true: the provider's default and cheap models are ones it still
+/// serves, and so are the models its words name, the successor to write and the wire that answers
+/// in its place. A row that is not retired is answered by itself.
+fn retired_law(
+    p: &ProviderEntry,
+    m: &ProviderModelEntry,
+    life: &LifecycleEntry,
+) -> Result<(), String> {
+    if !life.retired {
+        return match &life.redirects_to {
+            Some(_) => Err("redirects_to answers for a model that is not retired".into()),
+            None => Ok(()),
+        };
+    }
+    if p.default_model == m.model || p.cheap_model == m.model {
+        return Err("default_model or cheap_model names a retired model".into());
+    }
+    let named = [
+        ("successor", Some(&life.successor)),
+        ("redirects_to", life.redirects_to.as_ref()),
+    ];
+    for (field, wire) in named {
+        let Some(wire) = wire else { continue };
+        let Some(row) = p.models.iter().find(|other| other.model == *wire) else {
+            return Err(format!("{field} {wire:?} names no model of this provider"));
+        };
+        if is_retired(row) {
+            return Err(format!("{field} {wire:?} is retired too"));
+        }
+    }
+    Ok(())
+}
+
+fn is_retired(m: &ProviderModelEntry) -> bool {
+    m.lifecycle.as_ref().is_some_and(|life| life.retired)
 }
 
 impl Facts<'_> {
@@ -115,11 +155,17 @@ pub(crate) fn emit(out: &mut String, providers: &[ProviderEntry]) {
                 |life| {
                     format!(
                         "Some(crate::types::ModelLifecycle {{ retires_not_before: {}, \
-                         successor: {}, source: {}, as_of: {} }})",
+                         successor: {}, source: {}, as_of: {}, retired: {}, \
+                         redirects_to: {} }})",
                         rstr(&life.retires_not_before),
                         rstr(&life.successor),
                         rstr(&life.source),
                         rstr(&life.as_of),
+                        life.retired,
+                        (life.redirects_to.as_deref()).map_or_else(
+                            || "None".to_owned(),
+                            |wire| format!("Some({})", rstr(wire))
+                        ),
                     )
                 },
             );

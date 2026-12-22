@@ -1069,13 +1069,16 @@ mod claude_calls {
     }
 
     /// Each call is priced from the usage Anthropic reported, on Claude Haiku 4.5 (the live
-    /// case, $1 and $5 per million) and Claude Sonnet 5.5 (its comment, $2 and $10 per
-    /// million): the run total is the three calls, and no call stays unknown.
+    /// case, $1 and $5 per million), Claude Sonnet 5.5 (its comment, $2 and $10 per million),
+    /// Claude Sonnet 5.6 ($2 and $10) and Claude Opus 5.6 ($4 and $20): the run total is the
+    /// three calls, and no call stays unknown. No control the Claude 5 models refuse is sent.
     #[tokio::test]
     async fn a_claude_fan_out_is_priced_from_the_usage_anthropic_reported() {
         for (model, rates) in [
             ("claude-haiku-4-5-20251001", (1_000, 5_000)),
             ("claude-sonnet-5-5", (2_000, 10_000)),
+            ("claude-sonnet-5-6", (2_000, 10_000)),
+            ("claude-opus-5-6", (4_000, 20_000)),
         ] {
             let (outcome, sink, wire) = run(model, 412, None).await;
             assert!(outcome.ok, "{model}: {outcome:?}");
@@ -1088,6 +1091,9 @@ mod claude_calls {
                     body["output_config"]["format"]["type"], "json_schema",
                     "{model}: the schema rides as native structured output"
                 );
+                for control in ["temperature", "top_p", "top_k", "thinking", "tool_choice"] {
+                    assert!(body.get(control).is_none(), "{model} {control}: {body}");
+                }
             }
             assert_eq!(
                 (outcome.priced_calls, outcome.unpriced_calls),

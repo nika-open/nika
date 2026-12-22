@@ -1084,6 +1084,275 @@ fn sdk_snapshot_admits_the_explicit_compat_endpoint_without_dialing_it() {
     assert!(!rig.root.join("work/.nika/traces").exists());
 }
 
+/// A signed-in Claude Code whose first typed call stops at its turn limit, as the measured one
+/// does (2.1.354: exit 1, `error_max_turns`), and whose next call answers.
+const FAKE_CLAUDE: &str = r#"#!/bin/sh
+case "${1-}" in
+--version) printf '%s\n' '2.1.354 (Claude Code)'; exit 0;;
+auth) exit 0;;
+esac
+cat >/dev/null
+printf '%s\n' invoked >> "$HOME/seat-invocations"
+if [ "$(wc -l < "$HOME/seat-invocations")" -lt 2 ]; then
+    printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":8,"terminal_reason":"max_turns","errors":["Reached maximum number of turns (7)"],"permission_denials":[],"usage":{"input_tokens":2,"output_tokens":2104},"modelUsage":{}}'
+    exit 1
+fi
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"label":"ok"},"num_turns":2,"permission_denials":[],"usage":{"input_tokens":2,"output_tokens":53},"modelUsage":{"claude-sonnet-5-5":{}}}'
+"#;
+
+fn install_claude(rig: &Rig) {
+    for bin in ["claude", "claude-agent-acp"] {
+        let path = rig.root.join("bin").join(bin);
+        std::fs::write(&path, FAKE_CLAUDE).expect("fake seat");
+        let mut perm = std::fs::metadata(&path).expect("meta").permissions();
+        perm.set_mode(0o755);
+        std::fs::set_permissions(&path, perm).expect("chmod");
+    }
+}
+
+/// #2576 · a typed answer that does not fit in the turns of its call is replayed by the task's
+/// `retry:` (the card said « 0 retries »); without one the task fails, the message names the
+/// typed answer, and no surface calls the seat refused.
+#[test]
+fn a_typed_answer_out_of_turns_is_retried_on_its_seat() {
+    let run = |name: &str, retry: &str| {
+        let rig = Rig::new(name, false);
+        install_claude(&rig);
+        let source = format!(
+            "nika: typed\nmodel: anthropic/claude-sonnet-5-5\ntasks:\n  label:\n{retry}    infer:\n      \
+             prompt: label this\n      schema: {{ type: object, required: [label], properties: {{ \
+             label: {{ type: string }} }} }}\noutputs:\n  label: ${{{{ tasks.label.output.label }}}}\n"
+        );
+        std::fs::write(rig.root.join("work").join("typed.nika"), source).expect("workflow");
+        let out = rig.nika(
+            &["run", "typed.nika", "--access", "claude-code", "--json"],
+            false,
+        );
+        let calls = std::fs::read_to_string(rig.root.join("home").join("seat-invocations"))
+            .unwrap_or_default();
+        (
+            out.status.code(),
+            calls.lines().count(),
+            format!("{}\n{}", text(&out.stdout), text(&out.stderr)),
+        )
+    };
+    let (code, calls, said) = run(
+        "typed-retried",
+        "    retry: { max_attempts: 3, backoff_ms: 1, jitter: false }\n",
+    );
+    assert_eq!((code, calls), (Some(0), 2), "{said}");
+    let (code, calls, said) = run("typed-once", "");
+    assert_eq!((code, calls), (Some(1), 1), "{said}");
+    assert!(
+        said.contains("the typed answer did not fit in the 7 turns"),
+        "{said}"
+    );
+    assert!(!said.contains("\"key\":\"access_refused\""), "{said}");
+}
+
+/// The ACP adapter `name` at `version`: it answers `initialize` and nothing else, and leaves a
+/// mark for any other call.
+fn fake_acp(name: &str, version: &str) -> String {
+    format!(
+        r#"#!/bin/sh
+IFS= read -r asked
+case "$asked" in
+*'"initialize"'*) ;;
+*) printf '%s\n' invoked >> "$HOME/seat-invocations"; exit 1;;
+esac
+printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"@agentclientprotocol/{name}","version":"{version}"}}}}}}'
+IFS= read -r _next && printf '%s\n' invoked >> "$HOME/seat-invocations"
+"#
+    )
+}
+
+const WRITE_ACP: &str = "write `access: { via: codex, protocol: acp }`";
+
+/// The adapters of Codex and whether an `infer:` over ACP is admitted on them: the exact releases
+/// of the measured profile, never their neighbours of the same minor.
+const CODEX_ACP: [(&str, bool); 6] = [
+    ("2.16.1", true),
+    ("1.13.1", true),
+    ("2.16.0", false),
+    ("2.16.2", false),
+    ("2.16.2-preview.3", false),
+    ("1.13.0", false),
+];
+
+/// A Codex whose release is not measured is refused before its prompt. The refusal names the same
+/// seat over ACP only on a machine that route admits; anywhere else its words are the refusal's
+/// own. Nothing is switched: the adapter was asked who it is, and no program was sent a prompt.
+#[test]
+fn an_unmeasured_codex_names_its_acp_route_only_where_it_is_admitted() {
+    let run = |name: &str, adapter: Option<&str>| {
+        let rig = Rig::new(&format!("way-out-{name}"), true);
+        let bin = rig.root.join("bin");
+        let unmeasured = FAKE_CODEX.replace("codex-cli 0.160.1", "codex-cli 0.175.0");
+        std::fs::write(bin.join("codex"), unmeasured).expect("an unmeasured codex");
+        match adapter {
+            Some(version) => std::fs::write(bin.join("codex-acp"), fake_acp("codex-acp", version)),
+            None => std::fs::remove_file(bin.join("codex-acp")),
+        }
+        .expect("the adapter");
+        let out = rig.nika(&["run", "lane.nika", "--access", "codex", "--json"], false);
+        let said = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(1), "{name}: {said}");
+        assert!(
+            said.contains("codex-cli 0.175 has no measured"),
+            "{name}: {said}"
+        );
+        assert!(
+            !rig.root.join("home").join("seat-invocations").exists(),
+            "{name}: the seat was asked: {said}"
+        );
+        said
+    };
+    for (version, admitted) in CODEX_ACP {
+        let said = run(version, Some(version));
+        assert_eq!(said.contains(WRITE_ACP), admitted, "{version}: {said}");
+        assert_eq!(said.contains("over ACP"), admitted, "{version}: {said}");
+    }
+    let said = run("none", None);
+    assert!(!said.contains("over ACP"), "{said}");
+}
+
+/// A refusal of what the application answered is not one of its release: the other route is not
+/// named, whatever adapter is installed. A Claude Code older than its measured versions names it.
+#[test]
+fn only_a_refused_release_names_the_other_route() {
+    let denied = r#"cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"","num_turns":1,"permission_denials":[{"tool_name":"Bash","tool_use_id":"t","tool_input":{}}],"usage":{"input_tokens":2,"output_tokens":1},"modelUsage":{}}'
+"#;
+    for (name, version, refusal, named) in [
+        ("denied", "2.1.354", "asked for 1 tool permission(s)", false),
+        ("old", "2.0.9", "spawn-time attestation of `claude`", true),
+    ] {
+        let rig = Rig::new(&format!("claude-{name}"), false);
+        install_claude(&rig);
+        let bin = rig.root.join("bin");
+        let claude = format!(
+            "#!/bin/sh\ncase \"${{1-}}\" in\n--version) echo '{version} (Claude Code)'; exit 0;;\n\
+             auth) exit 0;;\nesac\n{denied}"
+        );
+        std::fs::write(bin.join("claude"), claude).expect("claude");
+        let adapter = fake_acp("claude-agent-acp", "0.118.1");
+        std::fs::write(bin.join("claude-agent-acp"), adapter).expect("the adapter");
+        let source = WORKFLOW.replace("openai/gpt-5.2", "anthropic/claude-sonnet-5-5");
+        std::fs::write(rig.root.join("work").join("claude.nika"), source).expect("workflow");
+        let out = rig.nika(
+            &["run", "claude.nika", "--access", "claude-code", "--json"],
+            false,
+        );
+        let said = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(1), "{name}: {said}");
+        assert!(said.contains(refusal), "{name}: {said}");
+        assert_eq!(
+            said.contains("write `access: { via: claude-code, protocol: acp }`"),
+            named,
+            "{name}: {said}"
+        );
+    }
+}
+
+/// Doctor names the ACP route under the refused direct one by the same rule, on the seat's own
+/// adapter, whatever seats are read before it; and a machine with no `codex` is told to install
+/// it, never sent to a route that needs it too.
+#[test]
+fn doctor_names_the_acp_route_only_where_it_is_admitted() {
+    let doctor = |name: &str, adapter: &str, product: bool| {
+        let rig = Rig::new(&format!("doctor-{name}"), true);
+        let bin = rig.root.join("bin");
+        let unmeasured = FAKE_CODEX.replace("codex-cli 0.160.1", "codex-cli 0.175.0");
+        std::fs::write(bin.join("codex"), unmeasured).expect("an unmeasured codex");
+        std::fs::write(bin.join("codex-acp"), fake_acp("codex-acp", adapter)).expect("the adapter");
+        if !product {
+            std::fs::remove_file(bin.join("codex")).expect("no codex");
+        }
+        let out = rig.nika(&["doctor", "--json"], false);
+        format!("{}\n{}", text(&out.stdout), text(&out.stderr))
+    };
+    for (version, admitted) in CODEX_ACP {
+        let said = doctor(version, version, true);
+        assert!(
+            said.contains("refused: codex-cli 0.175 has no measured"),
+            "{version}: {said}"
+        );
+        assert_eq!(said.contains(WRITE_ACP), admitted, "{version}: {said}");
+        assert_eq!(
+            said.contains(
+                "give `infer:` tasks another access, or install a codex-cli minor the refusal \
+                 names as measured"
+            ),
+            !admitted,
+            "{version}: {said}"
+        );
+    }
+    let said = doctor("no-product", "2.16.1", false);
+    assert!(!said.contains(WRITE_ACP), "{said}");
+    assert!(
+        said.contains(
+            "no `codex` on PATH: the ACP speaker is another program, and `infer:` does not ride it"
+        ) && said.contains(
+            "install Codex itself for `infer:` on this seat, or give those tasks another access"
+        ),
+        "{said}"
+    );
+}
+
+/// #2577 · a Claude model pinned on Codex: the check read `run ready ✔`. It is not ready there,
+/// and names the application that serves it when this machine has it. The way out it gives, a
+/// model Codex serves, is ready and runs; the pinned run itself is not refused by the check's
+/// verdict.
+#[test]
+fn a_model_of_another_vendor_is_not_ready_on_codex_and_the_remedy_runs() {
+    let rig = Rig::new("foreign-model", true);
+    let source = WORKFLOW.replace("openai/gpt-5.2", "anthropic/claude-sonnet-5-5");
+    std::fs::write(rig.root.join("work").join("foreign.nika"), source).expect("workflow");
+    let readiness = |seat: &str, model: &[&str]| {
+        let mut args = vec!["check", "foreign.nika", "--json", "--access", seat];
+        args.extend(model);
+        let out = rig.nika(&args, false);
+        let stdout = text(&out.stdout);
+        let verdict: serde_json::Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("{e}: {stdout}\n{}", text(&out.stderr)));
+        (
+            out.status.code(),
+            verdict["verdicts"]["run_ready"].clone(),
+            verdict["verdicts"]["blockers"].to_string(),
+        )
+    };
+    let (code, ready, blockers) = readiness("codex", &[]);
+    assert_eq!(ready, serde_json::json!(false), "{blockers}");
+    assert_eq!(code, Some(0), "the file itself is clean");
+    assert!(
+        blockers.contains("this `model:` has no effect")
+            && blockers.contains("`model: openai/<name>`")
+            && !blockers.contains("claude-code"),
+        "{blockers}"
+    );
+    let (_, ready, blockers) = readiness("codex", &["--model", "mistral/mistral-large-latest"]);
+    assert_eq!(ready, serde_json::json!(false), "{blockers}");
+    let (_, ready, blockers) = readiness("codex", &["--model", "openai/gpt-5.2"]);
+    assert_eq!(ready, serde_json::json!(true), "{blockers}");
+    for model in [&["--model", "openai/gpt-5.2"][..], &[]] {
+        let mut args = vec!["run", "foreign.nika", "--access", "codex"];
+        args.extend(model);
+        let out = rig.nika(&args, false);
+        let said = format!("{}\n{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{model:?}: {said}");
+        assert!(said.contains("seated-answer"), "{model:?}: {said}");
+    }
+    install_claude(&rig);
+    let (_, ready, blockers) = readiness("codex", &[]);
+    assert_eq!(ready, serde_json::json!(false), "{blockers}");
+    assert!(
+        blockers.contains("`claude-code` does (`--access claude-code`"),
+        "{blockers}"
+    );
+    let (_, ready, blockers) = readiness("claude-code", &[]);
+    assert_eq!(ready, serde_json::json!(true), "{blockers}");
+}
+
 /// A seat that needs no account (`opencode`) whose own model the task names. Its product answers
 /// `--version`; its ACP speaker leaves at once, so a run that starts fails its task, recorded.
 const FAKE_OPENCODE: &str = r#"#!/bin/sh
@@ -1157,6 +1426,68 @@ fn a_seat_model_on_its_seat_runs_and_never_exits_zero_on_the_check_report() {
     );
 }
 
+/// #2551 · the preview judges a seat's own model on the rows its plan was resolved on. It read the
+/// API rows alone, so it refused, exit 2, a run that starts. It prints the plan, on both faces,
+/// for the pinned seat and for the declared one, and still starts no seat and writes no trace.
+#[test]
+fn a_dry_run_judges_a_seat_model_on_the_route_the_run_would_take() {
+    for (name, source, extra, model) in [
+        (
+            "seat-dry-pin",
+            SEAT_MODEL,
+            &["--access", "opencode"][..],
+            "opencode/big-pickle",
+        ),
+        (
+            "seat-dry-declared",
+            DECLARED_SEAT_MODEL,
+            &[][..],
+            "opencode/deepseek-v4.1-flash-free",
+        ),
+    ] {
+        let rig = Rig::new(name, false);
+        let fake = rig.root.join("bin").join("opencode");
+        std::fs::write(&fake, FAKE_OPENCODE).expect("fake seat");
+        let mut perm = std::fs::metadata(&fake).expect("meta").permissions();
+        perm.set_mode(0o755);
+        std::fs::set_permissions(&fake, perm).expect("chmod");
+        std::fs::write(rig.root.join("work").join("seat.nika"), source).expect("workflow");
+        let mut args = vec!["run", "seat.nika", "--dry-run"];
+        args.extend_from_slice(extra);
+        let human = rig.nika(&args, false);
+        let stdout = text(&human.stdout);
+        let stderr = text(&human.stderr);
+        assert_eq!(
+            human.status.code(),
+            Some(0),
+            "{name}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(
+            stdout.contains(&format!("access: {model} → opencode (harness")),
+            "{name}: the lane the run takes\n{stdout}"
+        );
+        args.push("--json");
+        let machine = rig.nika(&args, false);
+        assert_eq!(
+            machine.status.code(),
+            Some(0),
+            "{name}: {}",
+            text(&machine.stderr)
+        );
+        let plan: serde_json::Value = serde_json::from_slice(&machine.stdout).expect("plan JSON");
+        assert_eq!(plan["access"]["plans"][0]["model"], model, "{name}");
+        assert_eq!(plan["access"]["plans"][0]["chosen"], "harness", "{name}");
+        assert!(
+            !rig.root.join("home").join("seat-invocations").exists(),
+            "{name}: a preview starts no seat"
+        );
+        assert!(
+            !rig.root.join("work").join(".nika").join("traces").exists(),
+            "{name}: a preview records nothing"
+        );
+    }
+}
+
 /// #2371 · the negative half: the same seat-only model with its seat absent, or present on PATH
 /// while `NIKA_HARNESS_HOSTS=off` keeps every host program absent. The run and its dry run exit
 /// non-zero, start nothing and write no trace.
@@ -1204,6 +1535,77 @@ fn a_seat_model_without_its_seat_starts_nothing_and_records_nothing() {
                 "{name} {args:?} starts no seat"
             );
         }
+    }
+}
+
+/// A rig whose `codex` answers `version` and is signed in, holding one `infer:` task on that seat
+/// with `access` as its declared route.
+fn versioned_rig(name: &str, version: &str, access: &str, body: &str) -> Rig {
+    let rig = Rig::new(name, true);
+    let codex = rig.root.join("bin").join("codex");
+    let answered = FAKE_CODEX.replace("codex-cli 0.160.1", &format!("codex-cli {version}"));
+    assert_ne!(answered, FAKE_CODEX, "the rig changes the version");
+    std::fs::write(&codex, answered).expect("fake version");
+    let source = format!(
+        "nika: versioned\nmodel: openai/gpt-5.2\nrun:\n  access: {access}\npermits: {{}}\ntasks:\n  \
+         answer:\n    infer: {{ prompt: say ok{body} }}\n"
+    );
+    std::fs::write(rig.root.join("work").join("versioned.nika"), source).expect("workflow");
+    rig
+}
+
+/// #2493 · a `codex` whose version the direct one-shot refuses: check read `run ready ✔` and the
+/// run refused before its prompt. Check now reads the version, is not run ready and names the
+/// declaration that reaches the seat, which carries the check through; a field that session
+/// refuses is named with it. A measured version stays ready, and no prompt is ever sent.
+#[test]
+fn check_reads_the_codex_version_the_direct_one_shot_refuses() {
+    let check = |rig: &Rig| {
+        let out = rig.nika_with(
+            &["check", "versioned.nika", "--json"],
+            false,
+            &[("NIKA_HARNESS_HOSTS", "on")],
+        );
+        let stdout = text(&out.stdout);
+        let verdict: serde_json::Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|e| panic!("{e}: {stdout}\n{}", text(&out.stderr)));
+        assert!(
+            !rig.root.join("home").join("seat-invocations").exists(),
+            "a check sends no prompt"
+        );
+        let layers = &verdict["verdicts"];
+        let blockers = (layers["blockers"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line.as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        (layers["run_ready"].clone(), blockers)
+    };
+
+    let native = "{ via: codex }";
+    let refused = versioned_rig("codex-0999", "0.999.0", native, ", max_tokens: 400");
+    let (ready, blockers) = check(&refused);
+    assert_eq!(ready, serde_json::json!(false), "{blockers:?}");
+    let [line] = blockers.as_slice() else {
+        panic!("one blocker: {blockers:?}");
+    };
+    for words in [
+        "`answer` is an infer: on `codex`'s direct one-shot",
+        "NIKA-INFER-001",
+        "codex-cli 0.999 has no measured",
+        "declare `run.access: { via: codex, protocol: acp }`, without `max_tokens`",
+    ] {
+        assert!(line.contains(words), "{words}: {line}");
+    }
+
+    let acp = "{ via: codex, protocol: acp }";
+    for (name, version, access) in [
+        ("codex-0999-acp", "0.999.0", acp),
+        ("codex-0162", "0.162.1", native),
+    ] {
+        let (ready, blockers) = check(&versioned_rig(name, version, access, ""));
+        assert_eq!(ready, serde_json::json!(true), "{name}: {blockers:?}");
+        assert!(blockers.is_empty(), "{name}: {blockers:?}");
     }
 }
 

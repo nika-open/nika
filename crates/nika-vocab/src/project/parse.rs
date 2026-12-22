@@ -60,6 +60,16 @@ pub fn parse(text: &str) -> Result<Project, ProjectError> {
     if text.trim().is_empty() {
         return Ok(Project::default());
     }
+    // The source bounds every YAML reader shares, before the loader
+    // allocates and recurses: a refusal names its line.
+    crate::source_bounds::check(text).map_err(|breach| {
+        ProjectError::at(
+            ProjectErrorKind::Grammar,
+            format!("the YAML is not read — {breach}"),
+            "keep the project file shallow: its keys nest a few levels",
+            breach.line(),
+        )
+    })?;
     let options = LoaderOptions::default()
         .error_on_duplicate_keys(true)
         .prevent_coercion(true);

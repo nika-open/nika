@@ -22,6 +22,7 @@ nika-check
 nika-check-analyzer
 nika-check-wasm
 nika-cli
+nika-cli-guard
 nika-cli-host
 nika-cli-host-typesafe
 nika-clock

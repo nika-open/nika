@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nika_schema::raw::RawWorkflow;
+use nika_schema::raw::{ForEachValue, RawWorkflow};
 
 use crate::CheckReport;
 
@@ -17,6 +17,11 @@ use crate::CheckReport;
 /// git-style discovery `nika run` uses, started from the workflow file
 /// so a preview of `prod.nika` sees the file that would govern a
 /// run from that directory (#1050).
+///
+/// A task that fans out says so (#2227): `fan_out.count` is the number of
+/// items when the list is known before the run (written in the file, a
+/// const, or an input `wf` holds the value of), `null` when only the run
+/// can produce it.
 #[must_use]
 pub fn payload(file: &str, wf: &RawWorkflow, report: &CheckReport) -> serde_json::Value {
     let ids: Vec<&str> = wf.tasks.iter().map(|t| t.value.id.value.as_str()).collect();
@@ -33,10 +38,14 @@ pub fn payload(file: &str, wf: &RawWorkflow, report: &CheckReport) -> serde_json
         .tasks
         .iter()
         .map(|task| {
-            serde_json::json!({
+            let mut row = serde_json::json!({
                 "id": task.value.id.value,
                 "verb": task.value.action.verb(),
-            })
+            });
+            if let Some(items) = &task.value.for_each {
+                row["fan_out"] = serde_json::json!({ "count": fan_count(wf, &items.value) });
+            }
+            row
         })
         .collect();
     let mut plan = serde_json::json!({
@@ -61,6 +70,18 @@ pub fn payload(file: &str, wf: &RawWorkflow, report: &CheckReport) -> serde_json
         obj.insert("run_budget".to_owned(), budget);
     }
     plan
+}
+
+/// The items a `for_each` is known to iterate before the run, by the resolver the cost lane
+/// counts with.
+fn fan_count(wf: &RawWorkflow, items: &ForEachValue) -> Option<usize> {
+    let list = match items {
+        ForEachValue::List(items) => Some(items),
+        ForEachValue::Expression(expr) => crate::static_literal_of(wf, expr),
+        // A form this projection does not know is an unknown count.
+        _ => None,
+    };
+    list?.as_array().map(Vec::len)
 }
 
 /// Presence-gated: silence when no project file sets a ceiling.
@@ -157,6 +178,25 @@ mod tests {
             "{p}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2227 · a task that fans out is marked, with its count when the list is known before the
+    /// run and an explicit `null` when only the run can produce it; a plain task keeps its row.
+    #[test]
+    fn a_fan_out_is_marked_with_the_count_known_before_the_run() {
+        let wf = parse(
+            "nika: fans\nconst: { langs: [fr, en] }\ntasks:\n  listed:\n    for_each: { items: [1, 2, 3] }\n    exec: { command: [\"true\"] }\n  named:\n    for_each: { items: \"${{ const.langs }}\" }\n    exec: { command: [\"true\"] }\n  made:\n    with: { rows: \"${{ tasks.listed.output }}\" }\n    for_each: { items: \"${{ with.rows }}\" }\n    exec: { command: [\"true\"] }\n  plain:\n    exec: { command: [\"true\"] }\n",
+        );
+        let plan = payload("fans.nika", &wf, &crate::check(&wf));
+        assert_eq!(
+            plan["tasks"],
+            serde_json::json!([
+                { "id": "listed", "verb": "exec", "fan_out": { "count": 3 } },
+                { "id": "named", "verb": "exec", "fan_out": { "count": 2 } },
+                { "id": "made", "verb": "exec", "fan_out": { "count": null } },
+                { "id": "plain", "verb": "exec" },
+            ])
+        );
     }
 
     #[test]

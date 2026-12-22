@@ -167,8 +167,9 @@ fn a_bare_grant_or_a_missing_root_makes_nothing() -> FixtureResult {
 }
 
 /// A link at the folder a grant names, which the grant rules accept when it
-/// points nowhere, refuses the making; a link above it makes nothing for that
-/// folder and refuses nothing. Nothing is made through either.
+/// points nowhere, refuses the making; a link above it, which they accept in a
+/// grant written whole, makes nothing for that folder and refuses nothing.
+/// Nothing is made through either.
 #[cfg(unix)]
 #[test]
 fn a_link_at_the_folder_is_refused_and_nothing_is_made_through_a_link() -> FixtureResult {
@@ -185,7 +186,8 @@ fn a_link_at_the_folder_is_refused_and_nothing_is_made_through_a_link() -> Fixtu
     let refused = (made_at(&root, &["out/**"])?.refused).expect("a link at the folder");
     assert_eq!(refused.path, root.join("out").display().to_string());
     assert_eq!(refused.found, "a symbolic link");
-    let above = made_at(&root, &["link/out/"])?;
+    let whole = format!("{}/link/out/", root.display());
+    let above = made_at(&root, &[&whole])?;
     assert!(above.refused.is_none(), "{:?}", above.refused);
     assert!(above.made.is_empty(), "{:?}", above.made);
     assert_eq!(

@@ -51,9 +51,10 @@ pub mod broker;
 /// by the size-cap member below the session since 2026-10-06 (ADR-144):
 /// `nika_session_change::{change, consent, outcome, review}`. These paths are kept and name
 /// the very same items (types, functions, constants). Where a workflow's bytes reach
-/// ([`world`]) and the work snapshot every host reads ([`work`]) are typed there too.
+/// ([`world`]) and the work snapshot every host reads ([`work`]) are typed there too, and the
+/// Meaning view ([`meaning`]: what survived of a request) is read there since 2026-12-22.
 #[doc(inline)]
-pub use nika_session_change::{change, consent, outcome, review, work, world};
+pub use nika_session_change::{change, consent, meaning, outcome, review, work, world};
 pub mod facts;
 /// The hallucination guard (a reply's named builtins, models, codes, MCP servers, verbs
 /// and fields checked against what this engine carries) is owned beside the other
@@ -61,10 +62,6 @@ pub mod facts;
 /// source compatibility and names the very same items (types, functions).
 #[doc(inline)]
 pub use nika_onboard::guard;
-/// The Meaning view: what survived of a request, clause by clause, read from the
-/// compiler's obligation ledger. Owned here again since 2026-10-07, the session being its
-/// only reader (it sat in `nika_onboard::compile::meaning` from 2026-09-28).
-pub mod meaning;
 /// The automation rail (DRAFT · SAVED · CHECKED · ACTIVE · RUN, each at its own stage) is
 /// owned beside the other engine-knowledge words since 2026-09-29: `nika_onboard::lifecycle`.
 /// This path is kept for source compatibility and names the very same items (types,

@@ -7,7 +7,7 @@
 | Design | The `.nika` configuration vocabulary: capture/decode modes, retry + backoff, Go-style durations, secret sources + egress rules, `when:` gates, `after:` predicates, var/output declarations, the schema-version marker. The closed value-type set both the raw AST (parser output) and the analyzed AST consume. |
 | Name | `nika-vocab` (honest: the *vocabulary* of the language, not its grammar). |
 | LOC budget | ≤1500 src (admitted at ~1160). ≤1500/file, ≤100/fn. |
-| Deps | `nika-source` (Spanned/Span carriers) · `nika-cap` (permits/policy vocab re-exported at the original module path) · `serde` · `serde_json`. |
+| Deps | `nika-source` (Spanned/Span carriers) · `nika-cap` (permits/policy vocab re-exported at the original module path) · `serde` · `serde_json` · `yaml-rust2` (`source_bounds`: the reader's event stream, walked to bound a document's nesting). |
 | Publish | `false` — foundation crate (ADR-017/022 class). |
 
 ## 1 · Why this crate exists (the split argument, not DRY)
@@ -42,6 +42,7 @@ pub mod permits;         // re-export of nika-cap (the original module path)
 pub mod retry;           // RetryConfig + BackoffStrategy + is_valid_error_code
 pub mod schema_version;  // SchemaVersion — the `nika: v1` marker · stale-ok: dead value type · engine cleanup owed (ADR-113)
 pub mod secret;          // SecretSource + SecretRef + EgressRule (+ the refusal teachings)
+pub mod source_bounds;   // the bounds every spanned YAML text passes before the loader runs (size · line · document depth)
 pub mod type_expr;       // the io-decl TypeExpr helpers — display · coerce · DEFAULT-001 teaching
 pub mod var_decl;        // VarDecl — the inputs:/config:/const: declaration forms
 pub mod when_gate;       // WhenGate — literal | expression when:

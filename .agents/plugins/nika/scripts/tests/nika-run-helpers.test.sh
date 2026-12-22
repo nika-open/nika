@@ -394,8 +394,8 @@ real_pick() {
   (cd "$ROOT" && env -i PATH="$NO_SERVER" HOME="$HOME" NIKA_BIN="$JUDGE" NIKA_HARNESS_HOSTS=off \
     OPENAI_API_KEY=sk-test-value "$HERE/nika-pick-model.sh" tree/parent.nika || true)
 }
-real_child openai/gpt-5-mini
-check "the real check of a paid child makes the parent paid" "$(real_pick)" "paid · openai/gpt-5-mini, named by this workflow"
+real_child openai/gpt-5.2
+check "the real check of a paid child makes the parent paid" "$(real_pick)" "paid · openai/gpt-5.2, named by this workflow"
 real_child mock/echo
 check "the real check of a stand-in child leaves nothing to add" "$(real_pick)" "file · nothing to add"
 

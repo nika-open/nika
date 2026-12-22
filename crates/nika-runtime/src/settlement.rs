@@ -103,8 +103,8 @@ fn spend(snap: &LedgerSnapshot) -> Spend {
 
 /// The first failed task's error with its task id and its bounded details,
 /// in the runtime's stable record order — `None` when no task failed. The
-/// record's details are already masked (`dispatch::masked`), and the run's
-/// redacting sink masks the terminal frame that carries them again.
+/// record's message and details are already masked (`settle::settle`), and the
+/// run's redacting sink masks the terminal frame that carries them again.
 pub(crate) fn first_failure(
     records: &BTreeMap<String, DataflowTaskRecord>,
 ) -> Option<SettlementError> {
@@ -208,7 +208,7 @@ pub(crate) fn finalize_outputs(
     };
     // An `--answer` the run did not use is said on its terminal frame.
     fields.extend(crate::unused_answers::field(unused));
-    fields.extend(snapshot.standing_fields());
+    fields.extend(snapshot.closing_fields());
     // The resolved map the run returns rides beside the settlement, bounded,
     // as the journal records a value: opaque bytes by length and digest.
     let journaled = crate::emit_task::journaled_outputs(outputs);
@@ -244,7 +244,7 @@ pub(crate) fn emit_changed(
         ("detail", s(&error.message)),
     ];
     fields.extend(crate::unused_answers::field(unused));
-    fields.extend(snapshot.standing_fields());
+    fields.extend(snapshot.closing_fields());
     let (state, cause) = (RunState::Failed, RunCause::Refused);
     let settlement = settle_run(records, snapshot, state, cause, Some(error));
     emit_terminal(stamper, sink, &fields, &settlement);
@@ -288,7 +288,7 @@ pub(crate) fn first_output_type_violation(
         let Ok(declared) = nika_types::types::parse_type(&ty.value, &type_names, "outputs") else {
             continue; // the check owns this refusal (NIKA-TYPE-001)
         };
-        if !nika_types::types::fits(value, &declared, &named) {
+        if !nika_schema::types::fits(value, &declared, &named) {
             return Some(OutputTypeViolation {
                 name: key.value.clone(),
                 expected: type_expr_display(&ty.value),
@@ -320,6 +320,7 @@ mod tests {
             by_source: BTreeMap::new(),
             elapsed: Some(std::time::Duration::from_millis(1500)),
             standing: None,
+            carried: Vec::new(),
         }
     }
 

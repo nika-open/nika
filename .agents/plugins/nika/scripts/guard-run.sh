@@ -11,8 +11,11 @@
 # NotOurs from raw substrings when its sole judge is unavailable: JSON
 # escapes and shell quoting defeat a raw "nika" substring filter, and
 # command text can contain a misleading "hook_event_name". So the shim
-# never reads the payload. When the nika binary is missing it decides
-# from where the HOOK runs instead:
+# reads the payload in one place only: when it can make no temporary folder,
+# and so cannot hold the judge to its deadline, it lets through a payload
+# that names nika nowhere, escapes and quoting counted (names_no_nika below),
+# and refuses every other. When the nika binary is missing it decides from
+# where the HOOK runs instead:
 #
 #   - Inside a Nika project, it refuses every shell command (exit 2).
 #     A project is a directory holding nika.yaml (the file the engine's
@@ -270,15 +273,59 @@ broken() {
 # writes; Cursor reads `timeout` in seconds). No `timeout` binary (macOS
 # ships none) and nothing newer than bash 3.2 (macOS /bin/bash).
 deadline=20
+
+# names_no_nika: the payload on stdin names nika nowhere, so no judge is
+# needed to say that its command starts no workflow by name: the rule nika
+# guard itself follows for a line it cannot read. It answers yes only for one
+# whole JSON object with a "command" key, in which "nika" is found nowhere,
+# in any case, once the backslashes, the quotes (a $ before one included) and
+# the line continuations are gone, and no word held in a variable stands
+# right before "run", the plainest way to start a workflow without naming
+# nika ("$BIN" run flow). An escape that can spell a letter or a
+# quote (\u0040 to \u007f, \u0022, \u0024, \u0027), a payload past the bound,
+# or one that does not end in time answers no. The shell reads it once and
+# hands it on through pipes: a here-document would need the temporary folder
+# that is missing.
+# shellcheck disable=SC2016 # an awk program, not shell text
+unnamed_awk='
+function named(text) {
+  gsub(/\\/, "", text)
+  gsub(/[$]["\047]/, "", text)
+  gsub(/["\047]/, "", text)
+  return index(text, "nika") > 0 || text ~ /([$`][^ ]*|[)}`]) +run([^a-z0-9_-]|$)/
+}
+{ t = t tolower($0) }
+END {
+  if (t !~ /^ *[{].*[}] *$/ || t !~ /"command" *:/) exit 1
+  if (t ~ /\\u00([4-7]|2[247])/) exit 1
+  joined = t
+  gsub(/\\\\\\n/, "", joined)
+  if (named(t) || named(joined)) exit 1
+}'
+names_no_nika() {
+  local payload="" bound=262144
+  IFS= read -r -t 5 -d '' -n "$bound" payload || :
+  [ "${#payload}" -lt "$bound" ] || return 1
+  printf '%s' "$payload" | LC_ALL=C tr -d '\000-\037\177' 2>/dev/null \
+    | LC_ALL=C awk "$unnamed_awk" 2>/dev/null
+}
+
 # The judge's answer goes to a new folder under tmp_root (above). When it
-# cannot be made, the refusal carries the reason mktemp gave, the last field
-# of its message, printable characters only and bounded: a full volume then
-# reads « No space left on device », never as a permission problem.
+# cannot be made (a full volume, above all), a command that names nika
+# nowhere still goes through, with the no-opinion answer the engine gives it:
+# freeing the volume takes one. Any other is refused, and the refusal carries
+# the reason mktemp gave, the last field of its message, printable characters
+# only and bounded: a full volume then reads « No space left on device »,
+# never as a permission problem.
 if ! scratch="$(mktemp -d "$tmp_root/nika-guard.XXXXXX" 2>&1)" || [ ! -d "$scratch" ]; then
+  if names_no_nika; then
+    printf '{}\n' || exit 2
+    exit 0
+  fi
   why="${scratch##*: }"
   why="${why//[^[:print:]]/?}"
   why="${why:0:80}"
-  refuse "the hook could not make a temporary folder for the judge's answer (${why:-no reason given}), so it cannot hold nika guard to its deadline: it refuses every shell command until it can. Check that $tmp_shown is writable and that its volume has free space, then retry."
+  refuse "the hook could not make a temporary folder for the judge's answer (${why:-no reason given}), so it cannot hold nika guard to its deadline: until it can, it refuses every shell command that names nika, in its text or in the folder it runs in. Check that $tmp_shown is writable and that its volume has free space, then retry."
 fi
 # However the hook ends, the judge's group and the watcher end with it: a
 # host that stops the hook (a signal to its process group) would otherwise

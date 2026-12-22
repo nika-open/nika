@@ -14,11 +14,14 @@ use futures_util::StreamExt;
 use nika_schema::raw::ForEachValue;
 use serde_json::Value;
 
-use super::{RanTask, RetryStamp, RunResult, SettleAs, VAR_TYPE_CODE, runtime_error_record};
+use super::{
+    IterationLocals, RanTask, RetryStamp, RunResult, SettleAs, VAR_TYPE_CODE, runtime_error_record,
+};
 use crate::bags::ValueBags;
 use crate::errors::RuntimeError;
 use crate::expr::{self, Scope};
 use crate::record::TaskErrorRecord;
+use crate::secret::HeldSecrets;
 use crate::usage::UsageSplit;
 
 /// Collection over item-free boundary bindings. Empty → `skipped`. A
@@ -75,7 +78,9 @@ pub(super) struct FanOutAccum {
 /// Drive the batch in COMPLETION order (spec 03): under `fail_fast` the first
 /// failure to complete stops it, whatever its index; the caller then drops what
 /// is still in flight (`cancelled`) or queued (`never_started`). Every
-/// iteration that completed before the stop is kept, folded in INPUT order.
+/// iteration that completed before the stop is kept, folded in INPUT order. An
+/// item the operator's Stop ended is no failure: the items at work finish and
+/// are counted (spec 13 `cancelled` · `operator`).
 pub(super) async fn collect_fan_out<S, D>(
     stream: &mut S,
     total: usize,
@@ -103,9 +108,7 @@ where
         let Some((index, ran)) = next else { break };
         let failed = matches!(
             ran.result,
-            RunResult::Failed { .. }
-                | RunResult::OperatorCancelled(_)
-                | RunResult::PendingRecovery(_)
+            RunResult::Failed { .. } | RunResult::PendingRecovery(_)
         );
         done.insert(index, ran);
         if fail_fast && failed {
@@ -156,7 +159,7 @@ impl Pace {
     /// How long an item admitted at `now` waits for its start, its start
     /// reserved: none for the first, else until `interval` after the start
     /// reserved before it.
-    fn reserve(&self, now: std::time::Instant) -> Duration {
+    pub(super) fn reserve(&self, now: std::time::Instant) -> Duration {
         let Some(interval) = self.interval else {
             return Duration::ZERO;
         };
@@ -167,19 +170,6 @@ impl Pace {
         let start = next.map_or(now, |at| at.max(now));
         *next = start.checked_add(interval).or(*next);
         start.saturating_duration_since(now)
-    }
-
-    /// Run `item` once its start comes, on `clock`.
-    pub(super) async fn paced<C, F>(&self, clock: &C, item: F) -> F::Output
-    where
-        C: nika_kernel::clock::ClockDyn,
-        F: std::future::Future,
-    {
-        let wait = self.reserve(clock.now());
-        if !wait.is_zero() {
-            clock.sleep(wait).await;
-        }
-        item.await
     }
 }
 
@@ -605,12 +595,13 @@ const ITEM_IDENTITY_MAX: usize = 80;
 
 /// The name an item goes by on the fan-out's rows, on its notes and in the
 /// error of an item that failed: the text the journal keeps of the item
-/// ([`crate::emit_task::journaled`]), cut at [`ITEM_IDENTITY_MAX`]
-/// characters. An item that carries opaque bytes is named by their length
-/// and digest.
-pub(super) fn item_identity(item: &Value) -> String {
+/// ([`crate::emit_task::journaled`]), the secrets of `held` masked, then cut
+/// at [`ITEM_IDENTITY_MAX`] characters. An item that carries opaque bytes is
+/// named by their length and digest.
+pub(super) fn item_identity(item: &Value, held: &HeldSecrets) -> String {
     let journaled = crate::emit_task::journaled(item);
-    truncate_identity(&crate::record::render_value(&journaled))
+    let text = crate::record::render_value(&journaled);
+    truncate_identity(&held.mask_message(&text))
 }
 
 fn truncate_identity(raw: &str) -> String {
@@ -626,29 +617,20 @@ pub(super) fn iteration_note(index: usize, identity: &str) -> String {
     format!("for_each[{index}]={identity}")
 }
 
-pub(super) fn stamp_iteration(ran: &mut RanTask, index: usize, item: &Value) {
-    let identity = item_identity(item);
+/// Name the item on its iteration's note and in front of each error it carries, whose texts are
+/// masked first: the rows and the recovered reasons cut them.
+pub(super) fn stamp_iteration(ran: &mut RanTask, locals: &IterationLocals<'_>) {
+    let index = locals.index;
+    let identity = item_identity(locals.item, locals.held);
     ran.note = iteration_note(index, &identity);
-    match &mut ran.result {
-        RunResult::Failed { error, .. } | RunResult::SkippedWithError { error, .. } => {
-            annotate_error_in_place(error, index, &identity);
-        }
-        RunResult::Success { recovered_from, .. } => {
-            if let Some(error) = recovered_from {
-                annotate_error_in_place(error, index, &identity);
-            }
-        }
-        RunResult::OperatorCancelled(stopped) => {
-            annotate_error_in_place(&mut stopped.record, index, &identity);
-        }
-        RunResult::PendingRecovery(pending) => {
-            annotate_error_in_place(&mut pending.render_error, index, &identity);
-            annotate_error_in_place(&mut pending.failed.record, index, &identity);
-        }
+    ran.result.mask_errors(locals.held);
+    for error in ran.result.errors_mut() {
+        annotate_error_in_place(error, index, &identity);
     }
 }
 
-const ITEM_ERROR_PREFIX: &str = "for_each item [";
+/// What the error of an item that failed starts with.
+pub(crate) const ITEM_ERROR_PREFIX: &str = "for_each item [";
 
 fn annotate_error_in_place(error: &mut TaskErrorRecord, index: usize, identity: &str) {
     if error.message.starts_with(ITEM_ERROR_PREFIX) {
@@ -713,7 +695,12 @@ pub(super) async fn started_on_first_poll<F: std::future::Future>(
 /// (`child`), the `cancelled` row of an abandoned iteration included, and the
 /// earlier attempts of a retried child call (`child_attempts`). Rendered on
 /// the terminal frame as `items`.
-pub(super) fn items_json(rows: Vec<Value>, items: &[Value], marks: &[ItemMark]) -> String {
+pub(super) fn items_json(
+    rows: Vec<Value>,
+    items: &[Value],
+    marks: &[ItemMark],
+    held: &HeldSecrets,
+) -> String {
     let mut rows = rows.into_iter().peekable();
     let table: Vec<Value> = (items.iter().enumerate())
         .map(|(index, item)| {
@@ -723,7 +710,7 @@ pub(super) fn items_json(rows: Vec<Value>, items: &[Value], marks: &[ItemMark]) 
                 .unwrap_or_else(|| {
                     let began = mark.is_some_and(|m| m.began.load(Relaxed));
                     let status = if began { "cancelled" } else { "never_started" };
-                    item_row(index, &item_identity(item), status, None)
+                    item_row(index, &item_identity(item, held), status, None)
                 });
             let row = with_child(row, mark.and_then(|m| m.child.trace()));
             with_attempts(row, mark.map(|m| m.child.traces()).unwrap_or_default())
@@ -876,7 +863,13 @@ mod tests {
         for index in began {
             started[*index].began.store(true, Relaxed);
         }
-        serde_json::from_str(&items_json(acc.items, &items, &started)).expect("rows")
+        serde_json::from_str(&items_json(
+            acc.items,
+            &items,
+            &started,
+            &HeldSecrets::default(),
+        ))
+        .expect("rows")
     }
 
     /// B10 · spec 03: iterations arrive in COMPLETION order. A later item's
@@ -989,14 +982,20 @@ mod tests {
 
     #[test]
     fn item_identity_strings_are_bare() {
-        assert_eq!(item_identity(&Value::String("gamma".into())), "gamma");
-        assert_eq!(item_identity(&serde_json::json!({"k": 1})), r#"{"k":1}"#);
+        assert_eq!(
+            item_identity(&Value::String("gamma".into()), &HeldSecrets::default()),
+            "gamma"
+        );
+        assert_eq!(
+            item_identity(&serde_json::json!({"k": 1}), &HeldSecrets::default()),
+            r#"{"k":1}"#
+        );
     }
 
     #[test]
     fn item_identity_truncates_huge_values() {
         let huge = "x".repeat(200);
-        let id = item_identity(&Value::String(huge));
+        let id = item_identity(&Value::String(huge), &HeldSecrets::default());
         assert_eq!(id.chars().count(), ITEM_IDENTITY_MAX);
         assert!(
             id.ends_with('…'),
@@ -1192,7 +1191,7 @@ mod tests {
             Value::String("gamma".into()),
         ];
         let consumed = vec![item_row(0, "alpha", "ok", None)];
-        let text = items_json(consumed, &items, &unstarted(3, 0));
+        let text = items_json(consumed, &items, &unstarted(3, 0), &HeldSecrets::default());
         let rows: Vec<Value> = serde_json::from_str(&text).expect("a JSON array");
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0]["status"], "ok");
@@ -1219,7 +1218,7 @@ mod tests {
         started[0].began.store(true, Relaxed);
         started[1].began.store(true, Relaxed);
         let consumed = vec![item_row(0, "alpha", "failed", Some(&boom("x")))];
-        let text = items_json(consumed, &items, &started);
+        let text = items_json(consumed, &items, &started, &HeldSecrets::default());
         let rows: Vec<Value> = serde_json::from_str(&text).expect("a JSON array");
         let words: Vec<&str> = rows.iter().filter_map(|r| r["status"].as_str()).collect();
         assert_eq!(words, ["failed", "cancelled", "never_started"]);
@@ -1263,8 +1262,13 @@ mod tests {
         assert!(iteration.as_mut().poll(&mut cx).is_pending());
         let items = ["alpha", "beta", "gamma"].map(Value::from);
         let consumed = vec![item_row(1, "beta", "failed", Some(&boom("x")))];
-        let rows: Vec<Value> =
-            serde_json::from_str(&items_json(consumed, &items, &marks)).expect("rows");
+        let rows: Vec<Value> = serde_json::from_str(&items_json(
+            consumed,
+            &items,
+            &marks,
+            &HeldSecrets::default(),
+        ))
+        .expect("rows");
         assert_eq!(
             rows[0],
             serde_json::json!({
@@ -1294,9 +1298,13 @@ mod tests {
         }));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(iteration.as_mut().poll(&mut cx).is_pending());
-        let rows: Vec<Value> =
-            serde_json::from_str(&items_json(Vec::new(), &[Value::from("alpha")], &marks))
-                .expect("rows");
+        let rows: Vec<Value> = serde_json::from_str(&items_json(
+            Vec::new(),
+            &[Value::from("alpha")],
+            &marks,
+            &HeldSecrets::default(),
+        ))
+        .expect("rows");
         assert_eq!(
             rows[0],
             serde_json::json!({
@@ -1485,7 +1493,12 @@ mod tests {
                 child: None,
             },
         );
-        stamp_iteration(&mut ran, 2, &Value::String("gamma".into()));
+        let locals = IterationLocals {
+            item: &Value::String("gamma".into()),
+            index: 2,
+            held: &HeldSecrets::default(),
+        };
+        stamp_iteration(&mut ran, &locals);
         assert_eq!(ran.note, "for_each[2]=gamma");
         match ran.result {
             RunResult::Failed { error, .. } => {

@@ -305,7 +305,7 @@ fn names(natives: impl Iterator<Item = Fun<Guarded>>) -> Vec<&'static str> {
 
 /// The bounded `fromjson` is installed only where the capability policy admits `fromjson`: a
 /// policy that withholds it installs none, and the engine's installs exactly what jaq's natives
-/// were under it.
+/// were under it, and its own.
 #[test]
 fn fromjson_is_installed_only_where_the_policy_admits_it() {
     let stock = || {
@@ -318,13 +318,19 @@ fn fromjson_is_installed_only_where_the_policy_admits_it() {
     }));
     assert!(!withheld.contains(&"fromjson"), "{withheld:?}");
     let admitted = names(stock().filter(|f| f.0 != "fromjson" && nika_cap::install_jq_native(f.0)));
+    let own = |name: &&str| {
+        nika_cap::JQ_ENGINE_NATIVES
+            .iter()
+            .any(|(own, _)| own == name)
+    };
+    let withheld: Vec<_> = withheld.into_iter().filter(|name| !own(name)).collect();
     assert_eq!(withheld, admitted);
     assert_eq!(names(natives_under(|_| false)), Vec::<&str>::new());
     let engine = names(natives());
-    assert_eq!(
-        engine,
-        names(stock().filter(|f| nika_cap::install_jq_native(f.0)))
-    );
+    let mut expected = names(stock().filter(|f| nika_cap::install_jq_native(f.0)));
+    expected.extend(nika_cap::JQ_ENGINE_NATIVES.iter().map(|(name, _)| name));
+    expected.sort_unstable();
+    assert_eq!(engine, expected);
     assert!(engine.contains(&"fromjson"), "the policy admits it today");
 }
 

@@ -107,7 +107,8 @@ fn a_literal_lookup_selects_through_the_one_record_law() {
 /// the one record resolved and the admit passed: an ambiguity stops the run before any of them.
 #[test]
 fn every_effect_waits_for_the_one_record() {
-    let doc = workflow(LOOK_UP_POST);
+    let request = request(LOOK_UP_POST).answer("effect.send.approval", "\"automatic\"");
+    let doc = document(&compile(&request).unwrap());
     let effects: Vec<(&String, &Value)> = tasks(&doc)
         .iter()
         .filter(|(_, t)| {

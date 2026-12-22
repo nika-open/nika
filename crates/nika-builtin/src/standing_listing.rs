@@ -66,7 +66,7 @@ impl Inventory {
 }
 
 /// The 32 bytes of 64 lowercase hex digits.
-fn unhex(text: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex(text: &str) -> Option<[u8; 32]> {
     let digits = text.as_bytes();
     if digits.len() != 64 {
         return None;

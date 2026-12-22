@@ -11,7 +11,7 @@
 | License | `Apache-2.0` |
 | Edition | 2024 |
 | Publish | `false` — internal member of the `nika-check` unit |
-| NIKA codes | none minted here — the analyzer speaks `SchemaError` in the spec's own voice (`NIKA-DAG-*` · `NIKA-VAR-*` · `NIKA-TYPE-*`) |
+| NIKA codes | none minted here — the analyzer speaks `SchemaError` in the spec's own voice (`NIKA-DAG-*` · `NIKA-VAR-*` · `NIKA-TYPE-*`); four descended judgments stamp the code their law already had (`NIKA-PARSE-028` · `NIKA-INFER-006` · `NIKA-SEC-001` · `NIKA-SEC-008` · `NIKA-SEC-016`) |
 
 ## 1. Purpose
 
@@ -28,6 +28,10 @@ module reads and which reads none of them back:
   compiles with — no check↔runtime drift)
 - `schema_lint` · the jsonschema meta-check (`validator_for`, the SAME
   one the runtime compiles a `schema:` with)
+- `run_decl` · `exec_floor` · `retry_safety` · `data_sink` · four judgments of one
+  task or one declaration that read nothing of the ladder. They descended verbatim
+  on 2026-12-22, when `nika-check` passed its 25k wall; `nika-check` re-exports each
+  finding type at its historical path and keeps the tests that read a report
 - `model_scope` · explicit infer/agent model pins and child invocation sites
   that an envelope override does not replace; declaration facts only, with
   no model resolution, billing judgment or child loading
@@ -116,7 +120,10 @@ module reads and which reads none of them back:
   the seat a file declares and the tasks it serves (`Seated`, `JourneySeat`,
   `SeatTerms`), with the seat's own terms read from its row. `nika-check`
   re-exports both at their historical paths and keeps the journey's
-  projection and its classification
+  projection and its classification. A local provider's model whose name marks
+  that provider's own cloud (`ollama/<name>:cloud`, `ollama/<name>-cloud`) has
+  the locus `unknown`, never `local`: the call goes to this machine's server,
+  which sends it on
 - `matching` · maximum bipartite matching and its König witness
   (`hopcroft_karp`, `koenig_witness`): index arithmetic over adjacency
   lists, with nothing of a workflow in it. Moved out of `nika-check`'s
@@ -125,6 +132,13 @@ module reads and which reads none of them back:
   `nika-check` keeps the
   closure, the task cap that bounds both functions, and the width,
   pinch-point and blast-radius read over them
+- `jq_as_map_advice` and `jq_status_word_advice` · what the hints `jq-as-map` and
+  `jq-status-word` say of one action and of one task, over the token reader they share
+  (`jq_read`: a jq program read once, left to right, as jaq's lexer delimits it). Descended
+  verbatim from `nika-check`'s `hints/{jq_as_map,jq_status_word,jq_read}.rs` at its 25k wall
+  (ADR-154 · 2026-12-22) to give room to the fixes that follow; `nika-check` keeps the two hint
+  identities and the order it prints them in. `status_gate::STATUS_VOCAB`, the four statuses a
+  `when:` and a record speak, came with them: `nika-check` re-exports it at its historical path
 
 The boundary was measured, not themed · **33** edges pointed into this
 plane from the rest of `nika-check` when it was carved, and **0** point back

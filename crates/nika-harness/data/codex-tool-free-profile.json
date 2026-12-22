@@ -3,7 +3,9 @@
   "measured": [
     { "minor": "0.160", "profile": "flags" },
     { "minor": "0.162", "profile": "flags" },
-    { "minor": "0.174", "profile": "flags-and-catalog" }
+    { "minor": "0.174", "profile": "flags-and-catalog" },
+    { "minor": "0.178", "profile": "flags-and-catalog" },
+    { "minor": "0.179", "profile": "flags-and-catalog" }
   ],
   "disabled_features": [
     "shell_tool",

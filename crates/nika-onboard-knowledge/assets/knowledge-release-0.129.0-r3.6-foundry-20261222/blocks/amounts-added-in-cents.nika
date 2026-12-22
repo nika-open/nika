@@ -1,0 +1,33 @@
+nika: p91-amounts-added-in-cents
+const:
+  source_path: "./data/expenses.csv"
+  report_path: "./out/totals.md"
+permits:
+  tools: ["nika:read", "nika:convert", "nika:jq", "nika:write"]
+  fs: { read: ["./data/expenses.csv"], write: ["./out/totals.md"] }
+tasks:
+  source:
+    invoke: { tool: "nika:read", args: { path: "${{ const.source_path }}" } }
+  rows:
+    with: { text: "${{ tasks.source.output }}" }
+    invoke: { tool: "nika:convert", args: { input: "${{ with.text }}", from: csv, to: json } }
+  totals:
+    with: { rows: "${{ tasks.rows.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args:
+        input: "${{ with.rows }}"
+        expression: |
+          # an amount becomes integer cents once, before anything is added or compared
+          def cents: tostring | gsub(","; ".") | tonumber * 100 | round;
+          # and money again once, when it is written: always two decimals
+          def money: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) | "\(. / 100 | floor).\("0\(. % 100)"[-2:])");
+          (group_by(.team) | map({team: .[0].team, cents: (map(.amount | cents) | add)}) | sort_by(-.cents, .team)) as $teams
+          | {teams: ($teams | map({team, total: (.cents | money)})), total: ($teams | map(.cents) | add // 0 | money)}
+          | .report = "# Totals\n\n" + (.teams | map("- \(.team): \(.total)\n") | join("")) + "\nTotal: \(.total)\n"
+  save:
+    with: { report: "${{ tasks.totals.output.report }}" }
+    invoke: { tool: "nika:write", args: { path: "${{ const.report_path }}", content: "${{ with.report }}", create_dirs: true, overwrite: true } }
+outputs:
+  teams: ${{ tasks.totals.output.teams }}
+  total: ${{ tasks.totals.output.total }}

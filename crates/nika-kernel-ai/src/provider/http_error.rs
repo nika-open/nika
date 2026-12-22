@@ -4,7 +4,7 @@
 //! Sanitized provider HTTP failure metadata. Never stores a response body:
 //! at most the provider's own message, reduced to one bounded line without secrets.
 
-use crate::text::one_line;
+use crate::text::{WITHHELD, one_line};
 
 /// Safe HTTP failure evidence, independent of usage or billing evidence.
 ///
@@ -24,7 +24,21 @@ pub struct ProviderHttpError {
     // Boxed text, and the delay read on demand: the error stays no larger than it was before the
     // provider's message rode it, since every `Result` carrying it grows with it.
     retry_after: Option<Box<str>>,
+    words: Option<Box<Words>>,
+}
+
+/// What rides the status for the person to read, in one box.
+#[derive(Debug, Default)]
+struct Words {
     message: Option<Box<str>>,
+    key: Option<SentKey>,
+}
+
+/// The key a call sent, by what a person can act on: never its value.
+#[derive(Debug)]
+struct SentKey {
+    from: Option<Box<str>>,
+    checkable: bool,
 }
 
 impl ProviderHttpError {
@@ -43,7 +57,7 @@ impl ProviderHttpError {
             retry_after: retry_after
                 .and_then(safe_retry_after)
                 .map(String::into_boxed_str),
-            message: None,
+            words: None,
         }
     }
 
@@ -51,8 +65,8 @@ impl ProviderHttpError {
     ///
     /// Every `withheld` value (the credential the call sent) and every
     /// credential-shaped word reads `[withheld]`, control and invisible formatting
-    /// characters are removed, and one line of at most 400 characters remains.
-    /// Empty text attaches nothing. Transience and quota come from the status and
+    /// characters are removed, and one line remains: its first 400 characters, then
+    /// its full length. Empty text attaches nothing. Transience and quota come from the status and
     /// the closed vocabulary, but for one reading of the words (#2367): a 402, 403
     /// or 429 whose words name a key, spending, credit or budget limit
     /// (`names_a_spending_limit`) takes the code `key_limit_reached`, a spent
@@ -61,19 +75,43 @@ impl ProviderHttpError {
     /// whose words mention a credit limit becomes final (it fails closed).
     #[must_use]
     pub fn with_message(mut self, message: &str, withheld: &[&str]) -> Self {
-        self.message = readable(message, withheld).map(String::into_boxed_str);
+        if let Some(message) = readable(message, withheld) {
+            self.words.get_or_insert_default().message = Some(message.into_boxed_str());
+        }
         if matches!(self.status, 402 | 403 | 429)
-            && self.message.as_deref().is_some_and(names_a_spending_limit)
+            && self.message().is_some_and(names_a_spending_limit)
         {
             self.code = Some(KEY_LIMIT_REACHED);
         }
         self
     }
 
+    /// Say that the call sent a key (#2568): a 401 or 403 then reads as the provider refusing
+    /// that key, before anything else. `from` names the variable the key came from, never its
+    /// value; `checkable` says that `nika doctor --ping` can judge this key, so the message
+    /// names that command. The status, the code and every decision read from them are unchanged.
+    #[must_use]
+    pub fn with_key_sent(mut self, from: Option<&str>, checkable: bool) -> Self {
+        self.words.get_or_insert_default().key = Some(SentKey {
+            from: from.map(Box::from),
+            checkable,
+        });
+        self
+    }
+
     /// The provider's own words, as [`Self::with_message`] kept them.
     #[must_use]
     pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
+        self.words.as_deref()?.message.as_deref()
+    }
+
+    /// The key this status refuses, when the call sent one: a 401 or a 403 that names no spent
+    /// quota or limit (those keep their own label).
+    fn refused_key(&self) -> Option<&SentKey> {
+        if !matches!(self.status, 401 | 403) || self.is_quota_exhausted() {
+            return None;
+        }
+        self.words.as_deref()?.key.as_ref()
     }
 
     /// HTTP response status (or the equivalent in-band provider status).
@@ -144,6 +182,32 @@ impl ProviderHttpError {
     }
 }
 
+impl SentKey {
+    /// `the provider refused the key from <VARIABLE> (HTTP 401)`, then the command that checks the keys.
+    fn refused(&self, status: u16, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the provider refused the key ")?;
+        match &self.from {
+            Some(variable) => write!(f, "from {variable}")?,
+            None => write!(f, "this call sent")?,
+        }
+        // A 403 can refuse one route or model to a key that runs others.
+        let scope = if status == 403 {
+            " for this request"
+        } else {
+            ""
+        };
+        write!(f, "{scope} (HTTP {status})")?;
+        if self.checkable {
+            // The command checks every present key and probes the local servers: it says so.
+            write!(
+                f,
+                ": `nika doctor --ping` checks every key without a model call, and the local servers"
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl std::fmt::Display for ProviderHttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let label = if self.code == Some(KEY_LIMIT_REACHED) {
@@ -160,7 +224,10 @@ impl std::fmt::Display for ProviderHttpError {
                 _ => "provider API error",
             }
         };
-        write!(f, "{label} (HTTP {})", self.status)?;
+        match self.refused_key() {
+            Some(key) => key.refused(self.status, f)?,
+            None => write!(f, "{label} (HTTP {})", self.status)?,
+        }
         if let Some(code) = self.code {
             write!(f, "; code={code}")?;
         }
@@ -170,7 +237,7 @@ impl std::fmt::Display for ProviderHttpError {
         if let Some(delay) = &self.retry_after {
             write!(f, "; Retry-After={delay}")?;
         }
-        if let Some(message) = &self.message {
+        if let Some(message) = self.message() {
             write!(f, "; the provider said: \"{message}\"")?;
         }
         write!(f, "; usage and billing unknown")?;
@@ -207,9 +274,6 @@ fn names_a_spending_limit(message: &str) -> bool {
 /// Longest provider message kept, in characters: a quota notice with its links fits.
 const MESSAGE_CHARS: usize = 400;
 
-/// What a withheld value or a credential-shaped word reads as.
-const WITHHELD: &str = "[withheld]";
-
 /// Prefixes that providers and platforms give their keys and tokens.
 const KEY_PREFIXES: &str = "sk- sk_ rk_ xai- gsk_ hf_ nvapi- AIza ya29. ghp_ gho_ ghu_ ghs_ ghr_ \
                             github_pat_ glpat- xox AKIA ASIA eyJ npm_ SCW";
@@ -229,7 +293,10 @@ fn readable(raw: &str, withheld: &[&str]) -> Option<String> {
         return None;
     }
     Some(match text.char_indices().nth(MESSAGE_CHARS) {
-        Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
+        Some((cut, _)) => {
+            let full = text.chars().count();
+            format!("{}… ({full} characters in full)", text[..cut].trim_end())
+        }
         None => text.to_owned(),
     })
 }

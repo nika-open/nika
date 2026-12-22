@@ -256,7 +256,7 @@ pub(crate) fn string_leaves<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
 // mirrors `settle` itself.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn settle_or_park(
-    finish: Finish,
+    mut finish: Finish,
     scope: &ResolveScope<'_>,
     parked: &mut ParkedRecoveries,
     prior: &BTreeMap<String, TaskRecord>,
@@ -266,8 +266,10 @@ pub(crate) fn settle_or_park(
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
+    // While it is parked, another recovery may read its error.
+    finish.settle.mask_errors_with(|| scope.bags.guarded());
     if let Some(finish) = try_park(finish, scope, parked) {
-        crate::settle::settle(finish, live, ok, cache_hits, stamper, sink);
+        crate::settle::settle(finish, scope.bags, live, ok, cache_hits, stamper, sink);
     }
     drain_ready(scope, parked, prior, live, ok, cache_hits, stamper, sink);
 }
@@ -439,7 +441,7 @@ fn drain_ready(
             view.extend(live.iter().map(|(k, v)| (k.clone(), v.clone())));
             resolve_parked(id, park, scope, &view)
         };
-        crate::settle::settle(finish, live, ok, cache_hits, stamper, sink);
+        crate::settle::settle(finish, scope.bags, live, ok, cache_hits, stamper, sink);
     }
 }
 
@@ -599,7 +601,7 @@ fn force_resolve(
         }
     }
     for finish in resolved {
-        crate::settle::settle(finish, records, ok, cache_hits, stamper, sink);
+        crate::settle::settle(finish, scope.bags, records, ok, cache_hits, stamper, sink);
     }
 }
 

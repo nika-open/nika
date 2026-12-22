@@ -295,3 +295,63 @@ fn an_unreadable_ancestor_project_is_a_hint_never_a_refusal() {
     assert!(payload.get("run_budget").is_none(), "{payload}");
     std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o644)).expect("restore");
 }
+
+/// The project file above the WORKFLOW counts from every folder: the run reads it too, and refuses
+/// one that does not read. An empty caller and a caller with its own valid project both get the
+/// refusal the workflow's own folder gets (the file, its line, its fix), and once the file reads,
+/// the ceiling is still the caller's.
+#[test]
+fn a_broken_project_above_the_workflow_is_refused_from_every_folder() {
+    let room = tempfile::tempdir().expect("room");
+    let app = room.path().join("app");
+    std::fs::create_dir(&app).expect("app");
+    std::fs::write(app.join("value.nika"), WORKFLOW).expect("workflow");
+    for (caller, own) in [
+        ("empty", None),
+        ("with-project", Some("nika: caller\nceiling: 0.25\n")),
+    ] {
+        std::fs::write(app.join("nika.yaml"), INVALID_PROJECT).expect("invalid project");
+        let folder = room.path().join(caller);
+        std::fs::create_dir(&folder).expect("caller");
+        if let Some(yaml) = own {
+            std::fs::write(folder.join("nika.yaml"), yaml).expect("the caller's own project");
+        }
+        let _cwd = crate::cwd::enter(&folder).expect("cwd lease");
+        // The run walks up from the workflow's folder as the command names it.
+        let above = std::path::absolute("../app").expect("absolute");
+        let err = nika_vocab::project::discover_for_folder(&above).expect_err("project refusal");
+        assert_eq!(err.line(), Some(2), "{caller}: {err}");
+        for json in [false, true] {
+            let out = run("../app/value.nika", json, false, None, theme());
+            assert_ambient_refusal(&out, json, &err);
+        }
+        std::fs::write(app.join("nika.yaml"), "nika: app\nceiling: 0.50\n").expect("valid");
+        let out = run("../app/value.nika", true, false, None, theme());
+        assert_eq!(out.code, exit::OK, "{caller}: {}", out.text);
+        let payload: serde_json::Value = serde_json::from_str(&out.text).expect("check json");
+        let ceiling = payload["run_budget"]["max_cost_usd"].as_f64();
+        assert_eq!(ceiling, own.map(|_| 0.25), "{caller}: {payload}");
+        assert!(payload.get("project_elsewhere").is_some(), "{payload}");
+    }
+}
+
+/// A project file that does not read above a valid one stops the run too: the check says so.
+#[test]
+fn a_broken_project_above_a_valid_one_is_refused() {
+    let room = tempfile::tempdir().expect("room");
+    let inner = room.path().join("inner");
+    std::fs::create_dir(&inner).expect("inner");
+    std::fs::write(inner.join("value.nika"), WORKFLOW).expect("workflow");
+    std::fs::write(inner.join("nika.yaml"), "nika: inner\n").expect("valid project");
+    let _cwd = crate::cwd::enter(&inner).expect("cwd lease");
+    assert_eq!(
+        run("value.nika", false, false, None, theme()).code,
+        exit::OK
+    );
+    std::fs::write("../nika.yaml", INVALID_PROJECT).expect("invalid project");
+    let outer = std::env::current_dir().expect("cwd");
+    let outer = outer.parent().expect("the room");
+    let err = nika_vocab::project::discover_for_folder(outer).expect_err("project refusal");
+    let out = run("value.nika", false, false, None, theme());
+    assert_ambient_refusal(&out, false, &err);
+}

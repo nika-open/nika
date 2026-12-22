@@ -28,22 +28,34 @@ impl<S, T, H, P, D, C> Runtime<S, T, H, P, D, C> {
         (self.config.standing_world.as_ref()).and_then(nika_builtin::StandingWorld::changed)
     }
 
-    /// The attempt a changed world keeps from going out: not a retry after its backoff, nor
-    /// the first attempt of a task the wave pulled before the stop. The retry its backoff
-    /// announced is not counted, and the child run the last attempt ran rides the stopped
-    /// outcome instead. `None` while the world agrees.
+    /// Whether the operator's Stop reached the run: its own token, or the one a record's latch
+    /// cancels.
+    pub(crate) fn stop_asked(&self) -> bool {
+        (self.cancel.as_ref()).is_some_and(nika_error::CancelCtx::is_cancelled)
+    }
+
+    /// The attempt a stopped run keeps from going out. A changed world keeps back any attempt:
+    /// a retry after its backoff, or the first attempt of a task the wave pulled before the
+    /// stop. The operator's Stop keeps back every attempt but the first (#2529): work the wave
+    /// admitted before it still starts (spec 13 `cancelled` · `operator`). The retry its
+    /// backoff announced is not counted, and the child run the last attempt ran rides the
+    /// stopped outcome instead. `None` while the run goes on.
     pub(crate) fn stopped_before(
         &self,
         attempt: u32,
         retries: &mut Vec<crate::task::RetryStamp>,
         spent: (Option<f64>, Option<nika_types::cost::UnpricedReason>),
     ) -> Option<FailedOutcome> {
-        let why = self.world_changed()?;
+        let withheld = match self.world_changed() {
+            Some(why) => attempt_not_dispatched(&why, spent),
+            None if attempt > 1 && self.stop_asked() => retry_withheld(spent),
+            None => return None,
+        };
         let child = (attempt > 1)
             .then(|| retries.pop())
             .flatten()
             .and_then(|retry| retry.child);
-        Some(attempt_not_dispatched(&why, spent).with_child(child))
+        Some(withheld.with_child(child))
     }
 
     /// The kept unwinds a stop settles (a copy, the lock released at once).
@@ -88,6 +100,19 @@ pub(crate) fn attempt_not_dispatched(
     let record = TaskErrorRecord::new(
         WORLD_CHANGED_CODE,
         format!("approval.world_changed · {why} · the run stopped before this attempt"),
+        false,
+    );
+    FailedOutcome::new(record, cost_usd, cost_unpriced, None).with_operator_cancelled(true)
+}
+
+/// The retry the operator's Stop kept from going out: operator control, never an authored
+/// error, with what the task's earlier attempts spent.
+fn retry_withheld(
+    (cost_usd, cost_unpriced): (Option<f64>, Option<nika_types::cost::UnpricedReason>),
+) -> FailedOutcome {
+    let record = TaskErrorRecord::new(
+        "NIKA-CANCEL-001",
+        "cancelled by the operator before the next attempt could start",
         false,
     );
     FailedOutcome::new(record, cost_usd, cost_unpriced, None).with_operator_cancelled(true)

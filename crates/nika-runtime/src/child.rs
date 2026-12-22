@@ -49,8 +49,12 @@ pub struct ChildCall {
     /// (`NIKA-COMP-001`); the runner resolves it relative to the PARENT
     /// workflow's own location.
     pub target: String,
-    /// Rendered call args — the child's `vars:` inputs (spec 14 law 2 ·
-    /// the typed call; the child's own `--var` refusal law applies).
+    /// Rendered call args — the child's `inputs:` (spec 14 law 2 · the typed
+    /// call). The runner judges each by its declaration before the child
+    /// starts: a text is read as `--var` reads it, a number or a boolean
+    /// becomes its text where only a text can stand (`1` fits
+    /// `{ enum: ["1", "2"] }`), a list or an object never does, and `null`
+    /// goes through an input that may be left out.
     pub args: BTreeMap<String, Value>,
     /// The CHILD's nesting depth (root run = 0 · its children = 1 · …).
     /// Already depth-gated by the runtime before the runner is called.
@@ -213,6 +217,10 @@ pub struct ChildOutcome {
     /// The child's failure surface when `ok == false` — `(code, message)`
     /// of the FIRST terminal failure (the child's own spec-plane code).
     pub failure: Option<(String, String)>,
+    /// The operator's Stop ended the child: no task of it failed by itself. The caller's
+    /// task settles `cancelled`, with the child's spend: no retry, no `on_error:`, and its
+    /// siblings at work finish. `false` for any other end, a changed world's included.
+    pub stopped: bool,
     /// SKELETON (child-depth prompt pause), wired in the integration window. The pause a
     /// child run raised when a `nika:prompt` gate blocked inside it: the
     /// runner carries the child's [`crate::pause::WorkflowPause`] out here

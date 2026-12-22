@@ -23,7 +23,7 @@ fn recorded_routes_carry_their_facts() {
         for model in ["deepseek-flash", "deepseek-v4-pro"] {
             assert_eq!(
                 facts(provider, model),
-                thinks(ThinkingOff::NotReached),
+                thinks(ThinkingOff::Disabled),
                 "{model}"
             );
         }
@@ -88,9 +88,74 @@ fn the_new_rules_carry_only_what_their_pages_state() {
     );
 }
 
+/// The six Gemini 3 text models think by default and no level turns it off (issue 2602). The
+/// record is exact: Vertex, an image model and a name the pages do not list stay unknown.
+#[test]
+fn gemini_3_on_its_own_api_records_what_its_pages_state() {
+    for model in [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+    ] {
+        let caps = model_capabilities("gemini", model);
+        assert!(caps.reasoning, "{model}");
+        assert_eq!(caps.reasoning_facts, thinks(ThinkingOff::Never), "{model}");
+        let mut inputs: Vec<&str> = caps.input_modalities.iter().map(|m| m.as_str()).collect();
+        inputs.sort_unstable();
+        assert_eq!(
+            inputs,
+            ["audio", "image", "pdf", "text", "video"],
+            "{model}"
+        );
+        let vertex = model_capabilities("vertex", model);
+        assert!(!vertex.reasoning, "{model} on Vertex");
+        assert_eq!(vertex.reasoning_facts, ReasoningFacts::default(), "{model}");
+    }
+    for model in ["gemini-3.7-flash", "gemini-3-pro-image"] {
+        assert!(!model_capabilities("gemini", model).reasoning, "{model}");
+        assert_eq!(facts("gemini", model), ReasoningFacts::default(), "{model}");
+    }
+}
+
+/// `OpenAI`'s GPT-4 models are recorded as unable to reason: `reasoning` is not set and the facts
+/// say so. No other rule leaves that pair by accident, so nothing unrecorded reads as unable.
+#[test]
+fn only_the_gpt_4_models_are_recorded_as_unable_to_reason() {
+    let unable = ReasoningFacts::new(Some(false), None, None);
+    for (provider, model) in [
+        ("openai", "gpt-4o"),
+        ("openai", "gpt-4o-mini"),
+        ("openai", "gpt-4.1"),
+        ("openai", "gpt-4-turbo"),
+        ("openrouter", "gpt-4o"),
+        ("azure", "gpt-4o"),
+    ] {
+        assert!(!model_capabilities(provider, model).reasoning, "{model}");
+        assert_eq!(facts(provider, model), unable, "{provider}/{model}");
+    }
+    for row in crate::all_providers() {
+        for model in row.models {
+            let caps = model_capabilities(row.id, model.model);
+            if !caps.reasoning && caps.reasoning_facts.reasons_by_default == Some(false) {
+                assert!(
+                    model.model.starts_with("gpt-4"),
+                    "{}/{}",
+                    row.id,
+                    model.model
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn unrecorded_routes_stay_unknown() {
     for (provider, model) in [
+        ("openai", "gpt-3.5-turbo"),
+        ("groq", "openai/gpt-oss-120b"),
         ("gemini", "gemini-2.5-flash-lite"),
         ("vertex", "gemini-2.5-flash"),
         ("openrouter", "anthropic/claude-sonnet-4-5-20250929"),

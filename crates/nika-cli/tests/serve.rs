@@ -407,6 +407,27 @@ fn serve_stops_cleanly_on_sigterm() {
     drop(lease);
 }
 
+/// The help of `--bind` names every thing the door needs, the project file included (#2349).
+#[test]
+fn the_help_of_bind_names_the_project_file() {
+    let out = bin().args(["serve", "--help"]).output().expect("the help");
+    assert_eq!(out.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&out.stdout);
+    let bind = help
+        .split("--bind <ADDR>")
+        .nth(1)
+        .and_then(|rest| rest.split("--workflows <DIR>").next())
+        .expect("the entry of --bind")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        bind,
+        "Bind an authenticated HTTP listener. Requires `--workflows`, `--token-file` and a \
+         project: a `nika.yaml` in this folder or above it (`nika init` writes one)"
+    );
+}
+
 /// A refused registry must return before the HTTP listener can become resident.
 #[cfg(unix)]
 #[test]
@@ -457,7 +478,16 @@ fn missing_project_refuses_before_binding_or_creating_resident_state() {
         out.stdout.is_empty(),
         "a refusal of the resident goes to stderr: {text}"
     );
-    assert!(text.contains("nothing armed"), "{text}");
+    // The door asked for is the door the refusal speaks of (#2349): the missing file, and
+    // nothing about beats.
+    assert!(
+        text.starts_with(
+            "serve · --bind opens the HTTP door of a project, and there is no `nika.yaml` in \
+             this folder or above it\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("armed"), "{text}");
     assert!(
         text.contains("fix: `nika init` writes the project's starter files, a commented `nika.yaml` among them"),
         "{text}"
@@ -537,6 +567,58 @@ fn a_workflows_path_the_registry_cannot_open_is_refused_on_stderr_by_flag_and_pa
         !dir.path().join(".nika").exists(),
         "refusal creates no resident state"
     );
+}
+
+/// `--workflows` names a folder of the project: one outside it is refused at
+/// launch, in words, with nothing bound and no resident state created.
+#[cfg(unix)]
+#[test]
+fn a_served_folder_outside_the_project_is_refused_at_launch() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("isolated parent");
+    // The real path: a folder reached through a link is refused for the link.
+    let parent = dir.path().canonicalize().expect("real path");
+    let project = parent.join("project");
+    let elsewhere = parent.join("elsewhere");
+    std::fs::create_dir(&project).expect("project");
+    std::fs::create_dir(&elsewhere).expect("another folder");
+    std::fs::write(project.join("nika.yaml"), "nika: proj\n").expect("registry");
+    let token = project.join("token");
+    std::fs::write(&token, "test-only-credential-material-0123456789").expect("token");
+    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600))
+        .expect("private token");
+    // Keep this port occupied: reaching bind would produce the wrong refusal.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port canary");
+    let address = listener.local_addr().expect("local address").to_string();
+    for given in [
+        "../elsewhere",
+        elsewhere.to_str().expect("UTF-8 path"),
+        "..",
+    ] {
+        let out = bin()
+            .args([
+                "serve",
+                "--bind",
+                &address,
+                "--workflows",
+                given,
+                "--token-file",
+                "token",
+            ])
+            .current_dir(&project)
+            .env("NIKA_KEYCHAIN", "off")
+            .output()
+            .expect("serve refusal");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{given}: {stderr}");
+        assert!(
+            stderr.contains(
+                "serve · the served folder (--workflows) is outside the project root: move it \
+                 into the project, or start `nika serve` in the project that holds it"
+            ),
+            "{given}: {stderr}"
+        );
+    }
 }
 
 // ── Native authoring on the compile door (S06): the operator's explicit seat ──
@@ -688,47 +770,6 @@ fn secure_token(dir: &std::path::Path) {
     std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).expect("mode");
 }
 
-#[cfg(unix)]
-fn free_address() -> String {
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
-    format!("127.0.0.1:{}", probe.local_addr().expect("address").port())
-}
-
-/// `nika serve` seating a native authoring model (`seat` flags) in a clean environment (`env`).
-#[cfg(unix)]
-fn native_serve(
-    dir: &std::path::Path,
-    address: &str,
-    seat: &[&str],
-    env: &[(&str, &str)],
-) -> std::process::Child {
-    let home = dir.join("home");
-    std::fs::create_dir_all(&home).expect("home");
-    let mut command = bin();
-    command
-        .args([
-            "serve",
-            "--bind",
-            address,
-            "--workflows",
-            "workflows",
-            "--token-file",
-            "token",
-        ])
-        .args(seat)
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &home)
-        .env("NIKA_KEYCHAIN", "off")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    command.spawn().expect("spawn serve")
-}
-
 /// The public health body, once the listener answers it.
 #[cfg(unix)]
 fn healthy(address: &str, child: &mut std::process::Child) -> String {
@@ -784,8 +825,7 @@ fn serve_sessions_advertises_the_session_host_only_when_named() {
     for (flags, advertised) in [(&["--sessions"][..], true), (&[][..], false)] {
         let dir = project("sessions-flag", &quiet_daily(), &[("doctor.nika", TRUE)]);
         secure_token(&dir);
-        let address = free_address();
-        let mut child = native_serve(&dir, &address, flags, &[]);
+        let (mut child, address) = serve_on_its_own_port(&dir, flags, &[]);
         let health = healthy(&address, &mut child);
         assert_eq!(
             health.contains("sessionHost"),
@@ -962,11 +1002,9 @@ fn serve_authors_natively_over_http_only_for_an_explicit_caller() {
     let dir = project("native-http", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
     let token_value = TOKEN_VALUE;
-    let address = free_address();
     let base = format!("127.0.0.1:{}", seat.port);
-    let mut child = native_serve(
+    let (mut child, address) = serve_on_its_own_port(
         &dir,
-        &address,
         &[
             "--authoring-model",
             "vllm/s06-seat",
@@ -1064,11 +1102,9 @@ fn the_key_the_environment_resolves_for_the_seat_is_withheld() {
         &[("doctor.nika", TRUE)],
     );
     secure_token(&dir);
-    let address = free_address();
     let base = format!("http://127.0.0.1:{}/v1/chat/completions", seat.port);
-    let mut child = native_serve(
+    let (mut child, address) = serve_on_its_own_port(
         &dir,
-        &address,
         &[
             "--authoring-model",
             "mistral/s19-seat",
@@ -1115,11 +1151,9 @@ fn serve_stops_a_pending_native_round_on_sigterm_without_a_repair() {
     let seat = seat(broken, true);
     let dir = project("native-sigterm", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
-    let address = free_address();
     let base = format!("127.0.0.1:{}", seat.port);
-    let mut child = native_serve(
+    let (mut child, address) = serve_on_its_own_port(
         &dir,
-        &address,
         &[
             "--authoring-model",
             "vllm/s06-seat",
@@ -1204,17 +1238,16 @@ fn an_unreviewed_api_route_refuses_before_any_job_effect() {
         &[("unreviewed.nika", WORKFLOW)],
     );
     secure_token(&dir);
-    let address = free_address();
     let base = format!("http://127.0.0.1:{}/v1/chat/completions", seat.port);
-    let mut serve = OwnedServe(Some(native_serve(
+    let (child, address) = serve_on_its_own_port(
         &dir,
-        &address,
         &[],
         &[
             ("NIKA_OPENAI_BASE_URL", base.as_str()),
             ("NIKA_OPENAI_API_KEY", "synthetic-unreviewed-route-key"),
         ],
-    )));
+    );
+    let mut serve = OwnedServe(Some(child));
     let _health = healthy(&address, serve.0.as_mut().expect("owned serve"));
     let job = r#"{"workflow":"workflows/unreviewed.nika"}"#;
     let (status, _, admitted) = http(
@@ -1317,7 +1350,7 @@ fn mcp_registered(dir: &std::path::Path) {
 
 /// The operator's approval of `abench`, as `nika mcp approve` records it: each tool's snapshot
 /// beside its own pin, which the lockfile's reader checks again, under the registry's identity,
-/// and the approval on record in the served process's home (`dir/home`, see `native_serve`).
+/// and the approval on record in the served process's home (`dir/home`, see [`serve_on_its_own_port`]).
 #[cfg(unix)]
 fn mcp_approved(dir: &std::path::Path) {
     let schema = serde_json::json!({"type": "object", "properties": {"query": {"type": "string"}},
@@ -1362,11 +1395,9 @@ fn serve_judges_a_pinned_mcp_step_and_holds_an_unapproved_one() {
     let dir = project("native-mcp-pins", &quiet_daily(), &[("doctor.nika", TRUE)]);
     secure_token(&dir);
     mcp_registered(&dir);
-    let address = free_address();
     let base = format!("127.0.0.1:{}", seat.port);
-    let mut serve = OwnedServe(Some(native_serve(
+    let (child, address) = serve_on_its_own_port(
         &dir,
-        &address,
         &[
             "--authoring-model",
             "vllm/s06-seat",
@@ -1376,11 +1407,13 @@ fn serve_judges_a_pinned_mcp_step_and_holds_an_unapproved_one() {
             "2048",
         ],
         &[("NIKA_VLLM_BASE_URL", base.as_str())],
-    )));
+    );
+    let mut serve = OwnedServe(Some(child));
     let _health = healthy(&address, serve.0.as_mut().expect("owned serve"));
     let fresh = serde_json::json!({
         "compile_version": 2, "mode": "create", "cognition": "explicitProvider",
         "intent": MCP_INTENT,
+        "answers": {"effect.send.approval": "automatic"},
     })
     .to_string();
     let verdict = |body: &str| -> (serde_json::Value, serde_json::Value) {
@@ -1868,6 +1901,100 @@ fn a_cost_policy_the_launch_cannot_hold_refuses_before_binding() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A served job's run judges the values it gives a child as the CLI does: a value outside what
+/// the child declares fails the job before any task of the child runs.
+#[cfg(unix)]
+#[test]
+fn a_served_job_judges_what_it_gives_a_child() {
+    const CHILD: &str = concat!(
+        "nika: bounded-child\n",
+        "inputs:\n",
+        "  n: { type: { integer: { max: 10 } }, default: 5 }\n",
+        "permits: { exec: [\"touch\"], fs: { write: [\"ran/**\"] } }\n",
+        "tasks:\n",
+        "  mark: { exec: { command: [\"touch\", \"ran/mark\"] } }\n",
+    );
+    const PARENT: &str = concat!(
+        "nika: bounded-parent\n",
+        "inputs:\n",
+        "  n: { type: string, required: true }\n",
+        "permits: { exec: [\"touch\"], fs: { write: [\"ran/**\"] } }\n",
+        "tasks:\n",
+        "  call:\n",
+        "    invoke: { workflow: \"./child.nika\", args: { n: \"${{ inputs.n }}\" } }\n",
+    );
+    /// A caught regression panics before the clean stop: the server is then killed and reaped
+    /// on unwind, and the temp project stays behind as evidence.
+    struct OwnedServe(Option<std::process::Child>);
+    impl Drop for OwnedServe {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let dir = project(
+        "child-args",
+        "nika: child-args\n",
+        &[("child.nika", CHILD), ("parent.nika", PARENT)],
+    );
+    std::fs::create_dir_all(dir.join("ran")).expect("the child's folder");
+    secure_token(&dir);
+    let (child, address) = serve_on_its_own_port(&dir, &[], &[]);
+    let mut serve = OwnedServe(Some(child));
+    let settled = |value: &str| {
+        let job = format!(r#"{{"workflow":"workflows/parent.nika","inputs":{{"n":"{value}"}}}}"#);
+        let (status, _, admitted) = http(
+            &address,
+            &format!(
+                "POST /v1/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nIdempotency-Key: child-args-{value}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{job}",
+                job.len()
+            ),
+        );
+        assert_eq!(status, 202, "{admitted}");
+        let admitted: serde_json::Value = serde_json::from_str(&admitted).expect("admission");
+        let id = admitted["id"].as_str().expect("job id").to_owned();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let (status, _, body) = http(
+                &address,
+                &format!(
+                    "GET /v1/jobs/{id} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nConnection: close\r\n\r\n"
+                ),
+            );
+            assert_eq!(status, 200, "{body}");
+            let record: serde_json::Value = serde_json::from_str(&body).expect("job body");
+            if record["status"] != "queued" && record["status"] != "running" {
+                break record;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the job never settled: {record}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let ran = dir.join("ran/mark");
+    let refused = settled("99");
+    assert_eq!(refused["status"], "failed", "{refused}");
+    assert!(!ran.exists(), "the child ran: {refused}");
+    let green = settled("10");
+    assert_eq!(green["status"], "succeeded", "{green}");
+    assert!(ran.is_file(), "{green}");
+    let mut child = serve.0.take().expect("owned serve");
+    assert_eq!(terminate(&mut child), Some(0));
+    let traces = std::fs::read_dir(dir.join(".nika/traces")).expect("the jobs' traces");
+    let said: String = traces
+        .filter_map(|entry| std::fs::read_to_string(entry.expect("a trace").path()).ok())
+        .collect();
+    assert!(
+        said.contains("NIKA-COMP-004") && said.contains("task `call`"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A served job's run keeps its holds under the operator's home the server was started with
 /// (`HOME`): a job refused because its run created a project file in its workflow's own folder,
 /// below the top of its write grant, holds that file in the guard folder of the file's folder.
@@ -1946,4 +2073,212 @@ fn a_served_job_refused_for_a_created_project_file_holds_it_under_the_home() {
     assert_eq!(record["root"], flows.display().to_string());
     assert_eq!(record["held"]["nika.yaml"]["kind"], "file");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The body of an authorized `GET` of `path`.
+#[cfg(unix)]
+fn authorized_get(address: &str, path: &str) -> String {
+    let (status, _, body) = http(
+        address,
+        &format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+/// The settled record of a job of `workflows/<name>.nika`, and its event stream.
+#[cfg(unix)]
+fn settled_job(address: &str, name: &str) -> (serde_json::Value, String) {
+    let job = format!("{{\"workflow\":\"workflows/{name}.nika\"}}");
+    let (status, _, admitted) = http(
+        address,
+        &format!(
+            "POST /v1/jobs HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nIdempotency-Key: settled-{name}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{job}",
+            job.len()
+        ),
+    );
+    assert_eq!(status, 202, "{admitted}");
+    let admitted: serde_json::Value = serde_json::from_str(&admitted).expect("admission body");
+    let path = format!("/v1/jobs/{}", admitted["id"].as_str().expect("job id"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let body = authorized_get(address, &path);
+        let record: serde_json::Value = serde_json::from_str(&body).expect("job body");
+        if record["status"] != "queued" && record["status"] != "running" {
+            return (record, authorized_get(address, &format!("{path}/events")));
+        }
+        assert!(std::time::Instant::now() < deadline, "unsettled: {record}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Every file under `dir` but the `.txt` ones, which the jobs print.
+#[cfg(unix)]
+fn files_kept(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("folder").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files_kept(&path, files);
+        } else if path.is_file() && path.extension().is_none_or(|kind| kind != "txt") {
+            files.push(path);
+        }
+    }
+}
+
+/// The reason of a failed job is in the journal's words on every surface of the resident: the
+/// job's answer, its event stream and the file its jobs are kept in.
+#[cfg(unix)]
+#[test]
+fn a_served_job_tells_its_failure_in_the_journals_words() {
+    const HELD: &str = "Zq7%Xw9@Jk3\"Vb5\\Yh8";
+    /// A caught regression panics before the clean stop: the server is then killed and reaped
+    /// on unwind, and the temp project stays behind as evidence.
+    struct OwnedServe(Option<std::process::Child>);
+    impl Drop for OwnedServe {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let printing = |name: &str, extract: &str| {
+        format!(
+            "nika: {name}\npermits: {{ exec: [\"cat\"], fs: {{ read: [\"**/*.txt\", \"*.txt\"] }} }}\nsecrets:\n  token: {{ source: env, key: NIKA_SYNTHETIC_TEST_SECRET }}\ntasks:\n  show:\n    exec: {{ command: [\"cat\", \"{name}.txt\"] }}\n    extract: {{ n: \"{extract}\" }}\n"
+        )
+    };
+    let (short, cut) = (printing("short", "tonumber"), printing("cut", ".total"));
+    let dir = project(
+        "failure-words",
+        "nika: failure-words\n",
+        &[("short.nika", &short), ("cut.nika", &cut)],
+    );
+    let around = format!("{}{HELD}{}", "~".repeat(300), "~".repeat(12));
+    for (name, text) in [("short.txt", HELD), ("cut.txt", &around)] {
+        std::fs::write(dir.join(name), text).expect("a printed text");
+        std::fs::write(dir.join("workflows").join(name), text).expect("a printed text");
+    }
+    secure_token(&dir);
+    let env = [("NIKA_SYNTHETIC_TEST_SECRET", HELD)];
+    let (child, address) = serve_on_its_own_port(&dir, &[], &env);
+    let mut serve = OwnedServe(Some(child));
+    let mut told = Vec::new();
+    for name in ["short", "cut"] {
+        let (settled, events) = settled_job(&address, name);
+        assert_eq!(settled["status"], "failed", "{settled}");
+        assert_eq!(settled["error"]["code"], "NIKA-VAR-004", "{settled}");
+        told.extend([settled.to_string(), events]);
+    }
+    let mut child = serve.0.take().expect("owned serve");
+    assert_eq!(terminate(&mut child), Some(0));
+    let mut files = Vec::new();
+    files_kept(&dir, &mut files);
+    assert!(
+        files.iter().any(|file| file.ends_with("jobs/state.json")),
+        "the jobs are kept: {files:?}"
+    );
+    let read = |file| String::from_utf8_lossy(&std::fs::read(file).expect("file")).into_owned();
+    told.extend(files.iter().map(read));
+    // Parts of the value no digest, name or time can spell.
+    for part in ["Zq7%", "%Xw9", "9@Jk", "Jk3\"", "Jk3\\", "Vb5\\", "\\Yh8"] {
+        for text in &told {
+            assert!(!text.contains(part), "{part}: {text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An adapter that answers the handshake at once and is slow at the request named `SLOW_AT`.
+#[cfg(unix)]
+const SLOW_ADAPTER: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("method") == "SLOW_AT":
+        time.sleep(120)
+    elif req.get("method") == "initialize":
+        result = {
+            "protocolVersion": 1,
+            "agentInfo": {"name": "@agentclientprotocol/codex-acp", "version": "1.13.1"},
+        }
+        print(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}), flush=True)
+"#;
+
+/// The offer row a resident gives for an adapter slow at `slow_at`, started with
+/// `NIKA_HARNESS_PROBE_SECS` at `seconds`: its status, its code and its reason. The adapter is a
+/// stub: no agent application is on the `PATH` the resident gets.
+#[cfg(unix)]
+fn offer_of_a_slow_adapter(name: &str, slow_at: &str, seconds: &str) -> [String; 3] {
+    use std::os::unix::fs::PermissionsExt as _;
+    struct OwnedServe(Option<std::process::Child>);
+    impl Drop for OwnedServe {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let workflow = "nika: offer-probe\nmodel: openai/gpt-5.2\nrun:\n  access: { via: codex, protocol: acp }\ntasks:\n  hello:\n    agent: { prompt: \"say ok\", max_tokens_total: 2000 }\n";
+    let dir = project(name, "nika: offer-probe\n", &[("hello.nika", workflow)]);
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("the stub's folder");
+    let adapter = bin.join("codex-acp");
+    std::fs::write(&adapter, SLOW_ADAPTER.replace("SLOW_AT", slow_at)).expect("the stub");
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    secure_token(&dir);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let (child, address) = serve_on_its_own_port(
+        &dir,
+        &[],
+        &[("PATH", &path), ("NIKA_HARNESS_PROBE_SECS", seconds)],
+    );
+    let mut serve = OwnedServe(Some(child));
+    let (status, _, body) = http(
+        &address,
+        &format!(
+            "GET /v1/access-offers/workflows/hello.nika HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN_VALUE}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    let mut child = serve.0.take().expect("owned serve");
+    assert_eq!(terminate(&mut child), Some(0));
+    assert_eq!(status, 200, "{body}");
+    let offer: serde_json::Value = serde_json::from_str(&body).expect("offer body");
+    let _ = std::fs::remove_dir_all(dir);
+    ["status", "code", "reason"].map(|member| {
+        let said = offer["routes"][0][member].as_str();
+        said.unwrap_or_else(|| panic!("no {member}: {offer}"))
+            .to_owned()
+    })
+}
+
+/// #2486, #2507 · the offer a resident reads follows `NIKA_HARNESS_PROBE_SECS`: past that wait,
+/// an adapter that answered the handshake is transient (NIKA-1804), and the reason names the
+/// wait it had and the variable that sets it.
+#[cfg(unix)]
+#[test]
+fn an_access_offer_waits_as_long_as_the_probe_variable_says() {
+    let [status, code, reason] = offer_of_a_slow_adapter("offer-probe", "session/new", "8");
+    assert_eq!([&*status, &*code], ["unavailable", "NIKA-1804"], "{reason}");
+    assert!(
+        reason.contains("did not report its offer in 8s")
+            && reason.contains("`NIKA_HARNESS_PROBE_SECS` sets this wait"),
+        "{reason}"
+    );
+}
+
+/// Whichever step was slow, whatever the variable says: an adapter that started and never
+/// answered the handshake is as transient, under a wait shorter than the default too.
+#[cfg(unix)]
+#[test]
+fn an_adapter_silent_at_the_handshake_is_transient_under_a_short_wait() {
+    let [status, code, reason] = offer_of_a_slow_adapter("offer-silent", "initialize", "2");
+    assert_eq!([&*status, &*code], ["unavailable", "NIKA-1804"], "{reason}");
+    assert!(
+        reason.contains("did not report its offer in 2s")
+            && reason.contains("`NIKA_HARNESS_PROBE_SECS` sets this wait"),
+        "{reason}"
+    );
 }

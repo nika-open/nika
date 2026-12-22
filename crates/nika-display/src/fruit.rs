@@ -22,6 +22,8 @@
 //!    empty answer), the closing surface says it. A caution is a
 //!    reading aid, never a verdict: the exit code does not change.
 
+use std::collections::BTreeSet;
+
 use crate::state::{RunView, TaskRow, TaskState};
 
 /// One file the run materialized, folded from a write-shaped row.
@@ -56,66 +58,137 @@ fn is_infer(row: &TaskRow) -> bool {
             .is_some_and(|n| n.starts_with("infer · ") || n.starts_with("agent · "))
 }
 
-/// The write-shaped builtins whose OUTPUT is the path they materialized.
-/// Deliberately the taught pair only (`nika:write` · `nika:edit`) — an
-/// `exec` side-effect or an mcp tool write has no path contract to read.
-fn write_verb(row: &TaskRow) -> Option<&'static str> {
-    match row.started_note.as_deref() {
-        Some("invoke · nika:write") => Some("wrote"),
-        Some("invoke · nika:edit") => Some("edited"),
-        _ => None,
+/// The builtin a row's value answers for, and whether it answers once per item of a `for_each`.
+/// A single call's note names it (`invoke · nika:write`); a fan-out's note counts its items, so
+/// its tool is the one the task's permit decisions allowed ([`RunView::fan_tool`], #2562).
+fn tool_of<'a>(view: &'a RunView, row: &'a TaskRow) -> Option<(&'a str, bool)> {
+    let note = row.started_note.as_deref()?;
+    if let Some(tool) = note.strip_prefix("invoke · ") {
+        return Some((tool, false));
+    }
+    note.strip_prefix("for_each · ")?;
+    Some((view.fan_tool(&row.id)?, true))
+}
+
+/// The files one answer of `tool` names, with their verb (spec stdlib): the write pair returns
+/// the path it wrote, `nika:image_generate` one `images[].path` per image, `nika:image_compose`
+/// and `nika:image_fx` one top-level `path`, with `skipped_existing` when identical bytes were
+/// already there. These builtins only: an `exec` side effect or an MCP tool's write has no path
+/// contract to read, and an answer of any other shape is read as nothing rather than guessed.
+fn answered_files(tool: &str, answer: &serde_json::Value) -> Vec<WroteFile> {
+    let file = |verb: &'static str, path: Option<&serde_json::Value>| {
+        let path = path?.as_str()?.to_owned();
+        Some(WroteFile { verb, path })
+    };
+    match tool {
+        "nika:write" => file("wrote", Some(answer)).into_iter().collect(),
+        "nika:edit" => file("edited", Some(answer)).into_iter().collect(),
+        "nika:image_generate" => (answer.get("images").and_then(serde_json::Value::as_array))
+            .into_iter()
+            .flatten()
+            .filter_map(|image| file("wrote", image.get("path")))
+            .collect(),
+        "nika:image_compose" | "nika:image_fx" => {
+            let kept = answer.get("skipped_existing") == Some(&serde_json::Value::Bool(true));
+            let verb = if kept { "kept" } else { "wrote" };
+            file(verb, answer.get("path")).into_iter().collect()
+        }
+        _ => Vec::new(),
     }
 }
 
-/// The image builtins whose output OBJECT names the files they wrote (spec stdlib):
-/// `nika:image_generate` one `images[].path` per image, `nika:image_compose` and
-/// `nika:image_fx` one top-level `path`. Like the write pair, the builtin returns what it
-/// wrote; a value of any other shape is read as nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Media {
-    /// `images[].path`.
-    Images,
-    /// One `path`, with `skipped_existing` when identical bytes were already there.
-    Path,
-}
-
-fn media_builtin(row: &TaskRow) -> Option<Media> {
-    match row.started_note.as_deref() {
-        Some("invoke · nika:image_generate") => Some(Media::Images),
-        Some("invoke · nika:image_compose" | "invoke · nika:image_fx") => Some(Media::Path),
-        _ => None,
+/// The answers of a fan-out's items that settled `ok`: a failed item holds null and a recovered
+/// one the author's substitute, and neither wrote its file. With no readable item table, only a
+/// fan-out that repaired nothing is read.
+fn ok_answers(row: &TaskRow, answers: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
+    let items: Option<Vec<serde_json::Value>> =
+        (row.items_json.as_deref()).and_then(|text| serde_json::from_str(text).ok());
+    match items {
+        Some(items) if items.len() == answers.len() => (answers.into_iter().zip(items))
+            .filter(|(_, item)| item.get("status").and_then(|s| s.as_str()) == Some("ok"))
+            .map(|(answer, _)| answer)
+            .collect(),
+        _ if row.recovered => Vec::new(),
+        _ => answers,
     }
 }
 
-/// The files one image builtin's output names, with their verb. Only a single call's row is
-/// read: a `for_each` row starts with its own note (`for_each · N items`), never the builtin's.
-fn media_files(media: Media, output: &serde_json::Value) -> Vec<(&'static str, String)> {
-    let path = |value: &serde_json::Value| value.get("path")?.as_str().map(str::to_owned);
-    match media {
-        Media::Images => (output.get("images").and_then(serde_json::Value::as_array))
-            .map(|images| {
-                images
-                    .iter()
-                    .filter_map(path)
-                    .map(|p| ("wrote", p))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        Media::Path => {
-            let kept = output.get("skipped_existing") == Some(&serde_json::Value::Bool(true));
-            path(output)
-                .map(|p| vec![(if kept { "kept" } else { "wrote" }, p)])
-                .unwrap_or_default()
+/// The files the builtin of one settled row wrote, and whether a fan-out wrote them.
+///
+/// Those of a fan-out are not named once the run failed: the teardown moves the files a failed
+/// run created, after this card is printed, and says on stderr where each one went.
+fn row_files(view: &RunView, row: &TaskRow) -> Option<(Vec<WroteFile>, bool)> {
+    let (tool, fan) = tool_of(view, row)?;
+    let failed = view.verdict == Some(false) && !view.cancelled;
+    // A recovered write is Ok because the recover arm supplied a substitute, not because the
+    // effect landed: prefixing `wrote` to that substitute is the lie (issue 1045). A fan-out
+    // says it item by item.
+    let unwritten = if fan { failed } else { row.recovered };
+    if unwritten {
+        return None;
+    }
+    let answers = match serde_json::from_str(row.output_json.as_deref()?).ok()? {
+        serde_json::Value::Array(answers) if fan => ok_answers(row, answers),
+        serde_json::Value::Array(answers) => answers,
+        one => vec![one],
+    };
+    let files = answers
+        .iter()
+        .flat_map(|answer| answered_files(tool, answer));
+    Some((files.collect(), fan))
+}
+
+/// Every file the run's settled rows wrote, in row order and each path once, grouped by the
+/// line that names it on a card: one file, or the files of one fan-out. Then how many more the
+/// fold counted without keeping their paths.
+///
+/// An `agent:` task under `images: { save: }` wrote its seat's images through Nika: their paths
+/// come from its image frames ([`RunView::saved_images`]), never from the seat's own claim.
+fn batches(view: &RunView) -> (Vec<Vec<WroteFile>>, u64) {
+    let mut seen = BTreeSet::new();
+    let mut fresh = |mut files: Vec<WroteFile>| {
+        files.retain(|file| seen.insert(file.path.clone()));
+        files
+    };
+    let one_each = |files: Vec<WroteFile>| files.into_iter().map(|file| vec![file]);
+    let mut batches: Vec<Vec<WroteFile>> = Vec::new();
+    let mut more = 0_u64;
+    for row in view.rows() {
+        if row.state != TaskState::Ok {
+            continue;
+        }
+        if !row.recovered {
+            let (saved, saved_more) = view.saved_images(&row.id);
+            let saved = (saved.iter().cloned()).map(|path| WroteFile {
+                verb: "wrote",
+                path,
+            });
+            batches.extend(one_each(fresh(saved.collect())));
+            more = more.saturating_add(saved_more);
+        }
+        match row_files(view, row) {
+            Some((files, true)) => {
+                // Only an image builtin's items can differ: some found their bytes already there.
+                let (kept, written): (Vec<_>, Vec<_>) = fresh(files)
+                    .into_iter()
+                    .partition(|file| file.verb == "kept");
+                batches.extend(
+                    [written, kept]
+                        .into_iter()
+                        .filter(|files| !files.is_empty()),
+                );
+            }
+            Some((files, false)) => batches.extend(one_each(fresh(files))),
+            None => {}
         }
     }
+    (batches, more)
 }
 
 /// Every file the run's settled write rows materialized, in row order,
 /// de-duplicated (a re-written path reads once). A `for_each` write
-/// settles as ONE row carrying an array of paths — each fans out here.
-/// An `agent:` task under `images: { save: }` wrote its seat's images
-/// through Nika: their paths come from its image frames
-/// ([`RunView::saved_images`]), never from the seat's own claim.
+/// settles as ONE row carrying an array of paths — each fans out here,
+/// less the items that failed or were recovered.
 #[must_use]
 pub fn written_files(view: &RunView) -> Vec<WroteFile> {
     written(view).0
@@ -126,59 +199,136 @@ pub fn written_files(view: &RunView) -> Vec<WroteFile> {
 /// line can say `+N more` exactly.
 #[must_use]
 pub fn written(view: &RunView) -> (Vec<WroteFile>, u64) {
-    fn keep(seen: &mut Vec<WroteFile>, verb: &'static str, path: String) {
-        if !seen.iter().any(|f| f.path == path) {
-            seen.push(WroteFile { verb, path });
-        }
+    let (batches, more) = batches(view);
+    (batches.into_iter().flatten().collect(), more)
+}
+
+/// Lines a closing card gives to files before it counts the rest.
+const FILE_LINES: usize = 3;
+
+/// Widest a line that names several files grows (characters): inside the verdict card's rows,
+/// so the card never cuts a name.
+const FOLD_CELLS: usize = 52;
+
+/// What a closing card says of the files the run wrote: at most three lines, then `… +N more
+/// files`, N counting every file no line names. The files of one fan-out share a line (#2562):
+/// `wrote 3 files in ./out/ (a.txt, b.txt, c.txt)`. `size` answers the size of a file named
+/// alone, `None` when the reader has no honest one (this crate does no I/O).
+///
+/// `stood` holds the paths the run wrote over a file that was already there, by the caller's
+/// record. A rehearsal says it `replaced` those (#2573), before the files it only wrote so that
+/// the count never hides one, then what they hold now.
+#[must_use]
+pub fn file_notes(
+    view: &RunView,
+    size: impl Fn(&str) -> Option<usize>,
+    stood: &BTreeSet<String>,
+) -> Vec<String> {
+    let (mut batches, uncounted) = batches(view);
+    let mut replaced = 0;
+    if rehearsal(view) {
+        (batches, replaced) = replaced_first(batches, stood);
     }
-    let mut seen: Vec<WroteFile> = Vec::new();
-    let mut more = 0_u64;
-    for row in view.rows() {
-        if row.state != TaskState::Ok {
-            continue;
-        }
-        // A recovered write is Ok because the recover arm supplied a
-        // substitute, not because the effect landed. Prefixing `wrote`
-        // to that substitute is the lie (issue 1045).
-        if row.recovered {
-            continue;
-        }
-        let (saved, saved_more) = view.saved_images(&row.id);
-        for path in saved {
-            keep(&mut seen, "wrote", path.clone());
-        }
-        more = more.saturating_add(saved_more);
-        if let Some(media) = media_builtin(row) {
-            let text = row.output_json.as_deref().unwrap_or("null");
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
-                for (verb, path) in media_files(media, &value) {
-                    keep(&mut seen, verb, path);
+    let mut notes: Vec<String> = (batches.iter().take(FILE_LINES))
+        .map(|batch| match batch.as_slice() {
+            // Stat the real path, print the escaped one (#2050).
+            [file] => match size(&file.path) {
+                Some(bytes) => {
+                    let bytes = crate::shape::fmt_bytes(bytes);
+                    format!("{} {} ({bytes})", file.verb, file.printed_path())
                 }
-            }
-            continue;
-        }
-        let Some(verb) = write_verb(row) else {
-            continue;
-        };
-        let Some(text) = row.output_json.as_deref() else {
-            continue;
-        };
-        // The builtin's contract: ONE path string · a fan-out's array of
-        // them. Anything else is not a path read — render nothing rather
-        // than a guess (the hand-edited-trace stance shape.rs holds).
-        match serde_json::from_str(text) {
-            Ok(serde_json::Value::String(path)) => keep(&mut seen, verb, path),
-            Ok(serde_json::Value::Array(items)) => {
-                for item in items {
-                    if let serde_json::Value::String(path) = item {
-                        keep(&mut seen, verb, path);
-                    }
-                }
-            }
-            _ => {}
-        }
+                None => format!("{} {}", file.verb, file.printed_path()),
+            },
+            files => folded(files),
+        })
+        .collect();
+    let left: usize = batches.iter().skip(FILE_LINES).map(Vec::len).sum();
+    let more = u64::try_from(left)
+        .unwrap_or(u64::MAX)
+        .saturating_add(uncounted);
+    if more > 0 {
+        notes.push(format!("… +{more} more files"));
     }
-    (seen, more)
+    match replaced {
+        0 => {}
+        1 => notes.push("the replaced file now holds this rehearsal's output".to_owned()),
+        _ => notes.push("the replaced files now hold this rehearsal's output".to_owned()),
+    }
+    notes
+}
+
+/// `batches` with the files written over one of `stood` said to be `replaced`, each on the lines
+/// of its own batch and ahead of the others, and how many they are.
+fn replaced_first(
+    batches: Vec<Vec<WroteFile>>,
+    stood: &BTreeSet<String>,
+) -> (Vec<Vec<WroteFile>>, usize) {
+    let mut replaced: Vec<Vec<WroteFile>> = Vec::new();
+    let mut others: Vec<Vec<WroteFile>> = Vec::new();
+    for batch in batches {
+        let (mut over, new): (Vec<_>, Vec<_>) = (batch.into_iter())
+            .partition(|file| file.verb == "wrote" && stood.contains(&file.path));
+        for file in &mut over {
+            file.verb = "replaced";
+        }
+        replaced.push(over);
+        others.push(new);
+    }
+    let count = replaced.iter().map(Vec::len).sum();
+    replaced.append(&mut others);
+    replaced.retain(|batch| !batch.is_empty());
+    (replaced, count)
+}
+
+/// One line for the files of a fan-out: how many, the deepest folder that holds them all, and
+/// as many names as fit in [`FOLD_CELLS`].
+fn folded(files: &[WroteFile]) -> String {
+    use crate::render::escape_controls;
+    let verb = files.first().map_or("wrote", |file| file.verb);
+    let folder = common_folder(files);
+    let mut line = format!("{verb} {} files", files.len());
+    if !folder.is_empty() {
+        line = format!("{line} in {}", escape_controls(folder));
+    }
+    let mut named = 0;
+    for file in files {
+        let name = file.path.strip_prefix(folder).unwrap_or(&file.path);
+        let opening = if named == 0 { " (" } else { ", " };
+        let next = format!("{line}{opening}{}", escape_controls(name));
+        let left = files.len() - named - 1;
+        let closing = if left == 0 {
+            1
+        } else {
+            format!(", +{left} more)").len()
+        };
+        if next.chars().count() + closing > FOLD_CELLS {
+            break;
+        }
+        line = next;
+        named += 1;
+    }
+    match files.len() - named {
+        _ if named == 0 => line,
+        0 => format!("{line})"),
+        left => format!("{line}, +{left} more)"),
+    }
+}
+
+/// The deepest folder every file is under, with its last `/`; empty when they share none.
+fn common_folder(files: &[WroteFile]) -> &str {
+    fn parent(path: &str) -> &str {
+        let inside = path.strip_suffix('/').unwrap_or(path);
+        let end = inside.rfind('/').map_or(0, |at| at + 1);
+        path.get(..end).unwrap_or_default()
+    }
+    let mut paths = files.iter().map(|file| file.path.as_str());
+    let first = paths.next().map_or("", parent);
+    paths.fold(first, |mut folder, path| {
+        while !path.starts_with(folder) {
+            folder = parent(folder);
+        }
+        folder
+    })
 }
 
 /// The last word the model spoke: the LAST settled inference row whose
@@ -196,6 +346,31 @@ pub fn last_said(view: &RunView) -> Option<(&str, &str)> {
         // territory, not a quote worth printing.
         (text.len() > 2 && text.starts_with('"')).then_some((row.id.as_str(), text))
     })
+}
+
+/// What the last settled `exec` task printed (#1249), whole, with that task's id: its stdout, or
+/// the `stdout` of a structured capture. `None` when that task printed nothing a person reads as
+/// text, when its value came from a recovery and not from the program, or when no `exec` settled.
+/// A fan-out's row does not say that it ran programs, so an earlier task may be the one: the
+/// caller names it, bounds the text and escapes it.
+#[must_use]
+pub fn last_printed(view: &RunView) -> Option<(&str, String)> {
+    let row = view.rows().iter().rev().find(|row| {
+        row.state == TaskState::Ok
+            && (row.started_note.as_deref()).is_some_and(|n| n.starts_with("exec · "))
+    })?;
+    if row.recovered {
+        return None;
+    }
+    let text = match serde_json::from_str(row.output_json.as_deref()?).ok()? {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Object(mut captured) => match captured.remove("stdout")? {
+            serde_json::Value::String(text) => text,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some((row.id.as_str(), text))
 }
 
 /// A completed run that repaired at least one task. Exit 0 is still
@@ -636,6 +811,242 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].path, "a.md");
         assert_eq!(files[1].path, "b.md");
+    }
+
+    /// A `for_each` as the runtime journals it: the fan-out's own note, one tool decision per
+    /// item, then the array of answers with the item table.
+    fn fan_out(view: &mut RunView, task: &str, tool: &str, answers: &[&str], statuses: &[&str]) {
+        let note = format!("for_each · {} items", answers.len());
+        view.apply(&ev(
+            EventKind::TaskStarted,
+            0,
+            &[("task", task), ("note", note.as_str())],
+        ));
+        let gate = [
+            ("task", task),
+            ("plane", "tool"),
+            ("gate", tool),
+            ("decision", "allow"),
+        ];
+        for _ in answers {
+            view.apply(&ev(EventKind::PermitChecked, 1, &gate));
+        }
+        if statuses.contains(&"recovered") {
+            view.apply(&ev(EventKind::TaskRecovered, 2, &[("task", task)]));
+        }
+        let rows: Vec<serde_json::Value> = (statuses.iter().enumerate())
+            .map(|(index, status)| {
+                serde_json::json!({"index": index, "item": "x", "status": status})
+            })
+            .collect();
+        let output = format!("[{}]", answers.join(","));
+        let items = serde_json::Value::Array(rows).to_string();
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            3,
+            &[
+                ("task", task),
+                ("note", note.as_str()),
+                ("output", output.as_str()),
+                ("items", items.as_str()),
+            ],
+        ));
+    }
+
+    /// #2562 · the files a `for_each` wrote are named on one line, beside the files written
+    /// alone. The fan-out's note never names its tool: its permit decisions do.
+    #[test]
+    fn the_files_of_a_fan_out_share_one_line() {
+        let mut view = RunView::new();
+        let paths = [r#""./out/a.txt""#, r#""./out/b.txt""#, r#""./out/c.txt""#];
+        fan_out(&mut view, "save", "nika:write", &paths, &["ok"; 3]);
+        invoked(
+            &mut view,
+            "one",
+            "nika:write",
+            4,
+            &serde_json::json!("./out/single.txt"),
+        );
+        assert_eq!(
+            file_notes(&view, |_| Some(5), &BTreeSet::new()),
+            [
+                "wrote 3 files in ./out/ (a.txt, b.txt, c.txt)",
+                "wrote ./out/single.txt (5B)"
+            ]
+        );
+        let paths: Vec<String> = (written_files(&view).into_iter())
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "./out/a.txt",
+                "./out/b.txt",
+                "./out/c.txt",
+                "./out/single.txt"
+            ]
+        );
+    }
+
+    /// #2562 · an item that failed or was recovered wrote no file, whatever stands in its
+    /// place, and a run that failed names none of a fan-out's: its teardown moves them.
+    #[test]
+    fn a_fan_out_names_only_the_files_it_wrote() {
+        let mut view = RunView::new();
+        let answers = [
+            r#""out/a.txt""#,
+            "null",
+            r#""not written""#,
+            r#""out/d.txt""#,
+        ];
+        fan_out(
+            &mut view,
+            "save",
+            "nika:write",
+            &answers,
+            &["ok", "failed", "recovered", "ok"],
+        );
+        assert!(view.rows()[0].recovered, "one item was recovered");
+        assert_eq!(
+            file_notes(&view, |_| None, &BTreeSet::new()),
+            ["wrote 2 files in out/ (a.txt, d.txt)"]
+        );
+        view.apply(&ev(EventKind::WorkflowFailed, 9, &[]));
+        assert_eq!(
+            file_notes(&view, |_| None, &BTreeSet::new()),
+            Vec::<String>::new()
+        );
+        // A run its operator stopped keeps the files it wrote where they are, and names them.
+        let mut stopped = RunView::new();
+        let wrote = [r#""out/a.txt""#, r#""out/b.txt""#];
+        fan_out(&mut stopped, "save", "nika:write", &wrote, &["ok"; 2]);
+        stopped.apply(&ev(EventKind::WorkflowCancelled, 9, &[]));
+        assert!(stopped.cancelled, "the run was stopped");
+        assert_eq!(
+            file_notes(&stopped, |_| None, &BTreeSet::new()),
+            ["wrote 2 files in out/ (a.txt, b.txt)"]
+        );
+    }
+
+    /// #2562 · a value is a path only when one write builtin answered every item: an agent's
+    /// words and a reader's text are not.
+    #[test]
+    fn a_fan_out_that_wrote_nothing_names_no_file() {
+        let mut view = RunView::new();
+        fan_out(
+            &mut view,
+            "read",
+            "nika:read",
+            &[r#""text""#; 2],
+            &["ok"; 2],
+        );
+        assert_eq!(written_files(&view), Vec::<WroteFile>::new());
+
+        let mut view = RunView::new();
+        let agent = [("task", "draft"), ("note", "for_each · 2 items")];
+        view.apply(&ev(EventKind::TaskStarted, 0, &agent));
+        view.apply(&ev(
+            EventKind::PermitChecked,
+            1,
+            &[
+                ("task", "draft"),
+                ("plane", "tool"),
+                ("gate", "nika:write"),
+                ("decision", "allow"),
+            ],
+        ));
+        view.apply(&ev(EventKind::ToolInvoked, 2, &[("task", "draft")]));
+        view.apply(&ev(
+            EventKind::TaskCompleted,
+            3,
+            &[("task", "draft"), ("output", r#"["I wrote it","Done"]"#)],
+        ));
+        assert_eq!(written_files(&view), Vec::<WroteFile>::new());
+    }
+
+    /// #2562 · the line keeps inside the card: the names that fit, then how many more; the
+    /// folder is the deepest one that holds them all, and one file reads like any other.
+    #[test]
+    fn a_long_list_of_files_is_cut_at_a_name() {
+        let line = |paths: &[String]| {
+            let mut view = RunView::new();
+            let quoted: Vec<String> = paths.iter().map(|path| format!("{path:?}")).collect();
+            let answers: Vec<&str> = quoted.iter().map(String::as_str).collect();
+            let statuses = vec!["ok"; paths.len()];
+            fan_out(&mut view, "save", "nika:write", &answers, &statuses);
+            file_notes(&view, |_| None, &BTreeSet::new())
+        };
+        let many: Vec<String> = (0..40).map(|n| format!("out/report-{n}.md")).collect();
+        let notes = line(&many);
+        assert_eq!(
+            notes,
+            ["wrote 40 files in out/ (report-0.md, +39 more)"],
+            "{} characters",
+            notes[0].chars().count()
+        );
+        let nested = ["out/ada/card.md".to_owned(), "out/bob/card.md".to_owned()];
+        assert_eq!(
+            line(&nested),
+            ["wrote 2 files in out/ (ada/card.md, bob/card.md)"]
+        );
+        let here = ["a.md".to_owned(), "b.md".to_owned()];
+        assert_eq!(line(&here), ["wrote 2 files (a.md, b.md)"]);
+        let deep = format!("{}/", "a-very-long-folder-name".repeat(3));
+        let long = [format!("{deep}a.md"), format!("{deep}b.md")];
+        assert_eq!(line(&long), [format!("wrote 2 files in {deep}")]);
+        assert_eq!(line(&["out/a.md".to_owned()]), ["wrote out/a.md"]);
+    }
+
+    /// #2573 · a rehearsal that writes over a file says it replaced it, before the files it only
+    /// wrote, and what the file holds now. A run on a real model keeps its words.
+    #[test]
+    fn a_rehearsal_says_which_files_it_replaced() {
+        let run = |model: &str, stood: &[&str]| {
+            let mut view = RunView::new();
+            let note = format!("infer · {model}");
+            let spoke = [("task", "think"), ("note", note.as_str())];
+            view.apply(&ev(EventKind::TaskStarted, 0, &spoke));
+            for path in ["out/new.md", "out/b.md", "out/c.md", "out/page.md"] {
+                invoked(&mut view, path, "nika:write", 1, &serde_json::json!(path));
+            }
+            let stood: BTreeSet<String> = stood.iter().map(ToString::to_string).collect();
+            let notes = file_notes(&view, |_| Some(39), &stood);
+            assert_eq!(rehearsal(&view), model == "mock/echo");
+            notes
+        };
+        let wrote = [
+            "wrote out/new.md (39B)",
+            "wrote out/b.md (39B)",
+            "wrote out/c.md (39B)",
+            "… +1 more files",
+        ];
+        assert_eq!(
+            run("mock/echo", &["out/page.md"]),
+            [
+                "replaced out/page.md (39B)",
+                "wrote out/new.md (39B)",
+                "wrote out/b.md (39B)",
+                "… +1 more files",
+                "the replaced file now holds this rehearsal's output",
+            ]
+        );
+        assert_eq!(run("mock/echo", &[]), wrote);
+        assert_eq!(run("deepseek/deepseek-flash", &["out/page.md"]), wrote);
+
+        let mut view = RunView::new();
+        let spoke = [("task", "think"), ("note", "infer · mock/echo")];
+        view.apply(&ev(EventKind::TaskStarted, 0, &spoke));
+        let paths = [r#""out/a.md""#, r#""out/b.md""#, r#""out/c.md""#];
+        fan_out(&mut view, "save", "nika:write", &paths, &["ok"; 3]);
+        let stood = BTreeSet::from(["out/a.md".to_owned(), "out/c.md".to_owned()]);
+        assert_eq!(
+            file_notes(&view, |_| None, &stood),
+            [
+                "replaced 2 files in out/ (a.md, c.md)",
+                "wrote out/b.md",
+                "the replaced files now hold this rehearsal's output",
+            ]
+        );
     }
 
     /// Non-write rows, failed writes and non-path outputs fold to

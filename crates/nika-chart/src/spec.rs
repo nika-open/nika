@@ -80,6 +80,17 @@ pub struct ChartSpec {
 }
 
 impl ChartSpec {
+    /// The channels this chart reads as numbers.
+    pub(crate) fn quantities(&self) -> Vec<&Channel> {
+        let x = (!matches!(self.chart, ChartType::Bar | ChartType::Heatmap)).then_some(&self.x);
+        let y = (self.chart != ChartType::Heatmap).then_some(&self.y);
+        let band = [&self.y_lo, &self.y_hi, &self.y2];
+        let band = band
+            .into_iter()
+            .filter(|_| self.chart == ChartType::AreaBand);
+        x.into_iter().chain(y).chain(band.flatten()).collect()
+    }
+
     /// Model-facing canvas ceiling (SQ-N · a hallucinated dimension must
     /// die typed, never allocate): generous for any report, fatal for `DoS`.
     pub const MAX_DIM: u32 = 4096;

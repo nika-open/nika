@@ -5,7 +5,8 @@
 //! An evaluation that gets no answer fails typed and the next one returns; a long ordinary
 //! program returns; a cancelled request closes its busy helper, which is reaped; past its cap of
 //! live helpers, a cancellable request waits for a free one and one that nothing can cancel
-//! starts its own; a helper not ready in time, or naming another engine, is closed; a busy
+//! starts its own, closed at the time that request was given; a helper not ready in time, or
+//! naming another engine, is closed; a busy
 //! helper exits once its parent changes. A test that installs the pool runs in a child of this
 //! binary, since an installation holds for the whole process.
 
@@ -591,6 +592,46 @@ fn a_request_nothing_can_cancel_starts_a_helper_past_the_cap() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A request nothing can cancel, whose program never ends, fails once the time it was given
+/// passed, and says how long that was: its helper is closed and reaped, its place freed, and the
+/// next request gets a new one. One that answers within its time returns its value, and its
+/// helper waits for the next.
+#[test]
+fn a_request_nothing_can_cancel_ends_at_its_time() {
+    let pool = pool().with_keep(1);
+    let asked = Instant::now();
+    let outcome = pool.answer(
+        &request("last(repeat(1))", &json!(null)),
+        &JqCancel::bounded(Duration::from_secs(2)),
+    );
+    let took = asked.elapsed();
+    assert_eq!(outcome, Err(JqNoAnswer::TimedOut { seconds: 2 }));
+    assert!(
+        took >= Duration::from_secs(2) && took < Duration::from_secs(20),
+        "{took:?}"
+    );
+    assert_eq!(pool.busy(), 0);
+    assert_eq!(pool.shared.lock().live, 0, "its place is free");
+    let pids = pool.shared.pids.lock().expect("the pids").clone();
+    assert_eq!(pids.len(), 1);
+    assert_eq!(
+        rustix::process::test_kill_process(pids[0]),
+        Err(rustix::io::Errno::SRCH),
+        "the helper was reaped"
+    );
+    for round in 1..=2 {
+        let answer = pool
+            .answer(
+                &request(".a + 1", &json!({"a": 1})),
+                &JqCancel::bounded(Duration::from_secs(30)),
+            )
+            .expect("an answer within its time");
+        assert_eq!(value(&answer), json!(2), "round {round}");
+        assert_eq!(pool.idle(), 1, "the helper waits for the next request");
+    }
+    assert_eq!(pool.started(), 2, "one closed, one new for both rounds");
 }
 
 /// On a runtime of one thread: a task holds `pool`'s only helper with a request `cancel` cancels

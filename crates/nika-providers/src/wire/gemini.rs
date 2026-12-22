@@ -28,7 +28,7 @@ use nika_kernel::http::{HttpPostDyn, HttpRequest};
 use nika_kernel::secret::Secret;
 use serde_json::{Value, json};
 
-use super::{EventMapper, SseEventStream, gen_ai_system, map_http_err, status_error, str_at};
+use super::{EventMapper, SseEventStream, gen_ai_system, map_http_err, str_at};
 use crate::registry::ResolvedProvider;
 
 /// The `wire` of the reasoning state this wire keeps and sends back.
@@ -122,12 +122,7 @@ where
         if let Some(a) = &mut attempt {
             a.answered(resp.status, &resp.final_url);
         }
-        return Err(status_error(
-            resp.status,
-            &resp.body,
-            resp.headers.get("retry-after").map(String::as_str),
-            rp.key.as_ref(),
-        ));
+        return Err(super::answered_error(rp, &resp));
     }
     let response = parse_response(rp, &resp.body)?;
     crate::retry::record(call, route.as_ref(), Some(&response), declared.as_ref());
@@ -170,7 +165,8 @@ where
         .await
         .map_err(|e| map_http_err(&e))?;
     if !(200..300).contains(&resp.status) {
-        return Err(super::stream_status_error(resp, rp.key.as_ref()).await);
+        let refused = super::stream_status_error(resp, rp.key.as_ref()).await;
+        return Err(super::naming_the_key(rp, refused));
     }
     let mapper = GeminiMapper {
         key: rp.key.clone(),
@@ -323,6 +319,7 @@ fn generation_config(req: &InferRequest, wire_model: &str) -> serde_json::Map<St
     }
     if let Some(budget) = req
         .thinking_budget
+        .or_else(|| switched_off(req, wire_model))
         .or_else(|| structured_thinking_bound(req, wire_model))
     {
         gen_config.insert(
@@ -343,6 +340,20 @@ fn generation_config(req: &InferRequest, wire_model: &str) -> serde_json::Map<St
     gen_config
 }
 
+/// The zero budget of a task's `thinking: { enabled: false }`, on a model whose catalog row
+/// records that it turns the reasoning off (a zero other models of the API refuse).
+///
+/// Measured on Google's API on 2026-12-22, `gemini-2.5-flash` being served by
+/// `gemini-3.5-flash-lite` since its retirement: `thinkingBudget: 0` under the old name is
+/// answered (200, no reasoning token), and under `gemini-3.5-flash-lite`'s own name it is refused
+/// (400 « Request contains an invalid argument »). The zero stays on the old name and is never
+/// sent under a 3.x name.
+fn switched_off(req: &InferRequest, wire_model: &str) -> Option<u32> {
+    (req.thinking == Some(false)
+        && nika_catalog::carries_thinking_switch("gemini", wire_model, false))
+    .then_some(0)
+}
+
 /// The default thinking bound on STRUCTURED, budget-capped calls (#300).
 ///
 /// The 2.5 family thinks by default, and dynamic thinking spends the
@@ -352,21 +363,23 @@ fn generation_config(req: &InferRequest, wire_model: &str) -> serde_json::Map<St
 /// reply dies at the token limit as NIKA-INFER-002. On a `schema:`/JSON
 /// call that carries an authored `max_tokens` and NO authored
 /// `thinking.budget_tokens`, bound thinking so the author's tokens buy
-/// OUTPUT — their explicit budget always wins (`.or_else` above), and an
-/// uncapped call is left to think freely (no ceiling, no burn).
+/// OUTPUT — their explicit budget always wins (`.or_else` above), so does
+/// a task that asks to think (`thinking: { enabled: true }` · #2587), and
+/// an uncapped call is left to think freely (no ceiling, no burn).
 ///
 /// Per-model floors are the API's own contract: the pro tier refuses to
 /// disable thinking (minimum 128); everything else in the family turns
-/// off at 0. A provider fact, in the provider's adapter (#283).
+/// off at 0 ([`nika_catalog::typed_answer_thinking_budget`], which the
+/// check reads too).
 fn structured_thinking_bound(req: &InferRequest, wire_model: &str) -> Option<u32> {
     let structured = matches!(
         req.response_format,
         ResponseFormat::Json | ResponseFormat::JsonSchema(_)
     );
-    if !structured || req.max_tokens.is_none() || !wire_model.starts_with("gemini-2.5") {
+    if !structured || req.max_tokens.is_none() || req.thinking == Some(true) {
         return None;
     }
-    Some(if wire_model.contains("pro") { 128 } else { 0 })
+    nika_catalog::typed_answer_thinking_budget("gemini", wire_model)
 }
 
 /// One kernel message → one `contents[]` entry. Tool results become
@@ -1429,6 +1442,13 @@ mod tests {
         authored.thinking_budget = Some(0);
         let off = request_body(&authored, "gemini-2.5-flash").expect("body");
         assert_eq!(budget(&off), json!(0));
+        // #2587 · `enabled: false` is that zero, on the model that takes it and no other.
+        let mut switched = req(vec![Message::text(Role::User, "x")]);
+        switched.thinking = Some(false);
+        let off = request_body(&switched, "gemini-2.5-flash").expect("body");
+        assert_eq!(budget(&off), json!(0));
+        let kept = request_body(&switched, "gemini-2.5-pro").expect("body");
+        assert_eq!(budget(&kept), Value::Null, "the pro tier refuses a zero");
         assert_eq!(
             facts("gemini-2.5-pro").thinking_off,
             Some(ThinkingOff::Never)
@@ -1438,5 +1458,74 @@ mod tests {
         bounded.max_tokens = Some(500);
         let floor = request_body(&bounded, "gemini-2.5-pro").expect("body");
         assert_eq!(budget(&floor), json!(128));
+    }
+
+    /// #2587 · on a typed answer under a cap the author's word decides: a task that asks to think
+    /// is sent no budget (it was sent the 0 that turns thinking off), one that asks for none or
+    /// says nothing keeps the bound, and an authored budget is sent as written.
+    #[test]
+    fn a_typed_answer_that_asks_to_think_is_sent_no_bound() {
+        let budget = |model: &str, thinking: Option<bool>, authored: Option<u32>| {
+            let mut typed = req(vec![Message::text(Role::User, "x")]);
+            typed.response_format = ResponseFormat::JsonSchema(json!({"type": "object"}));
+            typed.max_tokens = Some(2048);
+            typed.thinking = thinking;
+            typed.thinking_budget = authored;
+            let body = request_body(&typed, model).expect("body");
+            body["generationConfig"]["thinkingConfig"]["thinkingBudget"].as_u64()
+        };
+        for (model, bound) in [
+            ("gemini-2.5-flash", 0),
+            ("gemini-2.5-flash-lite", 0),
+            ("gemini-2.5-pro", 128),
+        ] {
+            assert_eq!(budget(model, Some(true), None), None, "{model}: on");
+            assert_eq!(
+                budget(model, Some(false), None),
+                Some(bound),
+                "{model}: off"
+            );
+            assert_eq!(budget(model, None, None), Some(bound), "{model}: unset");
+            let authored = budget(model, Some(true), Some(512));
+            assert_eq!(authored, Some(512), "{model}: a budget");
+        }
+    }
+
+    /// A 3.x or 4 name refuses the 0 its retired 2.5 name takes: no reading of `thinking:`, typed
+    /// and capped or plain, sends one there. No level is sent either, `enabled: true` included: the
+    /// model thinks as its provider sets it (issue 2602), and a budget the task names is sent as is.
+    #[test]
+    fn no_zero_budget_is_ever_sent_under_a_later_name() {
+        let config = |model: &str, thinking: Option<bool>, format: ResponseFormat| {
+            let mut asked = req(vec![Message::text(Role::User, "x")]);
+            asked.response_format = format;
+            asked.max_tokens = Some(2048);
+            asked.thinking = thinking;
+            let body = request_body(&asked, model).expect("body");
+            body["generationConfig"].get("thinkingConfig").cloned()
+        };
+        for model in [
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-pro-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-4-carbon",
+        ] {
+            for thinking in [None, Some(false), Some(true)] {
+                let typed = config(model, thinking, ResponseFormat::Json);
+                let plain = config(model, thinking, ResponseFormat::Text);
+                assert_eq!((typed, plain), (None, None), "{model}: {thinking:?}");
+            }
+            let mut asked = req(vec![Message::text(Role::User, "x")]);
+            (asked.thinking, asked.thinking_budget) = (Some(true), Some(1024));
+            let body = request_body(&asked, model).expect("body");
+            assert_eq!(
+                body["generationConfig"]["thinkingConfig"],
+                json!({ "thinkingBudget": 1024 }),
+                "{model}"
+            );
+        }
     }
 }

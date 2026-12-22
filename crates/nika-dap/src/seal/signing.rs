@@ -55,10 +55,6 @@ const ITEM_NOT_FOUND: i32 = -25_300;
 
 /// What the keychain says of one generic password, from its attributes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(target_os = "macos"),
-    allow(dead_code, reason = "off macOS no keychain item is ever read")
-)]
 pub(crate) enum KeychainItem {
     /// No such item.
     Absent,
@@ -104,14 +100,87 @@ pub(crate) fn keychain_item(service: &str, account: &str) -> Option<KeychainItem
     }
 }
 
-/// Off macOS what the keychain holds is not known from here.
+/// Off macOS what the keychain holds is not known from here, short of
+/// opening it.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn keychain_item(_service: &str, _account: &str) -> Option<KeychainItem> {
     None
 }
 
+/// What stops a `nika key init` that was not forced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InitStop {
+    /// A run key is there, whole or not.
+    Key,
+    /// The keychain did not say whether it holds one.
+    NoAnswer,
+}
+
+impl InitStop {
+    /// The refusal, with the repair of its own case.
+    pub(crate) const fn refusal(self) -> &'static str {
+        match self {
+            Self::Key => {
+                "run-signing key material already exists — inspect or restore the pair; `--force` explicitly replaces it"
+            }
+            Self::NoAnswer => {
+                "the OS keychain did not say whether it holds a run-signing key (is it locked?): unlock it and run `nika key init` again, or keep the key in the 0600 files under ~/.nika/keys with `NIKA_KEYCHAIN=off nika key init`"
+            }
+        }
+    }
+}
+
+/// The run-key item `account` as `nika key init` asks for it.
+#[cfg(target_os = "macos")]
+pub(crate) fn init_item(account: &str) -> Option<KeychainItem> {
+    keychain_item(super::KEYRING_SERVICE, account)
+}
+
+/// The run-key item `account` as `nika key init` asks for it, off macOS of the
+/// platform's store itself: a process that opens it would write the pair
+/// there. Where there is no store to open (a server without a desktop
+/// session) there is no item either, and the pair goes to the files.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn init_item(account: &str) -> Option<KeychainItem> {
+    super::keyring_entry(account).map_or(Some(KeychainItem::Absent), |entry| {
+        said(&entry.inner.get_attributes())
+    })
+}
+
+/// What a store's answer says of an item: `None` when it did not say.
+#[cfg(any(test, not(target_os = "macos")))]
+fn said<T>(answer: &keyring::Result<T>) -> Option<KeychainItem> {
+    match answer {
+        Ok(_) | Err(keyring::Error::Ambiguous(_)) => Some(KeychainItem::Present(None)),
+        Err(keyring::Error::NoEntry) => Some(KeychainItem::Absent),
+        Err(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{KeychainItem, said};
+
+    /// Only the store's own « no such entry » says there is no key: a locked
+    /// or failing store is no answer.
+    #[test]
+    fn a_store_that_fails_never_says_there_is_no_key() {
+        use keyring::Error;
+        let failed = || Box::<dyn std::error::Error + Send + Sync>::from("SYNTHETIC");
+        for (answer, expected) in [
+            (Ok(()), Some(KeychainItem::Present(None))),
+            (
+                Err(Error::Ambiguous(Vec::new())),
+                Some(KeychainItem::Present(None)),
+            ),
+            (Err(Error::NoEntry), Some(KeychainItem::Absent)),
+            (Err(Error::NoStorageAccess(failed())), None),
+            (Err(Error::PlatformFailure(failed())), None),
+        ] {
+            assert_eq!(said(&answer), expected, "{answer:?}");
+        }
+    }
+
     /// A cargo test binary is ad-hoc linker-signed: on macOS the running
     /// code itself says it keeps no grant (the very check a dev build makes).
     #[cfg(target_os = "macos")]

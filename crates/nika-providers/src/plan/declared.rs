@@ -79,7 +79,10 @@ pub(super) fn resolve(
     plan.requirement = Some(req.clone());
     if let Some(refusal) = plan.pin_refusal.take() {
         plan.left = pin_left(&refusal);
-        plan.pin_refusal = Some(attribute(req, pin, refusal));
+        plan.pin_refusal = Some(match (pin, route.as_deref()) {
+            (None, Some(route)) if a_mock_on_a_seat(needs, route) => mock_beside_a_seat(req),
+            _ => attribute(req, pin, refusal),
+        });
     } else if let Some((message, left)) =
         role_refusal(&plan, req, route.as_deref(), (needs, verbs), scope)
     {
@@ -358,6 +361,35 @@ fn attribute(req: &AccessRequirement, pin: Option<&str>, refusal: PinRefusal) ->
     reworded(refusal, |message| {
         format!("{origin} (judged as its `--access` token) · {message}")
     })
+}
+
+/// Whether the route the file declared is an agent application's and a model asked is the mock's:
+/// the first law [`crate::resolve_access::refuse_pin_for_verbs`] judges, so the refusal is that one.
+fn a_mock_on_a_seat(needs: &[ModelNeed], route: &str) -> bool {
+    (HarnessRuntime::lookup(route).is_some() || route == AccessClass::Harness.as_str())
+        && (needs.iter()).any(|need| provider_of(&need.model) == "mock")
+}
+
+/// The pin judge answers an operator's `--access <seat>` beside the mock with `--access mock`.
+/// Where the file itself declares the seat, that flag is refused too ([`route_for`]), so the
+/// teaching is the rehearsal that runs (#2282).
+fn mock_beside_a_seat(req: &AccessRequirement) -> PinRefusal {
+    let declared = match (&req.via, req.effective_protocol()) {
+        (None, Some(protocol)) => protocol_words(req, protocol),
+        (via, _) => format!(
+            "`{}: {}`",
+            req.access_field("via"),
+            via.as_deref().unwrap_or_default()
+        ),
+    };
+    PinRefusal::PinUnsatisfied {
+        message: format!(
+            "the workflow declares {declared} · model `mock/echo` is the isolated rehearsal \
+             backend and cannot run through a harness seat, and no flag replaces the seat a file \
+             declares — to rehearse, run a copy of the file without that declaration on \
+             `--model mock/echo` (nothing ran)"
+        ),
+    }
 }
 
 /// `refusal` in the words `say` gives its message, its class and so its code kept.

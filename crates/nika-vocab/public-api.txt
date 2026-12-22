@@ -489,6 +489,10 @@ impl<T> core::clone::CloneToUninit for nika_vocab::output_decl::OutputDecl where
 pub unsafe fn nika_vocab::output_decl::OutputDecl::clone_to_uninit(&self, dest: *mut u8)
 impl<T> core::convert::From<T> for nika_vocab::output_decl::OutputDecl
 pub fn nika_vocab::output_decl::OutputDecl::from(t: T) -> T
+pub mod nika_vocab::pattern
+pub fn nika_vocab::pattern::first_misfit(value: &serde_json::value::Value, ty: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> core::option::Option<nika_types::types::misfit::TypeMisfit>
+pub fn nika_vocab::pattern::fits(value: &serde_json::value::Value, ty: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
+pub fn nika_vocab::pattern::unreadable_pattern(ty: &nika_types::types::NikaType) -> core::option::Option<alloc::string::String>
 pub mod nika_vocab::permits
 pub use nika_vocab::permits::ExecPermit
 pub use nika_vocab::permits::FsPermits
@@ -1429,6 +1433,7 @@ pub fn nika_vocab::project::parse(text: &str) -> core::result::Result<nika_vocab
 pub fn nika_vocab::project::proc_grant_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::project_write_reaches(permits: &nika_cap::permits::Permits, map: &nika_vocab::project::ConnectionMap, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub fn nika_vocab::project::read_project_file(path: &std::path::Path) -> core::io::error::Result<alloc::string::String>
+pub fn nika_vocab::project::refusals(text: &str) -> alloc::vec::Vec<nika_vocab::project::ProjectError>
 pub fn nika_vocab::project::resolve_under(base_url: &url::Url, path: &str) -> core::result::Result<url::Url, nika_vocab::project::ConnectionPathError>
 pub fn nika_vocab::project::secret_reaches(map: &nika_vocab::project::ConnectionMap, secrets: &nika_vocab::project::Secrets, child: &str) -> alloc::vec::Vec<nika_vocab::project::ConnectionFinding>
 pub type nika_vocab::project::Secrets = alloc::vec::Vec<(nika_source::span::Spanned<alloc::string::String>, nika_source::span::Spanned<nika_vocab::secret::SecretRef>)>
@@ -2135,6 +2140,54 @@ pub fn nika_vocab::secret::missing_source_teaching(name: &str) -> alloc::string:
 pub fn nika_vocab::secret::reserved_connection_name_teaching(name: &str) -> alloc::string::String
 pub fn nika_vocab::secret::unknown_source_teaching(name: &str, source: &str) -> alloc::string::String
 pub fn nika_vocab::secret::wrong_field_teaching(name: &str, source: nika_vocab::secret::SecretSource, want: &str, reject: &str) -> alloc::string::String
+pub mod nika_vocab::source_bounds
+pub struct nika_vocab::source_bounds::BoundBreach
+impl nika_vocab::source_bounds::BoundBreach
+pub const fn nika_vocab::source_bounds::BoundBreach::line(&self) -> core::option::Option<usize>
+pub fn nika_vocab::source_bounds::BoundBreach::message(&self) -> &str
+impl core::clone::Clone for nika_vocab::source_bounds::BoundBreach
+pub fn nika_vocab::source_bounds::BoundBreach::clone(&self) -> nika_vocab::source_bounds::BoundBreach
+impl core::cmp::Eq for nika_vocab::source_bounds::BoundBreach
+impl core::cmp::PartialEq for nika_vocab::source_bounds::BoundBreach
+pub fn nika_vocab::source_bounds::BoundBreach::eq(&self, other: &nika_vocab::source_bounds::BoundBreach) -> bool
+impl core::error::Error for nika_vocab::source_bounds::BoundBreach
+impl core::fmt::Debug for nika_vocab::source_bounds::BoundBreach
+pub fn nika_vocab::source_bounds::BoundBreach::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for nika_vocab::source_bounds::BoundBreach
+pub fn nika_vocab::source_bounds::BoundBreach::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for nika_vocab::source_bounds::BoundBreach
+impl<Q, K> hashbrown::Equivalent<K> for nika_vocab::source_bounds::BoundBreach where Q: core::cmp::Eq + ?core::marker::Sized, K: core::borrow::Borrow<Q> + ?core::marker::Sized
+pub fn nika_vocab::source_bounds::BoundBreach::equivalent(&self, key: &K) -> bool
+impl<T, U> core::convert::Into<U> for nika_vocab::source_bounds::BoundBreach where U: core::convert::From<T>
+pub fn nika_vocab::source_bounds::BoundBreach::into(self) -> U
+impl<T, U> core::convert::TryFrom<U> for nika_vocab::source_bounds::BoundBreach where U: core::convert::Into<T>
+pub type nika_vocab::source_bounds::BoundBreach::Error = core::convert::Infallible
+pub fn nika_vocab::source_bounds::BoundBreach::try_from(value: U) -> core::result::Result<T, <T as core::convert::TryFrom<U>>::Error>
+impl<T, U> core::convert::TryInto<U> for nika_vocab::source_bounds::BoundBreach where U: core::convert::TryFrom<T>
+pub type nika_vocab::source_bounds::BoundBreach::Error = <U as core::convert::TryFrom<T>>::Error
+pub fn nika_vocab::source_bounds::BoundBreach::try_into(self) -> core::result::Result<U, <U as core::convert::TryFrom<T>>::Error>
+impl<T> alloc::borrow::ToOwned for nika_vocab::source_bounds::BoundBreach where T: core::clone::Clone
+pub type nika_vocab::source_bounds::BoundBreach::Owned = T
+pub fn nika_vocab::source_bounds::BoundBreach::clone_into(&self, target: &mut T)
+pub fn nika_vocab::source_bounds::BoundBreach::to_owned(&self) -> T
+impl<T> alloc::string::ToString for nika_vocab::source_bounds::BoundBreach where T: core::fmt::Display + ?core::marker::Sized
+pub fn nika_vocab::source_bounds::BoundBreach::to_string(&self) -> alloc::string::String
+impl<T> core::any::Any for nika_vocab::source_bounds::BoundBreach where T: 'static + ?core::marker::Sized
+pub fn nika_vocab::source_bounds::BoundBreach::type_id(&self) -> core::any::TypeId
+impl<T> core::borrow::Borrow<T> for nika_vocab::source_bounds::BoundBreach where T: ?core::marker::Sized
+pub fn nika_vocab::source_bounds::BoundBreach::borrow(&self) -> &T
+impl<T> core::borrow::BorrowMut<T> for nika_vocab::source_bounds::BoundBreach where T: ?core::marker::Sized
+pub fn nika_vocab::source_bounds::BoundBreach::borrow_mut(&mut self) -> &mut T
+impl<T> core::clone::CloneToUninit for nika_vocab::source_bounds::BoundBreach where T: core::clone::Clone
+pub unsafe fn nika_vocab::source_bounds::BoundBreach::clone_to_uninit(&self, dest: *mut u8)
+impl<T> core::convert::From<T> for nika_vocab::source_bounds::BoundBreach
+pub fn nika_vocab::source_bounds::BoundBreach::from(t: T) -> T
+pub const nika_vocab::source_bounds::MAX_COMPACT_BLOCK_RUN: usize
+pub const nika_vocab::source_bounds::MAX_DOCUMENT_DEPTH: usize
+pub const nika_vocab::source_bounds::MAX_INDENT_BYTES: usize
+pub const nika_vocab::source_bounds::MAX_SOURCE_BYTES: usize
+pub fn nika_vocab::source_bounds::check(source: &str) -> core::result::Result<(), nika_vocab::source_bounds::BoundBreach>
+pub fn nika_vocab::source_bounds::lines(source: &str) -> impl core::iter::traits::iterator::Iterator<Item = (usize, &str)>
 pub mod nika_vocab::tool_ref
 #[non_exhaustive] pub enum nika_vocab::tool_ref::ToolNamespace
 pub nika_vocab::tool_ref::ToolNamespace::Mcp
@@ -3460,7 +3513,10 @@ pub fn nika_vocab::secret::SecretRef::from(t: T) -> T
 impl<T> serde_core::de::DeserializeOwned for nika_vocab::secret::SecretRef where T: for<'de> serde_core::de::Deserialize<'de>
 pub fn nika_vocab::coerce_declared(type_expr: &serde_json::value::Value, type_names: &alloc::collections::btree::set::BTreeSet<alloc::string::String>, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>, raw: &str) -> core::result::Result<serde_json::value::Value, alloc::string::String>
 pub fn nika_vocab::default_not_conforming_teaching(where_: &str, value: &serde_json::value::Value, type_expr: &serde_json::value::Value) -> alloc::string::String
+pub fn nika_vocab::first_misfit(value: &serde_json::value::Value, ty: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> core::option::Option<nika_types::types::misfit::TypeMisfit>
+pub fn nika_vocab::fits(value: &serde_json::value::Value, ty: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
 pub fn nika_vocab::is_route_id(id: &str) -> bool
 pub fn nika_vocab::is_valid_error_code(code: &str) -> bool
 pub fn nika_vocab::parse_go_duration(input: &str) -> core::result::Result<core::time::Duration, nika_vocab::duration::GoDurationError>
 pub fn nika_vocab::type_expr_display(expr: &serde_json::value::Value) -> alloc::string::String
+pub fn nika_vocab::unreadable_pattern(ty: &nika_types::types::NikaType) -> core::option::Option<alloc::string::String>

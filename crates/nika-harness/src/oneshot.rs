@@ -34,6 +34,13 @@ const MAX_PROBE_BYTES: usize = 64 * 1024;
 const CLAUDE_EFFORT: &str = "--effort";
 const COPILOT_EFFORT: &str = "--reasoning-effort";
 
+/// The `--max-turns` of a typed call (`--json-schema`), 1 for a text one (#2576). Claude Code
+/// returns a typed answer through a tool of its own and repairs one that misses the schema:
+/// five attempts by default (`MAX_STRUCTURED_OUTPUT_RETRIES`, 2.1.354), each a turn, plus the
+/// text turn it may answer first and the closing one. Its own limit on repairs is so met
+/// first; `--tools ""` leaves these turns nothing else to call.
+const CLAUDE_TYPED_TURNS: &str = "7";
+
 /// Which one-shot CLI a seat runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cli {
@@ -114,7 +121,7 @@ impl Cli {
                 no_implicit_tools: true,
                 structured_output: StructuredOutputGrade::JsonSchema,
                 model_identity_observable: true,
-                proof: "scripted fake claude · `-p --max-turns 1` · `--tools \"\"`, `--strict-mcp-config`, `--setting-sources \"\"` and an empty permission_denials · `--json-schema` structured_output · usage object · modelUsage names the responder · spawn-time --version identity",
+                proof: "scripted fake claude · `-p --max-turns 1`, 7 on a typed answer for the CLI's own repairs of it · `--tools \"\"`, `--strict-mcp-config`, `--setting-sources \"\"` and an empty permission_denials · `--json-schema` structured_output · usage object · modelUsage names the responder · spawn-time --version identity",
             },
             Self::Grok => InferGradeAttestation {
                 single_turn: true,
@@ -188,7 +195,7 @@ impl OneShotExec {
 
     /// Re-attest the binary at spawn: `<command> --version` under the composed env, a null
     /// stdin, a bounded answer and a deadline, judged by version pin AND product token.
-    async fn probe_identity(&self) -> Result<(u32, u32, u32), InferGradeError> {
+    pub(crate) async fn probe_identity(&self) -> Result<(u32, u32, u32), InferGradeError> {
         self.admit(&format!("{} --version", self.command.display()))?;
         let child = tokio::process::Command::new(&self.command)
             .arg("--version")
@@ -210,9 +217,10 @@ impl OneShotExec {
             .map_err(|_| InferGradeError::Unanswered {
                 seat: self.cli.seat(),
                 detail: format!(
-                    "spawn-time attestation of `{}`: `--version` did not answer in {}s",
+                    "spawn-time attestation of `{}`: `--version` did not answer in {}s; {}",
                     self.command.display(),
-                    crate::probe::deadline().as_secs()
+                    crate::probe::deadline().as_secs(),
+                    crate::probe::DEADLINE_REMEDY
                 ),
             })?
             .map_err(|e| self.execution(format!("version probe wait: {e}")))?;
@@ -242,6 +250,11 @@ impl OneShotExec {
             .and_then(|s| serde_json::to_string(s).ok());
         match self.cli {
             Cli::Claude => {
+                let turns = if schema.is_some() {
+                    CLAUDE_TYPED_TURNS
+                } else {
+                    "1"
+                };
                 for a in [
                     "-p",
                     "--output-format",
@@ -249,7 +262,7 @@ impl OneShotExec {
                     "--tools",
                     "",
                     "--max-turns",
-                    "1",
+                    turns,
                     "--no-session-persistence",
                     // `--tools ""` empties only the built-in set: without these two, the
                     // person's MCP servers, hooks, plugins and CLAUDE.md still load (2.1.283
@@ -386,18 +399,7 @@ impl OneShotExec {
             Cli::Copilot => read_copilot(&output.stdout),
         };
         if !output.status.success() {
-            // The CLI's own words are the witness: stderr when it spoke there, else what its
-            // stdout answer said (a `claude -p` error rides `result` on a zero exit too).
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let witness = crate::quote::quoted(&match stderr.trim() {
-                "" => read.err().map_or_else(String::new, |e| e.to_string()),
-                said => said.to_owned(),
-            });
-            return Err(self.execution(format!(
-                "{} exited {} · {witness}",
-                self.cli.command(),
-                output.status
-            )));
+            return Err(self.failed_exit(&output, read.err()));
         }
         let read = read?;
         // What the command carried: the CLI's effort flag and the requested level, as sent.
@@ -414,6 +416,29 @@ impl OneShotExec {
             effort_option,
             transmitted_effort,
         })
+    }
+
+    /// The failure of a call that exited non-zero. A typed answer out of turns keeps its own
+    /// class. Else the CLI's own words are the witness: stderr when it spoke there, or what its
+    /// stdout answer said (a `claude -p` error rides `result` on a zero exit too).
+    fn failed_exit(
+        &self,
+        output: &std::process::Output,
+        read: Option<InferGradeError>,
+    ) -> InferGradeError {
+        if let Some(unfinished @ InferGradeError::Unfinished { .. }) = read {
+            return unfinished;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let witness = crate::quote::quoted(&match stderr.trim() {
+            "" => read.map_or_else(String::new, |e| e.to_string()),
+            said => said.to_owned(),
+        });
+        self.execution(format!(
+            "{} exited {} · {witness}",
+            self.cli.command(),
+            output.status
+        ))
     }
 
     fn execution(&self, detail: String) -> InferGradeError {
@@ -437,7 +462,7 @@ fn push_option(args: &mut Vec<OsString>, flag: &str, value: Option<impl Into<OsS
 }
 
 /// The model name forwarded to the CLI, when the request names this seat's provider.
-fn model_arg(cli: Cli, requested: &str) -> Option<&str> {
+pub(crate) fn model_arg(cli: Cli, requested: &str) -> Option<&str> {
     let (provider, model) = requested.split_once('/')?;
     (cli.model_prefixes().contains(&provider) && !model.is_empty() && model != "default")
         .then_some(model)
@@ -585,18 +610,28 @@ fn read_claude(bytes: &[u8], with_schema: bool) -> Result<Read, InferGradeError>
         });
     }
     let result = v.get("result").and_then(Value::as_str).unwrap_or("");
+    let denials = (v.get("permission_denials").and_then(Value::as_array)).map_or(0, Vec::len);
     if v.get("is_error").and_then(Value::as_bool) == Some(true) {
+        let out_of_turns = v.get("subtype").and_then(Value::as_str) == Some("error_max_turns");
+        // An answer that asked for a tool was shown one: it is final, never replayed.
+        if with_schema && out_of_turns && denials == 0 {
+            return Err(InferGradeError::Unfinished {
+                seat,
+                detail: format!(
+                    "the typed answer did not fit in the {CLAUDE_TYPED_TURNS} turns this call \
+                     allows, the application's own repairs of it included (error_max_turns)"
+                ),
+            });
+        }
         return Err(InferGradeError::Execution {
             seat,
             detail: claude_error(&v, result),
         });
     }
-    if let Some(denials) = v.get("permission_denials").and_then(Value::as_array)
-        && !denials.is_empty()
-    {
+    if denials > 0 {
         return Err(refused(format!(
-            "claude-code infer-grade run asked for {} tool permission(s) with every tool disabled",
-            denials.len()
+            "claude-code infer-grade run asked for {denials} tool permission(s) with every tool \
+             disabled"
         )));
     }
     let text = if with_schema {
@@ -856,6 +891,87 @@ mod tests {
         assert!(err.to_string().contains("without any message"), "{err}");
     }
 
+    /// A Claude Code whose first typed answer misses the schema: the redone answer closes on
+    /// its third turn. Under a lower `--max-turns` it stops as the measured one does (2.1.354,
+    /// 2026-12-21: exit 1, `error_max_turns`, one turn past the limit); a text answer takes one.
+    const CLAUDE_REPAIRS_ONCE: &str = r#"cat >/dev/null
+limit= typed= flag=
+for arg in "$@"; do
+  case "$flag" in --max-turns) limit=$arg;; --json-schema) typed=yes;; esac
+  flag=$arg
+done
+if [ -n "$typed" ] && [ "$limit" -lt 3 ]; then
+  printf '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":%s,"stop_reason":"tool_use","terminal_reason":"max_turns","errors":["Reached maximum number of turns (%s)"],"permission_denials":[],"usage":{"input_tokens":2,"output_tokens":2104},"modelUsage":{}}\n' "$((limit + 1))" "$limit"
+  exit 1
+fi
+printf '{"type":"result","subtype":"success","is_error":false,"result":"limit %s","structured_output":{"label":"ok"},"num_turns":3,"permission_denials":[],"usage":{"input_tokens":2,"output_tokens":53},"modelUsage":{"claude-sonnet-5-5":{}}}\n' "$limit""#;
+
+    /// #2576 · a typed answer has room for the application's own repair of it; an untyped call
+    /// keeps its single turn.
+    #[tokio::test]
+    async fn a_typed_answer_the_application_redoes_once_is_served() {
+        let (_dir, bin) = scripted("claude", "2.1.354 (Claude Code)", CLAUDE_REPAIRS_ONCE);
+        let seat = OneShotExec::with_command(Cli::Claude, &bin);
+        let typed = seat
+            .run(schema_request("claude-code/default"))
+            .await
+            .expect("the redone answer fits in the turns of a typed call");
+        assert_eq!(typed.output, r#"{"label":"ok"}"#);
+        let untyped = seat
+            .run(HarnessInferRequest::new("q", "claude-code/default"))
+            .await
+            .expect("a text answer");
+        assert_eq!(untyped.output, "limit 1");
+    }
+
+    /// #2576 · a typed answer stopped at the limit that asked for a tool was shown one: it is
+    /// the final failure it was on 0.129.0, never replayed.
+    #[tokio::test]
+    async fn an_answer_out_of_turns_that_asked_for_a_tool_is_final() {
+        use nika_error::traits::NikaErrorCode as _;
+        let asked = r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":8,"terminal_reason":"max_turns","errors":["Reached maximum number of turns (7)"],"permission_denials":[{"tool_name":"Bash","tool_use_id":"t","tool_input":{}}],"usage":{},"modelUsage":{}}'; exit 1"#;
+        let (_dir, bin) = scripted("claude", "2.1.354 (Claude Code)", asked);
+        let error = OneShotExec::with_command(Cli::Claude, &bin)
+            .run(schema_request("claude-code/default"))
+            .await
+            .expect_err("no typed answer came back");
+        assert!(!error.is_transient(), "{error:?}");
+        assert!(
+            error.to_string().contains("it stopped at its turn limit"),
+            "{error}"
+        );
+    }
+
+    /// #2576 · a typed answer still unfinished at the limit says so, and is the transient class
+    /// a task's `retry:` replays: no tool could run, so nothing happened. An untyped call
+    /// stopped there keeps the final failure it was.
+    #[tokio::test]
+    async fn a_typed_answer_out_of_turns_says_so_and_may_be_retried() {
+        use nika_error::traits::NikaErrorCode as _;
+        let stopped = r#"cat >/dev/null; printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":8,"stop_reason":"tool_use","terminal_reason":"max_turns","errors":["Reached maximum number of turns (7)"],"usage":{},"modelUsage":{}}'; exit 1"#;
+        let (_dir, bin) = scripted("claude", "2.1.354 (Claude Code)", stopped);
+        let seat = OneShotExec::with_command(Cli::Claude, &bin);
+        let typed = seat
+            .run(schema_request("claude-code/default"))
+            .await
+            .expect_err("no typed answer came back");
+        assert_eq!(
+            typed.to_string(),
+            "infer-grade seat `claude-code`: the typed answer did not fit in the 7 turns this \
+             call allows, the application's own repairs of it included (error_max_turns)"
+        );
+        assert!(typed.is_transient(), "{typed:?}");
+        let untyped = seat
+            .run(HarnessInferRequest::new("q", "claude-code/default"))
+            .await
+            .expect_err("an untyped call stopped at its limit");
+        assert!(
+            untyped.to_string().contains("it stopped at its turn limit"),
+            "{untyped}"
+        );
+        assert!(!untyped.is_transient(), "{untyped:?}");
+    }
+
     /// NIK-385 · an attestation that started and did not answer inside the probe deadline is
     /// unanswered, never a refusal: the clock is paused, so the 30 s pass at once.
     #[tokio::test(start_paused = true)]
@@ -874,8 +990,9 @@ mod tests {
         assert_eq!(
             *detail,
             format!(
-                "spawn-time attestation of `{}`: `--version` did not answer in 30s",
-                bin.display()
+                "spawn-time attestation of `{}`: `--version` did not answer in 30s; {}",
+                bin.display(),
+                crate::probe::DEADLINE_REMEDY
             )
         );
     }
@@ -974,7 +1091,8 @@ mod tests {
         assert!(
             joined
                 .windows(2)
-                .any(|w| w[0] == "--max-turns" && w[1] == "1")
+                .any(|w| w[0] == "--max-turns" && w[1] == "7"),
+            "a typed answer has the turns of its repairs: {joined:?}"
         );
         // The person's own MCP servers, hooks, plugins and CLAUDE.md stay out: `--tools ""`
         // alone left 180 MCP tools in the call.

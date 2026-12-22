@@ -87,7 +87,8 @@ pub(super) async fn try_shapes<F>(
         values: pass.limit.map(|limit| Arc::new(ValueBound::new(limit))),
     };
     let room = Arc::new(ReadOnly(Arc::clone(fs)));
-    let Ok(shaped) = driver.run_in(room, pass.plan, lent, STAND_IN_MODEL).await else {
+    let run = Box::pin(driver.run_in(room, pass.plan, lent, STAND_IN_MODEL));
+    let Ok(shaped) = run.await else {
         return;
     };
     for id in behind {

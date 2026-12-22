@@ -13,16 +13,17 @@
 //! the run's `RedactingSink`, but the error record is also data the sink never
 //! sees: a later task reads it as `tasks.<id>.error`, and the embedder receives
 //! it in `RunOutcome.records`. So the record is masked here, at the one seam
-//! every verb's failure crosses, with the scrub the run applies to its
-//! `outputs:` map (`secret::scrub_outputs`). What the run sends is
-//! unchanged: only the texts of a failure are rewritten.
+//! every verb's failure crosses, with the rule every error a task settles with
+//! follows (`task::mask_error`). What the run sends is unchanged: only the
+//! texts of a failure are rewritten.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use super::Dispatched;
-use crate::secret::{REDACTED, scrub_outputs};
+use crate::secret::HeldSecrets;
+use crate::task::mask_error;
 
 impl Dispatched {
     /// This dispatch with every resolved secret value in its note, error
@@ -32,35 +33,12 @@ impl Dispatched {
         if secrets.is_empty() || self.result.is_ok() {
             return self;
         }
+        let held = HeldSecrets::new(secrets);
         if let Err(failed) = &mut self.result {
-            let record = &mut failed.record;
-            record.message = masked_text(std::mem::take(&mut record.message), secrets);
-            if let Some(details) = record.details.take() {
-                // The scrub rewrites strings only, so the map stays a map.
-                record.details = match masked_value(Value::Object(details), secrets) {
-                    Value::Object(map) => Some(map),
-                    _ => None,
-                };
-            }
+            mask_error(&mut failed.record, &held);
         }
-        self.note = masked_text(std::mem::take(&mut self.note), secrets);
+        self.note = held.mask_message(&self.note).into_owned();
         self
-    }
-}
-
-/// `value` with every resolved secret value inside it masked, at any depth.
-fn masked_value(value: Value, secrets: &BTreeMap<String, Value>) -> Value {
-    let mut one = BTreeMap::from([(String::new(), value)]);
-    scrub_outputs(&mut one, secrets);
-    one.into_values().next().unwrap_or(Value::Null)
-}
-
-/// `text` with every resolved secret value inside it masked. A value the
-/// scrub could not return as text (it always can) is masked whole.
-fn masked_text(text: String, secrets: &BTreeMap<String, Value>) -> String {
-    match masked_value(Value::String(text), secrets) {
-        Value::String(text) => text,
-        _ => REDACTED.to_owned(),
     }
 }
 

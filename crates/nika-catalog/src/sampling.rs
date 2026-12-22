@@ -11,17 +11,21 @@
 //! a control instead, so no refusal is claimed there.
 //!
 //! Two more Messages API refusals are recorded per model, from Anthropic's tool-use and
-//! thinking pages (read 2026-11-24): a forced tool choice, and a `thinking` type that turns the
-//! model's reasoning down. Each rides its capability rule (`reasoning_facts.refuses`), so a model
-//! added to a rule takes the rule's refusals in plain sight and a model no rule lists is never
-//! refused: the provider answers.
+//! thinking pages (read 2026-11-24 and 2026-12-22): a forced tool choice, and a `thinking` type
+//! that turns the model's reasoning down. Each rides its capability rule
+//! (`reasoning_facts.refuses`), so a model added to a rule takes the rule's refusals in plain
+//! sight and a model no rule lists is never refused: the provider answers.
+//!
+//! Beside what a provider refuses, what a route is sent of a task's `thinking:`
+//! ([`carries_thinking_switch`], [`carries_thinking_budget`]): the wires write it and the check
+//! says what is not sent, both from here, so no part of the block is dropped without a word.
 
 use crate::data::generated::find_provider;
 use crate::data::models::model_capabilities;
 use crate::types::ParamFlag;
-use crate::types::model::{ReasoningFacts, RefusedControl};
+use crate::types::model::{ReasoningFacts, RefusedControl, ThinkingOff};
 
-/// The wire model a catalog nickname names (`anthropic`/`sonnet` names `claude-sonnet-5-5`);
+/// The wire model a catalog nickname names (`anthropic`/`sonnet` names `claude-sonnet-5-6`);
 /// `None` for any other name, which is its own wire id.
 #[must_use]
 pub fn nickname_wire(provider: &str, name: &str) -> Option<&'static str> {
@@ -100,6 +104,57 @@ pub fn refuses_thinking_type(provider: &str, name: &str, kind: &str) -> bool {
     refuses(provider, name, control)
 }
 
+/// Whether the request to `provider`/`name` carries a task's `thinking: { enabled }` when it says
+/// `enabled`, with no budget beside it.
+///
+/// Off: the providers whose API documents one switch for every model it serves, and a model whose
+/// rule records that a zero budget turns its reasoning off. On: `DeepSeek` alone, whose switch
+/// holds both values. `false` everywhere else: nothing is sent, and the check says so. The
+/// switches, read on 2026-12-21:
+/// - `DeepSeek`: `thinking: { type: enabled | disabled }`
+///   (<https://api-docs.deepseek.com/guides/thinking_mode>);
+/// - llama.cpp: « `reasoning_effort`: If `none`, reasoning/thinking is disabled »
+///   (<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>);
+/// - Ollama: `think: false`, where « models that cannot disable thinking use their lowest
+///   supported level instead » (<https://docs.ollama.com/capabilities/thinking>).
+#[must_use]
+pub fn carries_thinking_switch(provider: &str, name: &str, enabled: bool) -> bool {
+    match find_provider(provider).map(|row| row.id) {
+        Some("deepseek") => true,
+        Some("llamacpp" | "ollama") => !enabled,
+        _ => !enabled && zero_budget_turns_off(provider, name),
+    }
+}
+
+/// Whether the request to `provider` carries a task's `thinking: { budget_tokens }`: Nika sends a
+/// number of reasoning tokens to the Anthropic routes and to Gemini's API, and to no other route,
+/// those whose provider documents one included. A model that refuses one is
+/// [`refuses_thinking_budget`]'s to name.
+#[must_use]
+pub fn carries_thinking_budget(provider: &str) -> bool {
+    anthropic_route(provider) || find_provider(provider).is_some_and(|row| row.id == "gemini")
+}
+
+/// The thinking budget Nika sends unasked with a typed answer capped by `max_tokens`, unless the
+/// task's `thinking:` asks to reason: Gemini 2.5 thinks by default inside that cap and could leave
+/// the answer no room. 0 asks for no reasoning; the pro tier takes no less than 128. `None` on
+/// every other route. The wire sends it and the check names it, both from here.
+#[must_use]
+pub fn typed_answer_thinking_budget(provider: &str, name: &str) -> Option<u32> {
+    let wire = wire_model(provider, name);
+    let gemini = find_provider(provider).is_some_and(|row| row.id == "gemini");
+    let least = if wire.contains("pro") { 128 } else { 0 };
+    (gemini && wire.starts_with("gemini-2.5")).then_some(least)
+}
+
+/// Whether the model's rule records that a thinking budget of 0 turns its reasoning off.
+fn zero_budget_turns_off(provider: &str, name: &str) -> bool {
+    model_capabilities(provider, wire_model(provider, name))
+        .reasoning_facts
+        .thinking_off
+        == Some(ThinkingOff::BudgetZero)
+}
+
 /// Whether an Anthropic route's model rule lists `control` among the controls it refuses.
 fn refuses(provider: &str, name: &str, control: RefusedControl) -> bool {
     anthropic_route(provider)
@@ -111,9 +166,8 @@ fn refuses(provider: &str, name: &str, control: RefusedControl) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::model::ThinkingOff;
 
-    /// Anthropic's thinking-tool-workflows page (2026-11-24): Opus 5.5, Sonnet 5.5, Fable 5.2,
+    /// Anthropic's define-tools page (2026-12-22): Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable 5.2,
     /// Mythos 5.2, Fable 5.1 and Mythos 5.1 refuse a forced tool choice on every request; « Other
     /// models: Forced tool use is accepted », so Haiku 5.5, Opus 5, Fable 5, the earlier models
     /// and an id the data does not know accept it, and no other route claims the refusal.
@@ -124,6 +178,8 @@ mod tests {
             ("anthropic", "claude-mythos-5-2"),
             ("anthropic", "claude-fable-5-1"),
             ("anthropic", "claude-mythos-5-1"),
+            ("anthropic", "claude-opus-5-6"),
+            ("anthropic", "claude-sonnet-5-6"),
             ("anthropic", "claude-opus-5-5"),
             ("anthropic", "claude-sonnet-5-5"),
             ("anthropic", "sonnet"),
@@ -166,6 +222,8 @@ mod tests {
             "claude-fable-5-1",
             "claude-mythos-5-1",
             "claude-fable-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-opus-5-5",
         ] {
             assert!(
@@ -182,7 +240,12 @@ mod tests {
             "claude-sonnet-5-5",
             "disabled"
         ));
-        assert!(refuses_thinking_type("anthropic", "sonnet", "disabled"));
+        for kind in ["disabled", "between_tools"] {
+            assert!(
+                refuses_thinking_type("anthropic", "sonnet", kind),
+                "the nickname names Sonnet 5.6: {kind}"
+            );
+        }
         assert!(!refuses_thinking_type(
             "anthropic",
             "claude-sonnet-5-5",
@@ -255,6 +318,8 @@ mod tests {
     #[test]
     fn the_claude_5_models_refuse_sampling_and_a_thinking_budget() {
         for (provider, name) in [
+            ("anthropic", "claude-sonnet-5-6"),
+            ("anthropic", "claude-opus-5-6"),
             ("anthropic", "claude-sonnet-5-5"),
             ("anthropic", "claude-opus-5-5"),
             ("anthropic", "claude-haiku-5-5"),
@@ -335,11 +400,94 @@ mod tests {
         }
         assert_eq!(
             nickname_wire("anthropic", "sonnet"),
-            Some("claude-sonnet-5-5")
+            Some("claude-sonnet-5-6")
         );
-        assert_eq!(nickname_wire("claude", "opus"), Some("claude-opus-5-5"));
+        assert_eq!(nickname_wire("claude", "opus"), Some("claude-opus-5-6"));
+        // A full id names its own model, whatever the nickname names.
+        for id in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+            assert_eq!(wire_model("anthropic", id), id);
+        }
         assert_eq!(nickname_wire("anthropic", "claude-x"), None);
         assert_eq!(nickname_wire("nowhere", "sonnet"), None);
         assert_eq!(wire_model("anthropic", "claude-x"), "claude-x");
+    }
+
+    /// Off is carried where the provider documents one switch for every model it serves, by its
+    /// id or an alias, and on the Gemini model whose rule records a zero budget; on, by `DeepSeek`
+    /// alone. No other route claims it, whatever its model documents elsewhere.
+    #[test]
+    fn a_thinking_switch_is_claimed_only_where_one_field_carries_it() {
+        for name in ["deepseek-flash", "deepseek-v4-pro", "a-later-model"] {
+            for enabled in [false, true] {
+                assert!(carries_thinking_switch("deepseek", name, enabled), "{name}");
+                assert!(
+                    carries_thinking_switch("deep-seek", name, enabled),
+                    "{name}"
+                );
+            }
+        }
+        for provider in ["llamacpp", "ollama"] {
+            assert!(carries_thinking_switch(provider, "a-model", false));
+            assert!(!carries_thinking_switch(provider, "a-model", true));
+        }
+        assert!(carries_thinking_switch("gemini", "gemini-2.5-flash", false));
+        assert!(!carries_thinking_switch("gemini", "gemini-2.5-flash", true));
+        for (provider, name) in [
+            ("gemini", "gemini-2.5-pro"),
+            ("anthropic", "claude-sonnet-5-5"),
+            ("anthropic", "claude-sonnet-4-5-20250929"),
+            ("openai", "gpt-6.1-terra"),
+            ("openrouter", "deepseek/deepseek-flash"),
+            ("scaleway", "a-model"),
+            ("vllm", "a-model"),
+            ("mock", "echo"),
+            ("no-such-provider", "a-model"),
+        ] {
+            for enabled in [false, true] {
+                assert!(
+                    !carries_thinking_switch(provider, name, enabled),
+                    "{provider}/{name} {enabled}"
+                );
+            }
+        }
+    }
+
+    /// The one budget sent unasked is Gemini 2.5's, by its id, an alias or a nickname: no 3.x or
+    /// 4 name takes a 0.
+    #[test]
+    fn a_typed_answer_is_sent_a_budget_on_gemini_2_5_alone() {
+        for (provider, name, budget) in [
+            ("gemini", "gemini-2.5-flash", Some(0)),
+            ("google", "flash-25", Some(0)),
+            ("gemini", "gemini-2.5-flash-lite", Some(0)),
+            ("gemini", "gemini-2.5-pro", Some(128)),
+            ("gemini", "gemini-3.5-flash-lite", None),
+            ("gemini", "gemini-3.1-pro-preview", None),
+            ("gemini", "gemini-4-carbon", None),
+            ("openrouter", "google/gemini-2.5-flash", None),
+        ] {
+            assert_eq!(
+                typed_answer_thinking_budget(provider, name),
+                budget,
+                "{provider}/{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_thinking_budget_is_claimed_on_the_anthropic_routes_and_gemini_alone() {
+        for provider in ["anthropic", "claude", "gemini"] {
+            assert!(carries_thinking_budget(provider), "{provider}");
+        }
+        for provider in [
+            "deepseek",
+            "openai",
+            "ollama",
+            "llamacpp",
+            "openrouter",
+            "mock",
+        ] {
+            assert!(!carries_thinking_budget(provider), "{provider}");
+        }
     }
 }

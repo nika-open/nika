@@ -174,9 +174,15 @@ fn emits_requested(args: &args::ArmArgs) -> bool {
 /// editor and MCP wiring, a first workflow); the hidden `--project-file`
 /// flag only keeps older scripts working, so the hint names the visible
 /// command and says what it writes.
-const NO_PROJECT_FILE: &str = "nothing armed — this project has no `nika.yaml`\n  \
-                               fix: `nika init` writes the project's starter files, a commented \
-                               `nika.yaml` among them (existing files are skipped)";
+const NO_PROJECT_FILE: &str = "nothing armed — this project has no `nika.yaml`";
+
+/// `said`, then the one fix every door gives when no `nika.yaml` is found.
+pub(crate) fn no_project_file(said: &str) -> String {
+    format!(
+        "{said}\n  fix: `nika init` writes the project's starter files, a commented `nika.yaml` \
+         among them (existing files are skipped)"
+    )
+}
 
 /// The shared door — every arming edge walks it (the report below ·
 /// the W3 `--emit`): discover the project file the ladder locates, read
@@ -192,7 +198,7 @@ pub(crate) fn load(
         Err(e) => return Err(VerbOutput::file(format!("PROJECT ✗  {e}"))),
     };
     let Some((path, project)) = found else {
-        return Err(VerbOutput::ok(NO_PROJECT_FILE.to_owned()));
+        return Err(VerbOutput::ok(no_project_file(NO_PROJECT_FILE)));
     };
     // The cadence grammar reads the file the walk already located —
     // never a second discovery.

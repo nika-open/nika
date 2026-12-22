@@ -19,6 +19,11 @@ use nika_compile_seats::foundry::ComponentCatalog;
 #[cfg(test)]
 mod tests;
 
+/// What the author is told beside a failure of the part of a candidate, met over the person's own
+/// data: the program may be right and one line of them wrong, and a repair that hides that line
+/// passes. The room's own proofs (`NIKA-REHEARSAL-…`) rest on no line and say their own way out.
+const LINE_STAYS_SEEN: &str = " · if the program is right and a line of the data is wrong, keep that line visible: stop on it with `error(\"…\")` that names it, or list it apart in the result; never replace it by 0 or a default without a word";
+
 /// What the author may do after a report has been checked.
 #[derive(Clone, Debug)]
 pub(super) enum Result {
@@ -608,11 +613,16 @@ fn classify(candidate: &str, report: &RehearsalReport, end: &RunEnd) -> Result {
             code,
             task,
             message,
-        } => Result::Repair(Diagnostic {
-            kind: "rehearsal_failed",
-            message: json!({"kind": "run_failure", "task": task, "code": code, "message": message})
-                .to_string(),
-        }),
+        } => {
+            let over_data = report.partial.is_some() && !code.starts_with("NIKA-REHEARSAL-");
+            let message = format!("{message}{}", if over_data { LINE_STAYS_SEEN } else { "" });
+            Result::Repair(Diagnostic {
+                kind: "rehearsal_failed",
+                message:
+                    json!({"kind": "run_failure", "task": task, "code": code, "message": message})
+                        .to_string(),
+            })
+        }
         // A run the room stopped at its data bound proceeds as a refusal before it does.
         Rehearsal::NotRun { .. }
             if matches!(report.attempt, Attempt::NeverAttempted)

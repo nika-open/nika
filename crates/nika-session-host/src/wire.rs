@@ -31,6 +31,9 @@ pub const STEERING_CAPABILITY: &str = "sessionSteering";
 /// client that does not find it refuses those commands itself, before it sends one.
 pub const QUESTION_CAPABILITY: &str = "sessionQuestion";
 
+/// The ops a command may state, as a refusal of another one names them.
+const OPS: &str = "the ops are `submit`, `answer`, `delegate`, `stop`, `steer`, `follow_up`, `close`, `snapshot` and `details`";
+
 /// The longest command identity a client may choose.
 const MAX_COMMAND: usize = 128;
 
@@ -178,7 +181,7 @@ impl Command {
                 "`{}` takes no command, snapshot, question or line",
                 raw.op
             )),
-            (op, _) => Err(format!("unknown op `{op}`")),
+            (op, _) => Err(format!("unknown op `{op}` · {OPS}")),
         }
     }
 

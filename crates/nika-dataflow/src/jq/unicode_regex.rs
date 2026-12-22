@@ -106,11 +106,15 @@ fn apply(mismatches: bool, matches: bool, mut cv: Cv<'_, Guarded>) -> ValR<Val> 
     let text = std::str::from_utf8(bytes).map_err(|_| Error::str("invalid UTF-8 string"))?;
     let mut parts: Vec<Val> = Vec::new();
     let mut last = 0;
+    let mut counted = Counted::default();
     for captures in re.captures_iter(bytes) {
         let Some(whole) = captures.get(0) else {
             continue;
         };
-        if flags.ignore_empty && whole.is_empty() {
+        // The pattern reads bytes, so an empty match also stands between the bytes of one
+        // character: jq has no such match.
+        let inside_one = !text.is_char_boundary(whole.start());
+        if whole.is_empty() && (flags.ignore_empty || inside_one) {
             continue;
         }
         if mismatches {
@@ -118,14 +122,21 @@ fn apply(mismatches: bool, matches: bool, mut cv: Cv<'_, Guarded>) -> ValR<Val> 
             last = whole.end();
         }
         if matches {
+            let start = counted
+                .upto(text, whole.start())
+                .ok_or_else(half_a_character)?;
             let found: Vec<Val> = captures
                 .iter()
                 .zip(re.capture_names())
                 .filter_map(|(group, name)| group.map(|group| (group, name)))
                 .map(|(group, name)| {
+                    let before = text
+                        .get(whole.start()..group.start())
+                        .ok_or_else(half_a_character)?;
+                    let taken = text.get(group.range()).ok_or_else(half_a_character)?;
                     let fields = [
-                        ("offset", code_points(&text[..group.start()]).into()),
-                        ("length", code_points(&text[group.range()]).into()),
+                        ("offset", (start + code_points(before)).into()),
+                        ("length", code_points(taken).into()),
                         ("string", input.as_sub_str(group.as_bytes())),
                     ]
                     .into_iter()
@@ -144,6 +155,30 @@ fn apply(mismatches: bool, matches: bool, mut cv: Cv<'_, Guarded>) -> ValR<Val> 
         parts.push(input.as_sub_str(&bytes[last..]));
     }
     Ok(parts.into_iter().collect())
+}
+
+/// The refusal of a match that ends inside a character, which only a pattern with Unicode turned
+/// off (`(?-u:.)`) makes: no text holds half a character.
+fn half_a_character() -> Error<Val> {
+    Error::str("the regex matches a part of a character")
+}
+
+/// The code points before a place of a text, counted on from the last place asked: a count from
+/// the start for each match would cost the square of the matches (#2536).
+#[derive(Default)]
+struct Counted {
+    bytes: usize,
+    points: isize,
+}
+
+impl Counted {
+    /// The code points of `text` before the byte `end`, at or after the last one asked. `None`
+    /// when `end` is inside a character.
+    fn upto(&mut self, text: &str, end: usize) -> Option<isize> {
+        self.points += code_points(text.get(self.bytes..end)?);
+        self.bytes = end;
+        Some(self.points)
+    }
 }
 
 /// A string argument as `str` (jaq-std keeps its own `try_as_str` in a private trait).
@@ -209,6 +244,64 @@ mod tests {
         assert_eq!(
             jq(r#"capture("(?<n>\\d+)-(?<m>\\d+)")"#, &json!("lot 12-345")),
             json!({"n": "12", "m": "345"})
+        );
+    }
+
+    /// #2536 · replacing costs its matches, not their square: each match used to copy the text
+    /// built so far and to count the characters before it again.
+    #[test]
+    fn replacing_many_matches_does_not_copy_the_text_at_each() {
+        let cost = |tags: usize| {
+            // Long texts between the tags: the copies cost their length, the matches do not.
+            let page = json!(format!("<i>{}</i>", "é".repeat(400)).repeat(tags));
+            let started = std::time::Instant::now();
+            assert_eq!(
+                jq(r#"gsub("<[^>]+>"; " ") | length"#, &page),
+                json!(tags * 402)
+            );
+            assert_eq!(
+                jq(r#"[match("<[^>]+>"; "g")] | [length, .[-1].offset]"#, &page),
+                json!([tags * 2, tags * 407 - 4])
+            );
+            started.elapsed()
+        };
+        let few = cost(500).min(cost(500)).min(cost(500));
+        // Eight times the matches cost about eight times as much, and far more when each one
+        // copies the text. Up to five tries, for a machine that was busy at the first.
+        let many: Vec<_> = (0..5)
+            .map(|_| cost(4_000))
+            .take_while(|many| *many >= few * 16)
+            .collect();
+        assert!(many.len() < 5, "500 tags in {few:?}, 4,000 in {many:?}");
+    }
+
+    /// A pattern that can match nothing meets no match inside a character, as in jq 1.7.1: it
+    /// ended the evaluation, and `splits` cut the character in two.
+    #[test]
+    fn an_empty_match_never_stands_inside_a_character() {
+        let text = json!("aéb");
+        assert_eq!(jq(r#"gsub(""; "-")"#, &text), json!("-a-é-b-"));
+        assert_eq!(jq(r#"gsub("x*"; "-")"#, &text), json!("-a-é-b-"));
+        assert_eq!(
+            jq(r#"[match("[0-9]*"; "g").offset]"#, &text),
+            json!([0, 1, 2, 3])
+        );
+        assert_eq!(
+            jq(r#"[splits("x*")]"#, &text),
+            json!(["", "a", "é", "b", ""])
+        );
+        assert_eq!(jq(r#"[scan("[0-9]*")]"#, &json!("é1")), json!(["", "1"]));
+    }
+
+    /// A pattern that reads bytes and takes half a character is an error `try` catches; on a text
+    /// it does not cut, it answers.
+    #[test]
+    fn a_match_that_cuts_a_character_is_refused() {
+        let bytes = r#"[match("(?-u:.)"; "g").offset]"#;
+        assert_eq!(jq(bytes, &json!("ab")), json!([0, 1]));
+        assert_eq!(
+            jq(&format!("try {bytes} catch ."), &json!("aé")),
+            json!("the regex matches a part of a character")
         );
     }
 

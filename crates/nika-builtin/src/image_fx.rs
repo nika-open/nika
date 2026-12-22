@@ -141,11 +141,13 @@ where
         false
     };
     if !skipped {
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs.create_dir_all(parent)
-                .await
-                .map_err(|e| fail(C_SAVE, format!("creating `{}`: {e}", parent.display())))?;
-        }
+        let made = boundary.make_way(fs, &parsed.out).await?;
+        made.map_err(|e| {
+            fail(
+                C_SAVE,
+                format!("creating the folder of `{}`: {e}", parsed.out),
+            )
+        })?;
         fs.write(out_path, &artifact_bytes)
             .await
             .map_err(|e| fail(C_SAVE, format!("writing `{}`: {e}", parsed.out)))?;

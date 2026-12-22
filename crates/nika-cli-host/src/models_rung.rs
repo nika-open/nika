@@ -128,13 +128,16 @@ fn seat_note(seat: &str) -> &'static str {
 
 /// The ACCESS line of one admitted lane, named as [`nika_providers::PlanLane::label`] names it:
 /// the path that serves its model, its classes, what is known of it before a run, and the paths
-/// it was chosen over.
+/// it was chosen over. `unserved` is what becomes of its model on a seat that does not get it.
 fn admitted_line(
     row: &nika_providers::PlanLane<'_>,
     lane: &nika_providers::ResolvedLane,
+    unserved: Option<&str>,
 ) -> String {
     let note = match lane.plan.chosen {
-        nika_types::access::AccessClass::Harness => seat_note(&lane.plan.access),
+        nika_types::access::AccessClass::Harness => {
+            unserved.unwrap_or_else(|| seat_note(&lane.plan.access))
+        }
         nika_types::access::AccessClass::Api => "key present · not validated (check never dials)",
         nika_types::access::AccessClass::Mock => "mock · this model route never dials",
         _ => "present · liveness judged at run",
@@ -158,18 +161,52 @@ fn admitted_line(
     )
 }
 
+/// One line per admitted lane: two tasks on one model and two routes give two lines. A lane a
+/// run takes whose seat does not serve its model (`notes`, one per admitted lane, #2577) is a
+/// blocker too. Whether there is none.
+fn admitted_lines(
+    plan: &ExecutionAccessPlan,
+    notes: &[Option<String>],
+    lines: &mut Vec<String>,
+    blockers: &mut Vec<String>,
+) -> bool {
+    let mut served = true;
+    for (at, (row, lane)) in plan.admitted().enumerate() {
+        let unserved = notes.get(at).and_then(Option::as_deref);
+        let line = admitted_line(&row, lane, unserved);
+        if row.taken && unserved.is_some() {
+            blockers.push(format!("access: {line}"));
+            served = false;
+        }
+        lines.push(line);
+    }
+    served
+}
+
 /// [`verdict_layers`] with the model-less task the seat must serve
 /// (W3-F13): `modelless` names the first `infer:`/`agent:` task whose
 /// effective model is empty, including alongside explicit model lanes.
 /// A mock lane speaks for its MODEL route only (#1605): the workflow's own
 /// tools are not stubbed, and the oracle names those that can still reach
-/// the network on a line of their own.
+/// the network on a line of their own. The plan alone does not know which verb asks a model: a
+/// verdict on a workflow reads that too, and says when a seat does not serve one (#2577).
 #[must_use]
 pub fn verdict_layers_for(
     plan: &ExecutionAccessPlan,
     valid: bool,
     capacity: &[ModelFinding],
     modelless: Option<&str>,
+) -> VerdictLayers {
+    verdict_layers_noted(plan, valid, capacity, modelless, &[])
+}
+
+/// [`verdict_layers_for`] with what [`crate::own_seat::notes`] says of each lane the plan admits.
+pub(crate) fn verdict_layers_noted(
+    plan: &ExecutionAccessPlan,
+    valid: bool,
+    capacity: &[ModelFinding],
+    modelless: Option<&str>,
+    notes: &[Option<String>],
 ) -> VerdictLayers {
     let mut lines = Vec::new();
     let mut blockers = Vec::new();
@@ -179,8 +216,7 @@ pub fn verdict_layers_for(
     // pin (an effort the model does not document), which once left ACCESS
     // READY red with no blocker named.
     refused_route_lines(plan, &mut lines, &mut blockers);
-    // One line per lane: two tasks on one model and two routes give two lines.
-    lines.extend((plan.admitted()).map(|(row, lane)| admitted_line(&row, lane)));
+    let served = admitted_lines(plan, notes, &mut lines, &mut blockers);
     for (row, refusal) in plan.lanes().filter_map(|row| match row.verdict {
         nika_providers::LaneVerdict::Refused(r) => Some((row, r)),
         _ => None,
@@ -231,7 +267,7 @@ pub fn verdict_layers_for(
     // must hold together. None of these facts can override another refusal.
     let access_ready =
         if plan.lanes().next().is_some() || modelless.is_some() || plan.pin_refusal().is_some() {
-            Some(plan.is_admitted() && modelless_ready)
+            Some(plan.is_admitted() && served && modelless_ready)
         } else {
             None
         };
@@ -294,6 +330,46 @@ pub fn unresolvable_models_for_plan(
     probes: &[nika_providers::probe::ProviderProbe],
     plan: Option<&ExecutionAccessPlan>,
 ) -> ModelsAudit {
+    audit_under(
+        nika_providers::launch_refusals_per_task,
+        (report, wf),
+        (probes, plan),
+    )
+}
+
+/// [`unresolvable_models_for_plan`] for a run that resumes a journal: the names alone. A task the
+/// journal finished asks no model, so what a provider still serves is judged over the tasks still
+/// to run, once the journal is read ([`nika_runtime::models_refusal`]).
+#[must_use]
+pub(crate) fn unresolvable_names_for_plan(
+    report: &nika_check::CheckReport,
+    wf: &nika_schema::raw::RawWorkflow,
+    probes: &[nika_providers::probe::ProviderProbe],
+    plan: Option<&ExecutionAccessPlan>,
+) -> ModelsAudit {
+    audit_under(
+        nika_providers::resolve_refusals_per_task,
+        (report, wf),
+        (probes, plan),
+    )
+}
+
+/// The refusals of a model for the tasks that name it, each on the routes the plan gives it.
+type Refusals = fn(
+    &str,
+    &[String],
+    &[nika_providers::probe::ProviderProbe],
+    Option<&ExecutionAccessPlan>,
+) -> Vec<(nika_providers::ResolveRefusal, Vec<String>)>;
+
+fn audit_under(
+    refusals: Refusals,
+    (report, wf): (&nika_check::CheckReport, &nika_schema::raw::RawWorkflow),
+    (probes, plan): (
+        &[nika_providers::probe::ProviderProbe],
+        Option<&ExecutionAccessPlan>,
+    ),
+) -> ModelsAudit {
     let mut audit = ModelsAudit::new(Vec::new(), 0, 0);
     for m in &report.requirements.models {
         // A TEMPLATED `model:` is not a static fact — its value arrives
@@ -325,7 +401,7 @@ pub fn unresolvable_models_for_plan(
         // machine surfaces consult the same fn beside the resolver —
         // they cannot drift apart again).
         // Each task is judged on its own route: two tasks on one model may ride two.
-        let refused = nika_providers::resolve_refusals_per_task(judged, &m.tasks, probes, plan);
+        let refused = refusals(judged, &m.tasks, probes, plan);
         for (refusal, tasks) in &refused {
             // A via-default refusal names BOTH halves: the template
             // the author wrote and the default that was judged.
@@ -362,16 +438,31 @@ pub fn unresolvable_models_for_plan(
                 .catalog_warnings
                 .push(ModelFinding::new(m.model.clone(), m.tasks.clone(), why));
         }
-        // A published retirement floor rides the same advisory line: the
-        // model still runs, and the author learns its successor's name.
-        if let Some(why) = nika_providers::lifecycle_note(judged) {
+        // A published retirement rides the same advisory line: the model
+        // still runs, or another one answers its name, and the author learns
+        // which to write. A refusal above already named the replacement.
+        if let Some(why) = nika_providers::lifecycle_note(judged).filter(|_| refused.is_empty()) {
             audit
                 .catalog_warnings
                 .push(ModelFinding::new(m.model.clone(), m.tasks.clone(), why));
         }
     }
     alternative_findings(wf, &mut audit.findings);
+    alternative_notes(wf, &mut audit.catalog_warnings);
     audit
+}
+
+/// The published retirement of each model an alternative names. Advice only: the run asks an
+/// alternative after a failure, and one that cannot answer then is the next route's turn.
+fn alternative_notes(wf: &nika_schema::raw::RawWorkflow, notes: &mut Vec<ModelFinding>) {
+    for (task, model) in nika_check::analyzer::alternative_task_models(wf) {
+        if (notes.iter()).any(|n| n.model == model && n.tasks.contains(&task)) {
+            continue;
+        }
+        if let Some(why) = nika_providers::lifecycle_note(&model) {
+            notes.push(ModelFinding::new(model, vec![task], why));
+        }
+    }
 }
 
 /// The form law over the `model:` each alternative of a task's `fallback:` list names (spec 01
@@ -592,11 +683,121 @@ mod tests {
             panic!("one advisory line: {:?}", audit.catalog_warnings);
         };
         assert!(
-            note.why.contains("not retired before 2026-10-15")
+            note.why.contains("may retire it from 2026-10-15 on")
                 && note.why.contains("claude-haiku-5-5 is available"),
             "{}",
             note.why
         );
+    }
+
+    /// #1737 · #2511: a model its provider retired is a finding that names the replacement, and
+    /// no advisory repeats it. On a harness seat the seat judges its own models: an advisory says
+    /// what the provider did.
+    #[test]
+    fn a_retired_model_is_a_finding_that_names_the_replacement() {
+        let wf = nika_schema::parse(
+            "nika: gone\nmodel: openai/gpt-5-mini\ntasks:\n  say:\n    infer: { prompt: hi, max_tokens: 512 }\n",
+            nika_schema::FileId::new(0), nika_schema::ParseMode::Strict).expect("fixture");
+        let report = nika_check::check(&wf);
+        let audit = unresolvable_models(&report, &wf);
+        let [finding] = audit.findings.as_slice() else {
+            panic!("one finding: {:?}", audit.findings);
+        };
+        assert_eq!(finding.model, "openai/gpt-5-mini");
+        assert_eq!(finding.tasks, ["say"]);
+        assert!(
+            finding.why.contains("OpenAI no longer serves it")
+                && finding.why.contains("write `openai/gpt-6.1-terra`"),
+            "{}",
+            finding.why
+        );
+        assert!(
+            audit.catalog_warnings.is_empty(),
+            "{:?}",
+            audit.catalog_warnings
+        );
+        let selected = plan(Some("codex"), Some("codex"), None);
+        let seated = unresolvable_models_for_plan(&report, &wf, &[], Some(&selected));
+        assert!(seated.findings.is_empty(), "{:?}", seated.findings);
+        let [note] = seated.catalog_warnings.as_slice() else {
+            panic!("one advisory line: {:?}", seated.catalog_warnings);
+        };
+        assert!(
+            note.why
+                .contains("retired from its own API, read 2026-12-21")
+                && note.why.contains("gpt-6.1-terra is available"),
+            "{}",
+            note.why
+        );
+    }
+
+    /// A retired name its provider still answers runs, so the check refuses nothing: one advisory
+    /// says which model answers and which name to write.
+    #[test]
+    fn a_retired_name_another_model_answers_is_advice() {
+        for (model, answers, write) in [
+            ("xai/grok-3", "grok-4.3", "xai/grok-4.3"),
+            (
+                "gemini/gemini-2.5-pro",
+                "gemini-3.8-flash",
+                "gemini/gemini-3.8-flash",
+            ),
+        ] {
+            let source = format!(
+                "nika: moved\nmodel: {model}\ntasks:\n  say:\n    infer: {{ prompt: hi, max_tokens: 512 }}\n"
+            );
+            let wf = nika_schema::parse(
+                &source,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("fixture");
+            let audit = unresolvable_models(&nika_check::check(&wf), &wf);
+            assert!(audit.findings.is_empty(), "{:?}", audit.findings);
+            let [note] = audit.catalog_warnings.as_slice() else {
+                panic!("one advisory line: {:?}", audit.catalog_warnings);
+            };
+            assert!(
+                note.why
+                    .contains(&format!("answers this name with {answers}"))
+                    && note.why.contains(&format!("write `{write}`")),
+                "{}",
+                note.why
+            );
+        }
+    }
+
+    /// The model of a `fallback:` alternative is asked after a failure only: the workflow runs
+    /// today, so its retirement is advice on the task, whether another model answers the name
+    /// (`grok-3`) or none does (`gpt-5-mini`).
+    #[test]
+    fn a_retired_alternative_is_advice_on_its_task() {
+        for (model, write) in [
+            ("xai/grok-3", "write `xai/grok-4.3`"),
+            ("openai/gpt-5-mini", "gpt-6.1-terra is available"),
+        ] {
+            let source = format!(
+                "nika: gone\nmodel: xai/grok-4.7\nrun:\n  access:\n    via: api\n    protocol: api\n    fallback:\n      - {{ via: api, protocol: api, model: {model} }}\ntasks:\n  say:\n    infer: {{ prompt: hi, max_tokens: 512 }}\n"
+            );
+            let wf = nika_schema::parse(
+                &source,
+                nika_schema::FileId::new(0),
+                nika_schema::ParseMode::Strict,
+            )
+            .expect("fixture");
+            let report = nika_check::check(&wf);
+            let planned = crate::access::resolve_plan_over(&wf, &report, None, None, &[]);
+            let audit = unresolvable_models_for_plan(&report, &wf, &[], Some(&planned));
+            assert!(audit.findings.is_empty(), "{:?}", audit.findings);
+            let [note] = audit.catalog_warnings.as_slice() else {
+                panic!("one advisory line: {:?}", audit.catalog_warnings);
+            };
+            assert_eq!(
+                (note.model.as_str(), &note.tasks),
+                (model, &vec!["say".to_owned()])
+            );
+            assert!(note.why.contains(write), "{}", note.why);
+        }
     }
 
     #[test]

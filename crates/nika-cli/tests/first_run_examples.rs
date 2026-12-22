@@ -121,11 +121,11 @@ fn try_lessons_succeed_without_cargo_or_a_git_repository() {
         assert!(out.status.success(), "{slug}: {}", transcript(&out));
         assert!(!transcript(&out).contains("try sandbox has no"));
         // The rehearsal room is gone when `try` returns: the run's explore
-        // line (`nika run <staged file> --json …`) must not hand it over.
+        // line (over the staged file or its trace) must not hand it over.
         assert!(
             !transcript(&out)
                 .lines()
-                .any(|line| line.trim_start().starts_with("explore: nika run")),
+                .any(|line| line.trim_start().starts_with("explore:")),
             "{slug}: the explore line names a discarded room: {}",
             transcript(&out)
         );

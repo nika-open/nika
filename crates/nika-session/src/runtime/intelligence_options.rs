@@ -384,19 +384,19 @@ mod tests {
         );
     }
 
-    /// Without a saved default, an Anthropic key at this catalogue yields Claude Sonnet 5.5:
+    /// Without a saved default, an Anthropic key at this catalogue yields Claude Sonnet 5.6:
     /// the first configured provider's default model, in the catalogue's provider order.
     #[test]
-    fn an_anthropic_key_recommends_claude_sonnet_5_5() {
+    fn an_anthropic_key_recommends_claude_sonnet_5_6() {
         let (_root, session) = session();
         assert_eq!(
             recommended(&session).as_deref(),
-            Some("2 anthropic/claude-sonnet-5-5")
+            Some("2 anthropic/claude-sonnet-5-6")
         );
         let (_root, alone) = keyed(&[ANTHROPIC], None);
         assert_eq!(
             recommended(&alone).as_deref(),
-            Some("2 anthropic/claude-sonnet-5-5")
+            Some("2 anthropic/claude-sonnet-5-6")
         );
         let (_root, deepseek) = keyed(&[DEEPSEEK], None);
         assert_eq!(
@@ -437,7 +437,7 @@ mod tests {
         let (_root, unserved) = keyed(&[ANTHROPIC], Some(home.path()));
         assert_eq!(
             recommended(&unserved).as_deref(),
-            Some("2 anthropic/claude-sonnet-5-5"),
+            Some("2 anthropic/claude-sonnet-5-6"),
             "no DeepSeek key here"
         );
     }
@@ -479,14 +479,21 @@ mod tests {
             ("author", "deepseek", "api")
         );
         assert!(!tariff.legacy);
-        let sonnet = facts_of(&options, "2 anthropic/claude-sonnet-5-5");
-        assert_eq!(prices(sonnet), (Some(2.0), Some(10.0)), "{sonnet:?}");
-        assert_eq!(
-            (sonnet.context_tokens, sonnet.prices_up_to_tokens),
-            (Some(1_000_000), None),
-            "the model's window, priced across"
-        );
-        assert!(!sonnet.legacy);
+        for (name, input, output) in [
+            ("claude-sonnet-5-6", 2.0, 10.0),
+            ("claude-opus-5-6", 4.0, 20.0),
+            ("claude-sonnet-5-5", 2.0, 10.0),
+            ("claude-opus-5-5", 4.0, 20.0),
+        ] {
+            let claude = facts_of(&options, &format!("2 anthropic/{name}"));
+            assert_eq!(prices(claude), (Some(input), Some(output)), "{claude:?}");
+            assert_eq!(
+                (claude.context_tokens, claude.prices_up_to_tokens),
+                (Some(1_000_000), None),
+                "the model's window, priced across"
+            );
+            assert!(!claude.legacy, "{claude:?}");
+        }
         let (_root, mistral) = keyed(&[MISTRAL], None);
         let mistral = mistral.intelligence_options();
         let listed = facts_of(&mistral, "2 mistral/mistral-large-latest");

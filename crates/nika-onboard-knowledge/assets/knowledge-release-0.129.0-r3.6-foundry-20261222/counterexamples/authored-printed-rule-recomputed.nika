@@ -1,0 +1,20 @@
+nika: p82w-sum-tested-instead-of-the-rule
+model: mock/echo
+permits:
+  tools: ["nika:read", "nika:jq", "nika:write"]
+  fs: { read: ["./docs/one.md"], write: ["./out/bills-wrong.json"] }
+tasks:
+  bill:
+    invoke: { tool: "nika:read", args: { path: "./docs/one.md" } }
+  facts:
+    with: { text: "${{ tasks.bill.output }}" }
+    returns: { object: { supplier: string, net: number, tax: number, total: number } }
+    infer: { prompt: "Copy supplier, net, tax and total from this bill: ${{ with.text }}" }
+  wrong:
+    with: { f: "${{ tasks.facts.output }}" }
+    invoke:
+      tool: "nika:jq"
+      args: { input: "${{ with.f }}", expression: "if ((.net + .tax - .total) * 100 | round) != 0 then [.supplier] else [] end" }
+  save:
+    with: { wrong: "${{ tasks.wrong.output }}" }
+    invoke: { tool: "nika:write", args: { path: "./out/bills-wrong.json", content: "${{ with.wrong }}", create_dirs: true, overwrite: true } }

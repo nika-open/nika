@@ -394,7 +394,8 @@ fn continuous_scope_preserves_an_explicit_completion_ceiling_and_account() {
 fn a_claude_5_label_call_asks_no_temperature() {
     for (model, wire, temperature) in [
         ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5", None),
-        ("anthropic/sonnet", "claude-sonnet-5-5", None),
+        ("anthropic/claude-sonnet-5-6", "claude-sonnet-5-6", None),
+        ("anthropic/sonnet", "claude-sonnet-5-6", None),
         (
             "anthropic/claude-sonnet-4-6",
             "claude-sonnet-4-6",

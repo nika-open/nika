@@ -9,14 +9,17 @@
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap
 )] // plot-space mapping casts (deliberate)
-use crate::data::{self, Row};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::band_labels;
+use crate::data::{self, Row, Value};
 use crate::error::ChartError;
 use crate::fmt;
 use crate::layout::{self, Frame, LABEL_PX, TITLE_PX};
 use crate::metrics;
 use crate::palette;
 use crate::scale::{Band, Linear};
-use crate::spec::{ChartSpec, Semantic};
+use crate::spec::{ChartSpec, ChartType, Semantic};
 use crate::svg::{Anchor, Svg};
 use crate::ticks::{TickSpec, extended_wilkinson, extended_wilkinson_opts};
 
@@ -41,16 +44,50 @@ fn y_domain(series: &[&[f64]], field: &str, anchor_zero: bool) -> Result<(f64, f
             if lo < 0.0 { lo * 1.05 } else { 0.0 },
             if hi > 0.0 { hi * 1.05 } else { 0.0 },
         )
+    } else if is_flat(lo, hi) {
+        around(lo)
     } else {
         let pad = (hi - lo) * 0.08;
         (lo - pad, hi + pad)
     };
+    // Every value is zero: a flat chart on an axis that reads, never a failed run (#2436).
+    let hi = if lo == 0.0 && hi == 0.0 { 1.0 } else { hi };
     if hi - lo <= 0.0 {
         return Err(ChartError::DomainCollapsed {
             field: field.to_owned(),
         });
     }
     Ok((lo, hi))
+}
+
+/// Whether a column holds one value, as a series with nothing to report does: the difference, if
+/// any, is below what an f64 of that size says.
+fn is_flat(lo: f64, hi: f64) -> bool {
+    hi - lo <= lo.abs().max(hi.abs()) * 1e-12
+}
+
+/// The domain a single value is drawn in: a tenth of itself on each side, so the line is flat
+/// and its axis still reads; one from zero to one when it is zero.
+fn around(value: f64) -> (f64, f64) {
+    if value == 0.0 {
+        return (0.0, 1.0);
+    }
+    let half = value.abs() * 0.1;
+    (value - half, value + half)
+}
+
+/// The x domain of a quantity, opened when every row stands at one x: a day on each side of a
+/// date, one on each side of a count.
+fn x_domain(values: &[f64], sem: Semantic) -> Result<(f64, f64), ChartError> {
+    let (lo, hi) = data::extent(values).ok_or(ChartError::EmptyData)?;
+    if !is_flat(lo, hi) {
+        return Ok((lo, hi));
+    }
+    Ok(match sem {
+        Semantic::Timestamp => (lo - 86_400_000.0, lo + 86_400_000.0),
+        Semantic::Count => (lo.floor() - 1.0, lo.ceil() + 1.0),
+        _ => around(lo),
+    })
 }
 
 fn y_ticks(
@@ -62,8 +99,18 @@ fn y_ticks(
     let t = extended_wilkinson(lo, hi, 5.0).ok_or(ChartError::DomainCollapsed {
         field: field.to_owned(),
     })?;
-    let labels = t.values().iter().map(|v| fmt::label(*v, sem)).collect();
-    Ok((t, labels))
+    Ok((t, tick_labels(&t, sem)))
+}
+
+/// The label of each tick, with the detail that tells it from its neighbours and holds it to its
+/// value (a tick at 0.25 reads `0.25`, never `0.3`).
+fn tick_labels(t: &TickSpec, sem: Semantic) -> Vec<String> {
+    let values = t.values();
+    let more = fmt::detail(&values, sem, t.lstep.abs() * 0.01, true);
+    values
+        .iter()
+        .map(|v| fmt::label_with(*v, sem, more))
+        .collect()
 }
 
 /// Background + title + the visible data fingerprint (bottom-right · the
@@ -131,7 +178,7 @@ fn y_grid(svg: &mut Svg, frame: &Frame, t: &TickSpec, labels: &[String], ys: &Li
 /// Linear x ticks under the plot.
 fn x_axis_linear(svg: &mut Svg, frame: &Frame, t: &TickSpec, sem: Semantic, xs: &Linear) {
     let mut ticks: Vec<(f64, f64, f64)> = Vec::new();
-    for v in t.values() {
+    for (v, label) in t.values().into_iter().zip(tick_labels(t, sem)) {
         let x = xs.map(v);
         if x < frame.x0 - 0.5 || x > frame.x0 + frame.pw + 0.5 {
             continue;
@@ -140,7 +187,7 @@ fn x_axis_linear(svg: &mut Svg, frame: &Frame, t: &TickSpec, sem: Semantic, xs: 
         svg.text(
             x,
             frame.y0 + frame.ph + 6.0 + LABEL_PX,
-            &fmt::label(v, sem),
+            &label,
             LABEL_PX,
             palette::INK_SOFT,
             Anchor::Middle,
@@ -150,7 +197,105 @@ fn x_axis_linear(svg: &mut Svg, frame: &Frame, t: &TickSpec, sem: Semantic, xs: 
     svg.v_segments(&ticks, palette::AXIS, 1.0);
 }
 
-/// Bar chart · categories × quantity (per-node duration).
+/// The bars of a chart: the band each row stands in, and with a `color:` field the series it
+/// belongs to (one colour each, named in the legend).
+struct Bars {
+    /// The name under each band.
+    cats: Vec<String>,
+    series: Vec<String>,
+    /// The band and the series of each row.
+    at: Vec<(usize, usize)>,
+    /// Whether a band holds several bars, one beside the other.
+    grouped: bool,
+}
+
+impl Bars {
+    fn of(spec: &ChartSpec, rows: &[Row]) -> Result<Self, ChartError> {
+        let names = data::string_column(rows, &spec.x.field)?;
+        let split = match &spec.color {
+            Some(color) => series_column(rows, &color.field)?,
+            None => Vec::new(),
+        };
+        let (cats, series) = (uniq_ordered(&names), uniq_ordered(&split));
+        let (cat_at, series_at) = (places(&cats), places(&series));
+        let at: Vec<(usize, usize)> = (names.iter().zip(&split))
+            .map(|(cat, one)| {
+                let place = |all: &BTreeMap<&str, usize>, name: &str| {
+                    all.get(name).copied().unwrap_or_default()
+                };
+                (place(&cat_at, cat), place(&series_at, one))
+            })
+            .collect();
+        let distinct = at.iter().collect::<BTreeSet<_>>().len();
+        // One band per category holds its bars side by side. With no series, or with two rows
+        // for one bar, each row keeps a band of its own: every value given is drawn.
+        if spec.color.is_none() || distinct < at.len() {
+            let series_of = |row: usize| at.get(row).map_or(0, |(_, series)| *series);
+            return Ok(Self {
+                at: (0..names.len()).map(|row| (row, series_of(row))).collect(),
+                cats: names,
+                series,
+                grouped: false,
+            });
+        }
+        Ok(Self {
+            grouped: at.len() > cats.len(),
+            cats,
+            series,
+            at,
+        })
+    }
+
+    /// Where the bar of `row` stands in its band: its left edge, its width, and the width its
+    /// label may take. A bar never fills its slot — cap the mark and let the band's leftover be
+    /// air (thick saturated blocks read loud). 48 viewBox units = 24 displayed px on the 2× grid.
+    fn place(&self, band: &Band, row: usize) -> (f64, f64, f64, usize) {
+        let (cat, series) = self.at.get(row).copied().unwrap_or_default();
+        let (sx, sw) = band.slot(cat);
+        if !self.grouped {
+            let w = sw.min(48.0);
+            return (sx + (sw - w) / 2.0, w, band.step_width(), series);
+        }
+        // One slot per series in every category, so a colour keeps its place from one to the next.
+        let slot = (sw / self.series.len().max(1) as f64).min(52.0);
+        let left = sx + (sw - slot * self.series.len() as f64) / 2.0 + slot * series as f64;
+        let w = (slot * 0.92).min(48.0);
+        (left + (slot - w) / 2.0, w, slot, series)
+    }
+}
+
+/// The place of each name in `names`.
+fn places(names: &[String]) -> BTreeMap<&str, usize> {
+    (names.iter().enumerate())
+        .map(|(place, name)| (name.as_str(), place))
+        .collect()
+}
+
+/// Whether the bars of `rows` stand several to a category (the Vega-Lite twin offsets them too,
+/// where its own default would stack them).
+pub(crate) fn bars_are_grouped(spec: &ChartSpec, rows: &[Row]) -> bool {
+    Bars::of(spec, rows).is_ok_and(|bars| bars.grouped)
+}
+
+/// The field that splits a chart into series, as the names of the legend: a number (a year, a
+/// level) names a series too, and the rows that lack the field are one of their own.
+pub(crate) fn series_column(rows: &[Row], field: &str) -> Result<Vec<String>, ChartError> {
+    if !rows.iter().any(|row| row.contains_key(field)) {
+        return Err(ChartError::UnknownField {
+            field: field.to_owned(),
+        });
+    }
+    Ok((rows.iter())
+        .map(|row| match row.get(field) {
+            Some(Value::Str(name)) => name.clone(),
+            Some(Value::Num(value)) => fmt::fixed_trim(*value, 9),
+            None => "(none)".to_owned(),
+        })
+        .collect())
+}
+
+/// Bar chart · categories × quantity (per-node duration), one bar per series when `color:` splits
+/// them.
 /// # Errors
 /// Typed [`crate::error::ChartError`] (`NIKA-BUILTIN-CHART-*`) on invalid spec or data.
 pub fn bar(
@@ -159,36 +304,32 @@ pub fn bar(
     manifest: &str,
     data8: &str,
 ) -> Result<String, ChartError> {
-    let cats = data::string_column(rows, &spec.x.field)?;
+    let bars = Bars::of(spec, rows)?;
     let vals = data::numeric_column(rows, &spec.y.field)?;
     let (lo, hi) = y_domain(&[&vals], &spec.y.field, true)?;
     let (t, labels) = y_ticks(lo, hi, spec.y.semantic, &spec.y.field)?;
-    let frame = layout::frame(spec.width, spec.height, &labels, false);
+    let frame = layout::frame(spec.width, spec.height, &labels, spec.color.is_some());
     let ys = Linear::new(t.lmin, t.lmax(), frame.y0 + frame.ph, frame.y0);
-    let band = Band::new(cats.len(), frame.x0, frame.x0 + frame.pw);
+    let band = Band::new(bars.cats.len(), frame.x0, frame.x0 + frame.pw);
 
     let mut svg = Svg::open(spec.width, spec.height, &spec.title, Some(manifest));
     chrome(&mut svg, &frame, &spec.title, data8);
     y_grid(&mut svg, &frame, &t, &labels, &ys);
 
     let zero_y = ys.map(0.0);
+    let more = fmt::detail(&vals, spec.y.semantic, (t.lmax() - t.lmin) * 0.01, false);
     for (i, v) in vals.iter().enumerate() {
-        let (sx, sw) = band.slot(i);
-        // Mark spec: a bar never fills its slot — cap the mark and let the
-        // band's leftover be air (thick saturated blocks read loud). 48
-        // viewBox units = 24 displayed px on the 2× grid.
-        let w = sw.min(48.0);
-        let x = sx + (sw - w) / 2.0;
+        let (x, w, room, series) = bars.place(&band, i);
         let yv = ys.map(*v);
         let (top, h, up) = if yv <= zero_y {
             (yv, zero_y - yv, true)
         } else {
             (zero_y, yv - zero_y, false)
         };
-        svg.bar(x, top, w, h.max(0.0), palette::categorical(0), up);
+        svg.bar(x, top, w, h.max(0.0), palette::categorical(series), up);
         // Value label above the bar when it fits.
-        let vl = fmt::label(*v, spec.y.semantic);
-        if metrics::measure(&vl, 10.0) <= band.step_width() {
+        let vl = fmt::label_with(*v, spec.y.semantic, more);
+        if metrics::measure(&vl, 10.0) <= room {
             svg.text(
                 x + w / 2.0,
                 top - 4.0,
@@ -200,8 +341,17 @@ pub fn bar(
             );
         }
     }
-    for (i, cat) in cats.iter().enumerate() {
-        let label = metrics::truncate(cat, LABEL_PX, band.step_width() - 4.0);
+    category_labels(&mut svg, &frame, &bars.cats, &band);
+    let entries: Vec<(Glyph, &str)> = (bars.series.iter().enumerate())
+        .map(|(i, name)| (Glyph::Swatch(palette::categorical(i)), name.as_str()))
+        .collect();
+    legend(&mut svg, &frame, &entries);
+    Ok(svg.close())
+}
+
+/// The names of the categories under their bands, those that fit ([`band_labels::fit`]).
+fn category_labels(svg: &mut Svg, frame: &Frame, cats: &[String], band: &Band) {
+    for (i, label) in band_labels::fit(cats, band.step_width()).drawn {
         svg.text(
             band.center(i),
             frame.y0 + frame.ph + 6.0 + LABEL_PX,
@@ -212,7 +362,39 @@ pub fn bar(
             None,
         );
     }
-    Ok(svg.close())
+}
+
+/// What a person is told when some names of the categories are not drawn.
+pub(crate) fn labels_note(spec: &ChartSpec, rows: &[Row]) -> Option<String> {
+    let (cats, frame) = match spec.chart {
+        ChartType::Bar => {
+            let bars = Bars::of(spec, rows).ok()?;
+            let vals = data::numeric_column(rows, &spec.y.field).ok()?;
+            let (lo, hi) = y_domain(&[&vals], &spec.y.field, true).ok()?;
+            let (_, labels) = y_ticks(lo, hi, spec.y.semantic, &spec.y.field).ok()?;
+            let frame = layout::frame(spec.width, spec.height, &labels, spec.color.is_some());
+            (bars.cats, frame)
+        }
+        ChartType::Heatmap => {
+            let xcats = uniq_ordered(&data::string_column(rows, &spec.x.field).ok()?);
+            let ycats = uniq_ordered(&data::string_column(rows, &spec.y.field).ok()?);
+            let labels = row_labels(&ycats, spec.width);
+            (xcats, layout::frame(spec.width, spec.height, &labels, true))
+        }
+        _ => return None,
+    };
+    let band = Band::new(cats.len(), frame.x0, frame.x0 + frame.pw);
+    let labels = band_labels::fit(&cats, band.step_width());
+    band_labels::note(cats.len(), &labels, frame.pw)
+}
+
+/// The names of a heatmap's rows, in at most four tenths of the canvas: a long one is cut in its
+/// middle, where the plot it names would have no width left.
+fn row_labels(ycats: &[String], width: u32) -> Vec<String> {
+    let room = f64::from(width) * 0.4;
+    (ycats.iter())
+        .map(|name| metrics::truncate_middle(name, LABEL_PX, room))
+        .collect()
 }
 
 /// Line chart · ordered quantity (run-over-run cost) + point markers.
@@ -226,7 +408,7 @@ pub fn line(
 ) -> Result<String, ChartError> {
     let xv = data::numeric_column(rows, &spec.x.field)?;
     let yv = data::numeric_column(rows, &spec.y.field)?;
-    let (xlo, xhi) = data::extent(&xv).ok_or(ChartError::EmptyData)?;
+    let (xlo, xhi) = x_domain(&xv, spec.x.semantic)?;
     let xt = extended_wilkinson_opts(xlo, xhi, 6.0, spec.x.semantic == Semantic::Count).ok_or(
         ChartError::DomainCollapsed {
             field: spec.x.field.clone(),
@@ -308,6 +490,7 @@ type SeriesSplit = (Vec<String>, Vec<(Vec<f64>, Vec<f64>)>);
 
 /// Legend entry glyph kinds.
 enum Glyph {
+    Swatch(&'static str),
     BandSwatch(&'static str),
     DashLine(&'static str),
     SolidLine(&'static str),
@@ -316,8 +499,30 @@ enum Glyph {
 fn legend(svg: &mut Svg, frame: &Frame, entries: &[(Glyph, &str)]) {
     let y = frame.y0 - 10.0;
     let mut x = frame.x0;
-    for (glyph, label) in entries {
+    for (i, (glyph, label)) in entries.iter().enumerate() {
+        // Past the plot an entry is drawn where nobody sees it: say how many are left instead.
+        let left = entries.len() - i;
+        let more = format!("+{left}");
+        let reserved = if left > 1 {
+            metrics::measure("+99", 10.0)
+        } else {
+            0.0
+        };
+        let end = x + 20.0 + metrics::measure(label, 10.0) + reserved;
+        if i > 0 && end > frame.x0 + frame.pw {
+            svg.text(
+                x,
+                y + 1.0,
+                &more,
+                10.0,
+                palette::INK_SOFT,
+                Anchor::Start,
+                None,
+            );
+            break;
+        }
         match glyph {
+            Glyph::Swatch(color) => svg.rect(x, y - 7.0, 9.0, 9.0, color, None),
             Glyph::BandSwatch(color) => svg.rect(x, y - 7.0, 16.0, 9.0, color, Some(0.22)),
             Glyph::DashLine(color) => svg.polyline(
                 &[(x, y - 2.5), (x + 16.0, y - 2.5)],
@@ -367,7 +572,7 @@ pub fn area_band(
         None => None,
     };
 
-    let (xlo, xhi) = data::extent(&xv).ok_or(ChartError::EmptyData)?;
+    let (xlo, xhi) = x_domain(&xv, spec.x.semantic)?;
     let xt = extended_wilkinson_opts(xlo, xhi, 6.0, spec.x.semantic == Semantic::Count).ok_or(
         ChartError::DomainCollapsed {
             field: spec.x.field.clone(),
@@ -458,7 +663,7 @@ pub fn scatter(
 ) -> Result<String, ChartError> {
     let xv = data::numeric_column(rows, &spec.x.field)?;
     let yv = data::numeric_column(rows, &spec.y.field)?;
-    let (xlo, xhi) = data::extent(&xv).ok_or(ChartError::EmptyData)?;
+    let (xlo, xhi) = x_domain(&xv, spec.x.semantic)?;
     let xpad = ((xhi - xlo) * 0.06).max(f64::MIN_POSITIVE);
     // Padding never invents a sign the data does not have.
     let padded_lo = if xlo >= 0.0 {
@@ -466,15 +671,14 @@ pub fn scatter(
     } else {
         xlo - xpad
     };
-    let xt = extended_wilkinson_opts(
-        padded_lo,
-        xhi + xpad,
-        6.0,
-        spec.x.semantic == Semantic::Count,
-    )
-    .ok_or(ChartError::DomainCollapsed {
-        field: spec.x.field.clone(),
-    })?;
+    let whole = spec.x.semantic == Semantic::Count;
+    // Two or three whole numbers leave no room for the padding between whole ticks: the axis
+    // then ends on the data.
+    let xt = extended_wilkinson_opts(padded_lo, xhi + xpad, 6.0, whole)
+        .or_else(|| extended_wilkinson_opts(xlo, xhi, 6.0, whole))
+        .ok_or(ChartError::DomainCollapsed {
+            field: spec.x.field.clone(),
+        })?;
     let (lo, hi) = y_domain(&[&yv], &spec.y.field, false)?;
     let (t, labels) = y_ticks(lo, hi, spec.y.semantic, &spec.y.field)?;
     let frame = layout::frame(spec.width, spec.height, &labels, false);
@@ -587,7 +791,8 @@ pub fn heatmap(
     let ycats = uniq_ordered(&yc);
     let (vmin, vmax) = data::extent(&vv).ok_or(ChartError::EmptyData)?;
 
-    let frame = layout::frame(spec.width, spec.height, &ycats, true);
+    let ylabels = row_labels(&ycats, spec.width);
+    let frame = layout::frame(spec.width, spec.height, &ylabels, true);
     let mut svg = Svg::open(spec.width, spec.height, &spec.title, Some(manifest));
     chrome(&mut svg, &frame, &spec.title, data8);
 
@@ -615,23 +820,15 @@ pub fn heatmap(
         }
     }
 
-    for (i, cat) in xcats.iter().enumerate() {
-        let label = metrics::truncate(cat, LABEL_PX, cw - 4.0);
-        svg.text(
-            frame.x0 + cw * (i as f64 + 0.5),
-            frame.y0 + frame.ph + 6.0 + LABEL_PX,
-            &label,
-            LABEL_PX,
-            palette::INK_SOFT,
-            Anchor::Middle,
-            None,
-        );
-    }
-    for (i, cat) in ycats.iter().enumerate() {
+    let band = Band::new(xcats.len(), frame.x0, frame.x0 + frame.pw);
+    category_labels(&mut svg, &frame, &xcats, &band);
+    // A row too thin for its name leaves the next ones unnamed rather than over it.
+    let every = ((LABEL_PX + 2.0) / ch).ceil().max(1.0) as usize;
+    for (i, label) in ylabels.iter().enumerate().step_by(every) {
         svg.text(
             frame.x0 - 8.0,
             frame.y0 + ch * (i as f64 + 0.5) + LABEL_PX * 0.34,
-            cat,
+            label,
             LABEL_PX,
             palette::INK_SOFT,
             Anchor::End,

@@ -49,6 +49,11 @@ outputs: { new: "${{ tasks.fresh.output.new }}" }
 - **Edges**: `with:` binds a value and makes the edge; `after: { a: success }` only orders. Two
   tasks share a wave unless one reads the other's value or waits for it with `after:`.
 - **Fan-in**: several bindings, or `group: g` on each member and `${{ group.g }}` in the reader.
+- **An empty folder or feed**: a `for_each` over it is skipped and reads `null`. Write `// []` in
+  the reader and a `when:` on the model call.
+- **Prompt**: the model sees only the values its text names; check is silent on a forgotten one.
+- **One question or a fan**: texts that fit together go in one question, with each quote found again
+  by `nika:jq`. A `for_each` over a model is for a verdict per item, a memory, or what does not fit.
 - **Branch, failure**: `when: ${{ with.n > 0 }}`, `retry: { max_attempts: 3 }`, `on_error:`,
   `after: { a: failure }`.
 - **Values**: `inputs:` from the caller, `const:` fixed in the file, `secrets:` from a declared
@@ -126,8 +131,7 @@ person answers it.
    `nika explain <file>` reads one. Then the closest example: `nika try --all`, then
    `nika try <name> --source`.
 2. Draw the smallest graph that does the job asked, before any YAML: each task, the value it reads
-   and from which task. A task the request does not need stays out. Phases are a way to think, not
-   a chain of tasks.
+   and from which task. A task the request does not need stays out.
    The shape for an intent, side by side, joins, failures: [patterns](references/patterns.md).
 3. Check a value on the task that makes it (`schema:`, `returns:`) rather than with one more task.
    An effect that leaves the machine, and a write that replaces an existing file, wait for their

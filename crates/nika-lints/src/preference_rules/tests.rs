@@ -81,25 +81,91 @@ tasks:
     );
 }
 
+/// A real shell line keeps the string form, and the shell still parses the value with it: a
+/// result, an input or a nested binding is flagged, with the way to hand it over as data.
 #[test]
-fn rule_008_silent_on_a_genuine_pipeline() {
-    // The OTHER half of the `||`: islands NON-empty but the literal
-    // parts carry a `|` ⇒ `literal_parts_use_shell` true ⇒ skip. (Also pins
-    // the `literal_parts_use_shell` true-branch reachability.)
-    let yaml = "\
-nika: pipe
-tasks:
-  produce:
-    exec: { command: [\"./gen.sh\"] }
-  consume:
-    with:
-      data: \"${{ tasks.produce.output }}\"
-    exec: { shell: \"cat ${{ with.data }} | wc -l\" }
-";
-    assert!(
-        lints_for(yaml, "one-obvious-way/008").is_empty(),
-        "a genuine shell pipeline keeps the string form"
-    );
+fn rule_008_fires_on_a_pipeline_that_interpolates_a_value() {
+    let shell = |with: &str, line: &str| {
+        lints_for(
+            &format!(
+                "nika: pipe\nconst: {{ n: \"5\" }}\ninputs:\n  t: {{ type: string, required: true }}\n\
+                 tasks:\n  produce:\n    exec: {{ command: [\"./gen.sh\"] }}\n  consume:\n    \
+                 with: {with}\n    exec: {{ shell: \"{line}\" }}\n"
+            ),
+            "one-obvious-way/008",
+        )
+    };
+    for (with, line) in [
+        (
+            "{ d: \"${{ tasks.produce.output }}\" }",
+            "cat ${{ with.d }} | wc -l",
+        ),
+        (
+            "{ d: \"${{ tasks.produce.output }}\" }",
+            "echo ${{ with.d }} > out.txt",
+        ),
+        (
+            "{ d: { deep: [\"${{ inputs.t }}\"] } }",
+            "echo ${{ with.d.deep[0] }} | cat",
+        ),
+        (
+            "{ d: \"x\" }",
+            "echo ${{ inputs.t }} | head -n ${{ const.n }}",
+        ),
+    ] {
+        let eight = shell(with, line);
+        assert_eq!(eight.len(), 1, "`{line}` with {with}");
+        assert_eq!(eight[0].task_id, "consume");
+        assert!(
+            eight[0].suggestion.contains("`stdin:"),
+            "{}",
+            eight[0].suggestion
+        );
+    }
+    // What the author wrote is the line itself, read through a constant or a literal binding.
+    for (with, line) in [
+        (
+            "{ d: \"${{ tasks.produce.output }}\" }",
+            "ls | head -n ${{ const.n }}",
+        ),
+        ("{ d: \"${{ const.n }}\" }", "ls | head -n ${{ with.d }}"),
+        ("{ d: 5 }", "ls | head -n ${{ with.d }}"),
+    ] {
+        assert!(shell(with, line).is_empty(), "`{line}` with {with}");
+    }
+}
+
+/// An item of a list the author wrote is the author's own text, read as the line or through a
+/// binding, and so is its position. An item of a list a caller or a task gives is not.
+#[test]
+fn rule_008_reads_an_item_as_the_list_it_comes_from() {
+    let fanned = |each: &str, with: &str, line: &str| {
+        lints_for(
+            &format!(
+                "nika: fan\nconst: {{ names: [\"a\", \"b\"] }}\ninputs:\n  given: {{ type: {{ array: \
+                 string }}, required: true }}\ntasks:\n  each:\n    for_each: {{ items: {each} }}\n    with: \
+                 {with}\n    exec: {{ shell: \"{line}\" }}\n"
+            ),
+            "one-obvious-way/008",
+        )
+        .len()
+    };
+    let direct = "grep ${{ item }} log | wc -l > n-${{ index }}.txt";
+    let bound = "grep ${{ with.d }} log | wc -l";
+    for (each, flagged) in [
+        ("[\"a\", \"b\"]", 0),
+        ("[{ name: \"a\" }, { name: \"${{ const.names[0] }}\" }]", 0),
+        ("\"${{ const.names }}\"", 0),
+        ("[\"a\", \"${{ inputs.given[0] }}\"]", 1),
+        ("\"${{ inputs.given }}\"", 1),
+    ] {
+        assert_eq!(fanned(each, "{ d: 1 }", direct), flagged, "{each}");
+        assert_eq!(
+            fanned(each, "{ d: \"${{ item }}\" }", bound),
+            flagged,
+            "{each}"
+        );
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────

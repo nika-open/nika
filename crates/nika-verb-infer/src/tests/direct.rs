@@ -256,3 +256,85 @@ fn an_unanswered_attestation_is_transient_and_a_refusal_is_not() {
     assert_eq!(refused.spec_code(), "NIKA-INFER-001");
     assert!(!refused.is_transient());
 }
+
+/// A refused direct route names the seat's other route after the refusal, and stays the final
+/// access miss it was; a failure that is not a refusal of the route names none.
+#[test]
+fn a_refused_direct_route_names_the_other_one() {
+    use nika_harness::InferGradeError;
+    let way = || {
+        Some(
+            "`codex` also serves `infer:` over ACP: write `access: { via: codex, protocol: acp }`"
+                .to_owned(),
+        )
+    };
+    let refused = || InferGradeError::Refused {
+        witness: "codex-cli 0.175 is not measured; no provider fallback".to_owned(),
+    };
+    let named = direct_failure(with_way_out(refused(), way()));
+    let said = named.to_string();
+    assert!(
+        said.contains(
+            "codex-cli 0.175 is not measured; no provider fallback · `codex` also serves \
+             `infer:` over ACP"
+        ) && said.contains("write `access: { via: codex, protocol: acp }`"),
+        "{said}"
+    );
+    assert!(!named.is_transient());
+    assert_eq!(named.spec_code(), "NIKA-INFER-001");
+    let alone = direct_failure(with_way_out(refused(), None)).to_string();
+    assert!(alone.ends_with("no provider fallback"), "{alone}");
+    let failed = InferGradeError::Execution {
+        seat: "codex",
+        detail: "codex exited 1".to_owned(),
+    };
+    let failed = direct_failure(with_way_out(failed, way())).to_string();
+    assert!(!failed.contains("over ACP"), "{failed}");
+}
+
+/// Asking the seat's programs who they are never takes the time a task was given to answer.
+#[test]
+fn the_other_route_is_asked_for_a_quarter_of_the_tasks_time_at_most() {
+    use std::time::Duration;
+    for (timeout, wait) in [
+        (None, 10_000),
+        (Some(Duration::from_secs(300)), 10_000),
+        (Some(Duration::from_secs(8)), 2_000),
+        (Some(Duration::from_millis(400)), 100),
+    ] {
+        assert_eq!(way_out_wait(timeout), Duration::from_millis(wait));
+    }
+}
+
+/// #2576 · a typed answer the application did not finish in the turns of its call is a turn the
+/// seat served: a transient failed turn at its limit, which a plain `retry:` replays, and never
+/// a harness access miss.
+#[test]
+fn a_typed_answer_out_of_turns_is_a_transient_failed_turn() {
+    let unfinished = direct_failure(nika_harness::InferGradeError::Unfinished {
+        seat: "claude-code",
+        detail: "the typed answer did not fit in the 7 turns this call allows".to_owned(),
+    });
+    assert_eq!(unfinished.spec_code(), "NIKA-INFER-001");
+    assert!(unfinished.is_transient());
+    assert_eq!(
+        VerbInferError::details_of(&unfinished),
+        Some(serde_json::json!({"access": {
+            "class": "turn_failed",
+            "diagnostic": "NIKA-1804",
+            "category": "limit",
+            "retry_offered": true,
+            "limit": "unattributed",
+        }}))
+    );
+    assert_eq!(
+        unfinished.to_string(),
+        "infer harness: infer-grade seat `claude-code`: the typed answer did not fit in the 7 \
+         turns this call allows"
+    );
+    let failed = direct_failure(nika_harness::InferGradeError::Execution {
+        seat: "claude-code",
+        detail: "claude exited 1".to_owned(),
+    });
+    assert!(!failed.is_transient(), "any other failure stays final");
+}

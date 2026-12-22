@@ -124,3 +124,102 @@ async fn an_interrupted_answer_fails_as_a_transient_provider_call() {
     );
     assert_eq!(seam.captured().len(), 1);
 }
+
+/// One answer of Anthropic's API: `text`, and why it stopped.
+fn claude(text: &str, stop: &str) -> String {
+    json!({
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+        "content": [{"type": "text", "text": text}], "stop_reason": stop,
+        "usage": {"input_tokens": 100, "output_tokens": 20}
+    })
+    .to_string()
+}
+
+/// A `schema:` task on Claude Opus 5.6 that receives `answers` in order, and the bodies it sent.
+async fn total_from(
+    answers: &[(&str, &str)],
+) -> (Result<InferOutput, VerbInferError>, Vec<serde_json::Value>) {
+    let answers: Vec<String> = (answers.iter())
+        .map(|(text, stop)| claude(text, stop))
+        .collect();
+    let seam = SeamHttp::with_json(&answers.iter().map(String::as_str).collect::<Vec<_>>());
+    let registry = Registry::new(
+        Arc::clone(&seam),
+        ProvidersConfig::new().with_key("anthropic", Secret::new("sk-ant-test")),
+    );
+    let mut input = InferInput::new("add the numbers");
+    input.schema = Some(json!({
+        "type": "object", "properties": {"total": {"type": "integer"}}, "required": ["total"]
+    }));
+    let verb = InferVerb::new(Arc::new(registry), "anthropic/claude-opus-5-6");
+    let out = verb.run(input).await;
+    let sent = (seam.captured().iter())
+        .map(|request| {
+            serde_json::from_slice(request.body.as_ref().expect("a body")).expect("json")
+        })
+        .collect();
+    (out, sent)
+}
+
+const NOT_HELD: &str = "schema_enforcement_failed";
+
+/// Anthropic's models later than 5.5 can end an answer they could not hold to its schema, and say
+/// to discard it and send the request again (« Handling output that never matches a schema »,
+/// read 2026-12-22): it goes again as it was, on the schema re-ask budget.
+#[tokio::test]
+async fn an_answer_the_api_could_not_hold_to_its_schema_is_asked_again_and_discarded() {
+    let (out, sent) = total_from(&[
+        (r#"{"total": "4"#, NOT_HELD),
+        (r#"{"total": 42}"#, "end_turn"),
+    ])
+    .await;
+    let out = out.expect("the second answer is the output");
+    assert!(
+        matches!(&out.output, InferValue::Structured(v) if *v == json!({"total": 42})),
+        "{:?}",
+        out.output
+    );
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "the discarded answer is never shown back");
+    assert_eq!(out.usage.output_tokens, 40, "both answers are billed");
+}
+
+/// The two kinds of re-ask spend one budget, and the last word of such an answer is the
+/// interruption, never the text it left, even one that matches.
+#[tokio::test]
+async fn an_answer_never_held_to_its_schema_ends_as_an_interruption() {
+    let matching = r#"{"total": 42}"#;
+    let (out, sent) = total_from(&[
+        ("no number here", "end_turn"),
+        (matching, NOT_HELD),
+        (matching, NOT_HELD),
+        (matching, "end_turn"),
+    ])
+    .await;
+    let err = out.expect_err("the budget is spent");
+    let VerbInferError::AnswerInterrupted {
+        stop_reason, spend, ..
+    } = &err
+    else {
+        panic!("expected AnswerInterrupted, got {err:?}");
+    };
+    assert_eq!(stop_reason, NOT_HELD);
+    assert_eq!(spend.usage.output_tokens, 60, "three answers are billed");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert_eq!(sent.len(), 3, "one call and two re-asks");
+    assert_eq!(sent[1], sent[2]);
+    let turns = |body: &serde_json::Value| body["messages"].as_array().map(Vec::len);
+    assert_eq!((turns(&sent[0]), turns(&sent[1])), (Some(1), Some(3)));
+}
+
+/// Any other interruption fails at the first one, `schema:` or not: the author's `retry:` decides.
+#[tokio::test]
+async fn another_interruption_is_never_asked_again() {
+    let (out, sent) = total_from(&[(r#"{"total": 42}"#, "pause_turn")]).await;
+    let err = out.expect_err("an interrupted answer is not an answer");
+    assert!(
+        matches!(err, VerbInferError::AnswerInterrupted { .. }),
+        "{err:?}"
+    );
+    assert_eq!(sent.len(), 1);
+}

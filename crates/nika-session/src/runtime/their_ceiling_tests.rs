@@ -139,6 +139,51 @@ fn a_copy_keeps_the_ceiling_set_for_its_bases_next_runs() {
     assert_ne!(money.source, MonetarySource::SessionDefault, "{money:?}");
 }
 
+/// The Session observes a succeeded run of the workflow `bytes` under `root` that cost `spent`.
+fn it_cost(s: &mut SessionRuntime, root: &std::path::Path, bytes: &[u8], spent: f64) {
+    let sha = nika_event::source_id::sha256_hex(bytes);
+    let traces = root.join(".nika/traces");
+    std::fs::create_dir_all(&traces).expect("traces");
+    let run = "01a1489f-a9d7-71f0-a44b-dc8a90d7db7c";
+    let frames = [
+        format!(
+            r#"{{"kind":"workflow_started","execution":{{"uuid":"{run}"}},"fields":[{{"key":"workflow","value":"copy"}},{{"key":"workflow_sha256","value":"{sha}"}}]}}"#
+        ),
+        format!(
+            r#"{{"kind":"workflow_completed","execution":{{"uuid":"{run}"}},"fields":[{{"key":"status","value":"succeeded"}},{{"key":"priced_calls","value":1}},{{"key":"total_cost_usd","value":{spent}}}]}}"#
+        ),
+    ];
+    std::fs::write(traces.join("t-7db7c.ndjson"), frames.join("\n")).expect("trace");
+    let _ = s.observe_run(0, Some(std::path::Path::new(".nika/traces/t-7db7c.ndjson")));
+}
+
+/// The amount suggested to a run its last run says would exceed its ceiling lets it start: three
+/// times a run that cost little can be under what the launch admits.
+#[test]
+fn the_ceiling_suggested_after_a_costlier_last_run_lets_it_start() {
+    let dir = tree();
+    let costly = super::save_run_tests::COSTLY;
+    std::fs::write(dir.path().join("costly.nika"), costly).expect("costly");
+    let mut s = saved_daily_copy(dir.path());
+    let first = s.turn("run costly.nika max $1.50");
+    assert!(
+        matches!(first, TurnOutcome::RunRequested { .. }),
+        "{first:?}"
+    );
+    it_cost(&mut s, dir.path(), costly.as_bytes(), 0.02);
+    let TurnOutcome::Refusal(refused) = s.turn("run costly.nika max $0.01") else {
+        panic!("refused before it starts");
+    };
+    let amount = (refused.text.split_once("avec un plafond de "))
+        .or_else(|| refused.text.split_once("with a ceiling of $"))
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("an amount is suggested: {}", refused.text));
+    let usd = amount.replace(',', ".").parse().expect("an amount");
+    let over =
+        super::ceilings::over_at_launch(dir.path(), std::path::Path::new("costly.nika"), None, usd);
+    assert_eq!(over, None, "suggested {amount}: {}", refused.text);
+}
+
 /// A run whose own last run cost more than its ceiling is refused before it starts, with how to
 /// go on; other bytes are no evidence (live gauntlet r09: $0.0035 spent under $0.001, nothing
 /// written).
@@ -148,20 +193,7 @@ fn a_run_its_last_run_says_would_exceed_the_ceiling_is_refused_before_it_starts(
     let mut s = saved_daily_copy(dir.path());
     let workflow = s.last_workflow.clone().expect("saved");
     let bytes = std::fs::read(dir.path().join(&workflow)).expect("workflow");
-    let sha = nika_event::source_id::sha256_hex(&bytes);
-    let traces = dir.path().join(".nika/traces");
-    std::fs::create_dir_all(&traces).expect("traces");
-    let run = "01a1489f-a9d7-71f0-a44b-dc8a90d7db7c";
-    let frames = [
-        format!(
-            r#"{{"kind":"workflow_started","execution":{{"uuid":"{run}"}},"fields":[{{"key":"workflow","value":"copy"}},{{"key":"workflow_sha256","value":"{sha}"}}]}}"#
-        ),
-        format!(
-            r#"{{"kind":"workflow_completed","execution":{{"uuid":"{run}"}},"fields":[{{"key":"status","value":"succeeded"}},{{"key":"priced_calls","value":1}},{{"key":"total_cost_usd","value":0.0035}}]}}"#
-        ),
-    ];
-    std::fs::write(traces.join("t-7db7c.ndjson"), frames.join("\n")).expect("trace");
-    let _ = s.observe_run(0, Some(std::path::Path::new(".nika/traces/t-7db7c.ndjson")));
+    it_cost(&mut s, dir.path(), &bytes, 0.0035);
     let TurnOutcome::Refusal(refused) = s.turn("lance-le avec un plafond de 0,001 $") else {
         panic!("refused before it starts");
     };

@@ -23,7 +23,7 @@ const RESUME_UNREADABLE: &str = "resume_unreadable";
 use nika_dap::resume::ResumeRequest;
 use nika_runtime::approval::PausedApproval;
 use nika_runtime::resume::{ResumePlan, ResumeUnverified};
-use nika_schema::raw::RawWorkflow;
+use nika_schema::raw::{RawAction, RawWorkflow};
 use serde_json::Value;
 
 use super::epilogue;
@@ -71,9 +71,13 @@ pub(super) struct ResumeSetup {
     /// they go back before this run starts (consumed by
     /// [`Self::bind_durable`]). `None` = a fresh run.
     pub restore_from: Option<std::path::PathBuf>,
-    /// The files that restore put back: the run's ledger adopts them, so a
-    /// failure of this run quarantines them again.
-    pub restored: Vec<String>,
+    /// The files that restore put back, each with the sha256 of the bytes the
+    /// earlier run left in it when its quarantine says so: the run's ledger
+    /// adopts them, so a failure of this run quarantines them again.
+    pub restored: Vec<(String, Option<String>)>,
+    /// The files that stood where that restore had one to put back, each with
+    /// the sha256 of the copy it took of them: they need no other one.
+    pub standing: Vec<(String, String)>,
 }
 
 impl ResumeSetup {
@@ -104,11 +108,13 @@ impl ResumeSetup {
                 ));
             }
             if let Some(restored) = restored.as_ref() {
-                self.restored = restored_paths(restored);
+                self.restored = restored_files(restored);
+                self.standing = copied_standing(restored);
                 if let Some(plan) = self.plan.as_mut() {
                     rerun_unrestored(plan, wf, restored);
                 }
             }
+            say_children(&journal, wf, self.plan.as_ref());
         }
         Ok(self)
     }
@@ -117,8 +123,9 @@ impl ResumeSetup {
     /// cache hit, so the budget gate prices only the rest (NIK-245). Empty on
     /// a fresh run.
     pub(super) fn settled(&self) -> std::collections::BTreeSet<String> {
-        (self.plan.iter())
-            .flat_map(|plan| plan.keys().cloned())
+        (self.plan.iter().flatten())
+            .filter(|(_, prior)| !prior.reruns)
+            .map(|(task, _)| task.clone())
             .collect()
     }
 
@@ -134,6 +141,7 @@ impl ResumeSetup {
             resumed_from: None,
             restore_from: None,
             restored: Vec::new(),
+            standing: Vec::new(),
         }
     }
 }
@@ -167,14 +175,31 @@ fn say_restored(restored: Option<&Value>) {
     }
 }
 
-/// The paths a restore put back in place.
-fn restored_paths(restored: &Value) -> Vec<String> {
+/// The files a restore put back in place, each with what the earlier run left in it.
+fn restored_files(restored: &Value) -> Vec<(String, Option<String>)> {
     restored["restored"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| entry.get("restored_from").is_some())
-        .filter_map(|entry| entry["path"].as_str().map(str::to_owned))
+        .filter_map(|entry| {
+            let written = entry[nika_dap::quarantine::WRITTEN_SHA256].as_str();
+            Some((
+                entry["path"].as_str()?.to_owned(),
+                written.map(str::to_owned),
+            ))
+        })
+        .collect()
+}
+
+/// The files a restore found standing in the way, each with the sha256 of its copy.
+fn copied_standing(restored: &Value) -> Vec<(String, String)> {
+    (restored["restored"].as_array().into_iter())
+        .flatten()
+        .filter_map(|entry| {
+            let copy = std::fs::read(entry["standing_copy"].as_str()?).ok()?;
+            Some((entry["path"].as_str()?.to_owned(), super::sha256_hex(&copy)))
+        })
         .collect()
 }
 
@@ -189,7 +214,10 @@ fn say_settled(folds: &[Value]) {
         );
         if let Some(reason) = fold["reason"].as_str() {
             let staging = fold["staging_left"].as_str().unwrap_or_default();
-            eprintln!("nika run: {run} left {staging} as it is: {reason}");
+            let dir = fold["dir"].as_str().unwrap_or_default();
+            eprintln!(
+                "nika run: {run} left {staging} as it is: {reason}; what had been moved is in {dir}"
+            );
             continue;
         }
         for entry in fold["outputs"].as_array().into_iter().flatten() {
@@ -205,13 +233,59 @@ fn say_settled(folds: &[Value]) {
         for entry in fold["kept"].as_array().into_iter().flatten() {
             say_kept(&run, entry);
         }
+        for line in unrecorded(&run, fold) {
+            eprintln!("nika run: {line}");
+        }
         if let Some(staging) = fold["staging_left"].as_str() {
-            eprintln!("nika run: {run} left copies in {staging}: they stay as they are");
+            eprintln!(
+                "nika run: {run} left copies in {staging}, originals of files it changed: they \
+                 stay as they are"
+            );
         }
     }
 }
 
-/// The line for a file a crashed run's settlement left in place.
+/// One line per file the crashed `run` wrote and no record of it names, and one for those
+/// nothing names, when its records are torn or it stopped inside a task that writes files, such as
+/// a `for_each:`. Nothing proves what the run left there, so nothing is moved and a resume has
+/// nothing to put back.
+fn unrecorded(run: &str, fold: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = (fold["unrecorded"].as_array().into_iter())
+        .flatten()
+        .map(|entry| {
+            let path = nika_dap::escape_tty(entry["path"].as_str().unwrap_or_default());
+            if entry["stands"] == true {
+                format!(
+                    "{run} wrote {path}, but its record is missing or torn: the file stays as it \
+                     is, and a resume cannot put it back"
+                )
+            } else {
+                let task = entry["task"].as_str().unwrap_or_default();
+                format!(
+                    "{run} wrote {path}, but its record is missing or torn and no file stands \
+                     there: a resume cannot put it back; to write it again, resume with \
+                     --from {task}"
+                )
+            }
+        })
+        .collect();
+    let torn = fold["torn_records"].as_u64().unwrap_or_default();
+    let left = if torn > 0 {
+        format!("left {torn} torn record(s)")
+    } else if fold["unfinished"] == true {
+        "stopped inside a task that writes files".to_owned()
+    } else {
+        return lines;
+    };
+    lines.push(format!(
+        "{run} {left}: any file it wrote that no line above names stays as it is, and a resume \
+         cannot put it back"
+    ));
+    lines
+}
+
+/// The line for a file a crashed run's settlement did not move. It says nothing of what the run
+/// that begins does with the file: a task of its own may write there.
 fn say_kept(run: &str, entry: &Value) {
     let path = entry["path"].as_str().unwrap_or_default();
     if let Some(original) = entry["original"].as_str() {
@@ -224,7 +298,7 @@ fn say_kept(run: &str, entry: &Value) {
         );
     } else {
         let reason = entry["reason"].as_str().unwrap_or("its bytes are unproven");
-        eprintln!("nika run: {run} left {path} in place: {reason}");
+        eprintln!("nika run: {run} wrote {path}, which was not moved aside: {reason}");
     }
 }
 
@@ -234,9 +308,36 @@ fn say_kept(run: &str, entry: &Value) {
 fn rerun_unrestored(plan: &mut ResumePlan, wf: &RawWorkflow, restored: &Value) {
     let stays = nika_dap::quarantine::left_quarantined(restored);
     for task in nika_dap::quarantine::tasks_naming(plan, wf, &stays) {
-        if nika_dap::resume::apply_from(plan, wf, &task).is_ok() {
+        if nika_dap::resume::run_again_from(plan, wf, &task).is_ok() {
             eprintln!(
                 "nika run: --resume: {task} runs again, with the tasks after it: its file did not come back"
+            );
+        }
+    }
+}
+
+/// One stderr line per child workflow the resumed run had called and starts over, by name: a
+/// child has no resume of its own, so what its finished tasks did happens again.
+fn say_children(journal: &std::path::Path, wf: &RawWorkflow, plan: Option<&ResumePlan>) {
+    let left: Vec<(&str, &str)> = (wf.tasks.iter().map(|task| &task.value))
+        .filter(|task| plan.is_none_or(|plan| !plan.contains_key(&task.id.value)))
+        .filter_map(|task| {
+            let RawAction::Invoke(call) = &task.action else {
+                return None;
+            };
+            Some((task.id.value.as_str(), call.workflow()?.value.as_str()))
+        })
+        .collect();
+    if left.is_empty() {
+        return;
+    }
+    let events = nika_dap::recover::load_events(&journal.to_string_lossy()).unwrap_or_default();
+    let called = nika_dap::store::cited_children(&events);
+    for (task, child) in left {
+        if called.iter().any(|cited| cited.task == task) {
+            eprintln!(
+                "nika run: --resume: {task} runs {child} again from its first task, the finished \
+                 ones included: what they did happens again"
             );
         }
     }
@@ -323,9 +424,17 @@ pub(super) fn validate_resume(
     // that turned a recorded NO into a shipment. Paused gates are not in
     // the plan (they never completed), so they still accept answers.
     if let Some(plan) = &setup.plan {
-        nika_dap::resume::refuse_reopened_settled_gates(plan, &setup.answers).map_err(
-            |message| epilogue::typed_env_refusal("answer_settled_gate", &message, output_json),
-        )?;
+        let judged = nika_dap::resume::refuse_reopened_settled_gates(plan, &setup.answers);
+        let unused = judged.map_err(|message| {
+            epilogue::typed_env_refusal("answer_settled_gate", &message, output_json)
+        })?;
+        for gate in unused {
+            setup.answers.remove(&gate);
+            eprintln!(
+                "nika run: --answer {gate}: not used: an earlier version of Nika decided this \
+                 gate and did not record what that let run; it asks again if a task is left"
+            );
+        }
     }
     Ok(setup)
 }
@@ -344,7 +453,8 @@ pub(super) fn validate_resume(
 /// run was given by its caller and this invocation does not give refuses,
 /// named (#1959): no task runs and no trace is written. Honest degradation
 /// stays the contract for the KEYS: a keyless trace (older engine)
-/// yields an EMPTY plan + a notice — never an error; an unreadable file
+/// yields an EMPTY plan + a notice, except where running a finished task
+/// again would repeat an effect: that refuses, and names it; an unreadable file
 /// or an unknown `--from` id is refused loudly (environment class).
 ///
 /// # Errors
@@ -378,6 +488,9 @@ fn load_resume_plan(
     let continuation =
         nika_dap::continuation::continue_from(&ask, &raw, &mut |notice| say(&notice, &label))
             .map_err(|refusal| refuse_resume(refusal, &label, output_json))?;
+    if let Some(line) = runs_again(&continuation.again, &label) {
+        eprintln!("{line}");
+    }
     Ok(ResumeSetup {
         plan: Some(continuation.plan),
         run_facts: continuation.run_facts,
@@ -387,8 +500,25 @@ fn load_resume_plan(
         unverified: continuation.unverified,
         // #1462 · the continuation link: this leg names the trace it folded.
         resumed_from: continuation.resumed_from,
+        standing: Vec::new(),
         restore_from: Some(trace.to_path_buf()),
         restored: Vec::new(),
+    })
+}
+
+/// The line that names the tasks a resume runs a second time, said before any
+/// task starts. None of them acts outside the run: a resume that would repeat
+/// such a task is refused ([`ResumeRefusal::Unserved`]), an `exec:` whose output
+/// holds a secret has its own line, and `--from` names its own.
+fn runs_again(tasks: &[String], label: &str) -> Option<String> {
+    (!tasks.is_empty()).then(|| {
+        format!(
+            "nika run: --resume: already succeeded, and run again: {}. {label} holds no result it \
+             can serve for them (a secret is masked there, bytes were withheld, or it has no \
+             resume key). What they do happens again: a paid call is paid again, a question is \
+             asked again",
+            tasks.join(" · ")
+        )
     })
 }
 
@@ -409,10 +539,10 @@ fn say(notice: &ResumeNotice, label: &str) {
         ResumeNotice::Truncated { note } | ResumeNotice::Skipped { note } => {
             eprintln!("nika run: {note}");
         }
-        // NIK-131 · never served as a cache hit, the tasks they belong to run again.
+        // Never served as a cache hit.
         ResumeNotice::Unresolved { values } => eprintln!(
             "nika run: --resume: {} value(s) kept beside {label} are missing or altered ({}) — \
-             the tasks they belong to run live",
+             no task is served from them",
             values.len(),
             values.join(" · ")
         ),
@@ -445,20 +575,29 @@ fn say(notice: &ResumeNotice, label: &str) {
         ResumeNotice::Keyless { count } => eprintln!(
             "nika run: --resume: {count} record(s) without a usable resume key — those tasks run live"
         ),
+        ResumeNotice::SecretRunsAgain { note } | ResumeNotice::DoneWithoutItsValue { note } => {
+            eprintln!("nika run: --resume: {note}");
+        }
         ResumeNotice::BytesWithheld { count } => eprintln!(
             "nika run: --resume: {count} record(s) hold bytes by length and digest, not the bytes \
              themselves — those tasks run again"
         ),
         ResumeNotice::GatesAskAgain { tasks } => eprintln!(
-            "nika run: --resume: unverified — {} recorded human decision(s) re-ask ({}) · a \
-             decision is a credential and the chain that bound it is waived",
+            "nika run: --resume: unverified — {} recorded human decision(s) do not count ({}): \
+             each gate asks again for what is left to run · a decision is a credential and the \
+             chain that bound it is waived",
             tasks.len(),
             tasks.join(" · ")
         ),
         ResumeNotice::StandingGatesAskAgain { tasks } => eprintln!(
-            "nika run: --resume: {} gate(s) a standing consent record decided ask again ({}) · \
-             a record applies only in a fresh run",
+            "nika run: --resume: {} gate(s) a standing consent record decided ask again for what \
+             is left to run ({}) · a record applies only in a fresh run",
             tasks.len(),
+            tasks.join(" · ")
+        ),
+        ResumeNotice::FinishedRunAgain { from, tasks } => eprintln!(
+            "nika run: --resume: --from {from}: finished tasks run again: {}. What they do \
+             happens again: a message is sent again, a paid call is paid again",
             tasks.join(" · ")
         ),
         // ResumeNotice is #[non_exhaustive]: a notice newer than this CLI is
@@ -499,6 +638,31 @@ fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
         ResumeRefusal::Refused(why, message) => {
             epilogue::typed_env_refusal(why.code(), &format!("--resume: {message}"), output_json)
         }
+        ResumeRefusal::Unserved {
+            why,
+            from,
+            message,
+            others,
+            from_repeats,
+            repeats,
+        } => {
+            let included = |tasks: &str| match tasks {
+                "" => String::new(),
+                tasks => format!("; what the finished {tasks} did is done again"),
+            };
+            let again = from.map_or_else(String::new, |task| {
+                let repeats = included(&from_repeats);
+                format!("--from {task} (it runs again, with every task after it{repeats}) · or ")
+            });
+            let repeats = included(&repeats);
+            let message = format!(
+                "--resume: {label}: {message}{others}\n  the resume needs that result, and does \
+                 not do finished work again to have it (an `exec:` counts, whatever its program \
+                 does) · to do it again all the same: {again}a new run, without \
+                 --resume{repeats}"
+            );
+            epilogue::typed_env_refusal(why.code(), &message, output_json)
+        }
         // ResumeRefusal is #[non_exhaustive]: a class newer than this CLI
         // refuses, fail closed.
         other => epilogue::typed_env_refusal(
@@ -513,12 +677,10 @@ fn refuse_resume(refusal: ResumeRefusal, label: &str, output_json: bool) -> u8 {
 /// approval-claims` · the replay guard): the operator's HOME and the run's
 /// project, the working directory the project judgment already bound the
 /// trace to (#1367), so a consumed ticket is refused from any HOME (E39
-/// N5). A trace resumed under the waived chain (`--resume-unverified`) or
-/// one older than the project binding can still reach a fresh store from
-/// another project and HOME; its ticket TTL bounds it. Then prune the
-/// claims that outlived every trace on the way in (#1466): the stores are
-/// touched only here, so this is where they stay bounded. Pruning is
-/// fail-open and speaks exactly one line when anything was removed (D2).
+/// N5). Then prune the claims that outlived every trace on the way in
+/// (#1466): the stores are touched only here, so this is where they stay
+/// bounded. Pruning is fail-open and speaks exactly one line when anything
+/// was removed (D2).
 fn durable_paused(
     paused: Option<PausedApproval>,
     output_json: bool,

@@ -32,6 +32,11 @@ const MCP_APPROVAL: &str = "the harness's own MCP tool call";
 
 /// One of the harness's own MCP tool approvals (server `docs`, tool `search`), its verdict kept in `verdicts`.
 fn mcp_approval(verdicts: Arc<Mutex<Vec<PermissionDecision>>>) -> HarnessEvent {
+    mcp_approval_of("server `docs`, tool `search`", verdicts)
+}
+
+/// The approval of the MCP call `call` names, its verdict kept in `verdicts`.
+fn mcp_approval_of(call: &str, verdicts: Arc<Mutex<Vec<PermissionDecision>>>) -> HarnessEvent {
     HarnessEvent::EscalationAsked {
         question: "no tool named · execute".to_owned(),
         reply: PermissionReply::new(Box::new(move |d| verdicts.lock().unwrap().push(d))),
@@ -40,7 +45,7 @@ fn mcp_approval(verdicts: Arc<Mutex<Vec<PermissionDecision>>>) -> HarnessEvent {
         command_prose: None,
         url: None,
         locations: Vec::new(),
-        escalation: HarnessEscalation::new().with_mcp("server `docs`, tool `search`"),
+        escalation: HarnessEscalation::new().with_mcp(call),
     }
 }
 
@@ -109,7 +114,12 @@ type Seated = Runtime<
 >;
 
 fn runtime(root: &std::path::Path) -> Seated {
-    let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
+    runtime_on(root, MockToolExecutor::new())
+}
+
+/// [`runtime`], its tool calls answered by `tools`.
+fn runtime_on(root: &std::path::Path, tools: MockToolExecutor) -> Seated {
+    let invoke = Arc::new(InvokeVerb::new(Arc::new(tools)));
     Runtime::new(
         ExecVerb::new(Arc::new(MockShell::new())),
         Arc::clone(&invoke),
@@ -381,7 +391,8 @@ async fn a_paused_gate_journals_the_confinement_and_the_escalation_before_the_pa
         (
             "draw",
             Some(
-                "no tool named · execute: the harness's own MCP call server `docs`, tool `search`"
+                "no tool named · execute: the harness's own MCP call server `docs`, tool `search` · one call, \
+             its arguments not known to Nika"
             )
         )
     );
@@ -588,10 +599,10 @@ impl DynAgentBackend for ReplayTape {
 }
 
 /// B5 · one operator answer decides ONE ask for the whole task (the NIK-275 review, high): the
-/// resumed run's answer approved the first session's MCP call, the turn failed as a 429 retry
-/// exhaustion, `retry:` replayed the session, and the replay's first ask, a different call,
-/// was approved by the same answer. The replay now never receives a spent answer:
-/// its ask pauses, never answered, and the witness shows the one operator grant.
+/// first leg paused on the call of server `a`; the resumed leg's answer approves that call, the
+/// turn fails as a 429 retry exhaustion, `retry:` replays the session, and the replay's first
+/// ask is a different call. The replay never receives a spent answer: its ask pauses, never
+/// answered, and the witness shows the one operator grant.
 #[tokio::test]
 async fn a_retried_attempt_never_reuses_the_operators_answer() {
     let base = std::env::temp_dir().join(format!(
@@ -601,18 +612,18 @@ async fn a_retried_attempt_never_reuses_the_operators_answer() {
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     let world = World(std::fs::canonicalize(&base).unwrap());
-    let backend = Arc::new(ReplayTape {
-        sessions: std::sync::atomic::AtomicUsize::new(0),
-        verdicts: Arc::new(Mutex::new(Vec::new())),
-    });
-    let runtime = runtime(&world.0)
-        .with_prompt_pause(true)
-        .with_prompt_answers(BTreeMap::from([(
-            "draw".to_owned(),
-            serde_json::Value::Bool(true),
-        )]))
-        .with_harness_backend(backend.clone(), "tape".into())
-        .expect("the project holds the seat");
+    let tape = || {
+        Arc::new(ReplayTape {
+            sessions: std::sync::atomic::AtomicUsize::new(0),
+            verdicts: Arc::new(Mutex::new(Vec::new())),
+        })
+    };
+    let leg = |tape: &Arc<ReplayTape>| {
+        runtime(&world.0)
+            .with_prompt_pause(true)
+            .with_harness_backend(tape.clone(), "tape".into())
+            .expect("the project holds the seat")
+    };
     let yaml = "nika: replayed\nmodel: mock/echo\npermits: { exec: true }\ntasks:\n  draw:\n    \
                 retry: { max_attempts: 3 }\n    agent:\n      prompt: \"run it\"\n";
     let wf = nika_schema::parse(
@@ -623,6 +634,22 @@ async fn a_retried_attempt_never_reuses_the_operators_answer() {
     .expect("fixture parses");
     let report = nika_check::check(&wf);
     assert!(report.is_clean(), "{report:?}");
+    let mut sink = VecSink::new();
+    let asked = leg(&tape())
+        .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
+        .await
+        .expect("the run settles");
+    assert!(asked.paused.is_some(), "the first call is asked");
+    let paused = gate_calls::paused_from(&sink.into_events());
+    assert!(paused.is_some(), "the pause holds the ticket of the ask");
+
+    let backend = tape();
+    let runtime = leg(&backend)
+        .with_paused_approval(paused)
+        .with_prompt_answers(BTreeMap::from([(
+            "draw".to_owned(),
+            serde_json::Value::Bool(true),
+        )]));
     let mut sink = VecSink::new();
     let outcome = runtime
         .run(&wf, &report, &mut DeterministicStamper::new(), &mut sink)
@@ -647,7 +674,10 @@ async fn a_retried_attempt_never_reuses_the_operators_answer() {
         (pause.task.as_str(), pause.message.as_deref()),
         (
             "draw",
-            Some("no tool named · execute: the harness's own MCP call server `b`, tool `t`")
+            Some(
+                "no tool named · execute: the harness's own MCP call server `b`, tool `t` · one call, \
+             its arguments not known to Nika"
+            )
         )
     );
     assert_eq!(

@@ -185,7 +185,7 @@ pub(crate) fn lane(input: &InferInput, model: &str) -> Result<Lane, VerbInferErr
             ("temperature:", input.temperature.is_some()),
             (
                 "thinking:",
-                input.thinking || input.thinking_budget.is_some(),
+                input.thinking.is_some() || input.thinking_budget.is_some(),
             ),
             ("vision:", !input.vision.is_empty()),
         ]
@@ -528,7 +528,7 @@ mod tests {
 
         let mut warm = input(two(), true);
         warm.temperature = Some(0.2);
-        warm.thinking = true;
+        warm.thinking = Some(true);
         let Err(err) = lane(&warm, "typesafe/jev-1.15.0") else {
             panic!("refused");
         };

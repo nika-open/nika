@@ -59,7 +59,7 @@ pub fn stronger_model_under(model: &str, openai_base_overridden: bool) -> Option
         "openai" => "openai/gpt-5.2",
         "xai" => "xai/grok-4.7",
         "deepseek" => "deepseek/deepseek-v4-pro",
-        "gemini" => "gemini/gemini-2.5-pro",
+        "gemini" => "gemini/gemini-4-carbon",
         "mistral" => "mistral/mistral-large-latest",
         _ => return None,
     };

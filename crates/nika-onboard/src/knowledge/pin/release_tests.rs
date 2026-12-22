@@ -131,3 +131,30 @@ fn the_retained_r3_2_release_reopens_its_exact_bytes() {
         bundled::identity().expect("issued").snapshot_sha256()
     );
 }
+
+/// The r3.5 release current before r3.6, retained as what differs from it: its pins reopen its
+/// exact bytes.
+const RETAINED_R3_5_SNAPSHOT: &str =
+    "b9406fa6606b4c9656f72e9fe5d5898dc3842b7cf13804ad9a9f053a2568b004";
+
+#[test]
+fn the_retained_r3_5_release_reopens_its_exact_bytes() {
+    let identity = TrustedIdentity::r2(
+        RETAINED_R3_5_SNAPSHOT,
+        "policy-r2",
+        RETAINED_R3_2_POLICY_SHA256,
+    )
+    .expect("issued");
+    let snapshot = bundled::admit(Some(&identity)).expect("retained r3.5 admitted");
+    assert_eq!(snapshot.manifest_sha256(), RETAINED_R3_5_SNAPSHOT);
+    assert_eq!(count(&snapshot, "block:"), 50);
+    assert_eq!(count(&snapshot, "family:"), 18);
+    let pin = pin_of(&snapshot, identity);
+    let earlier = pin.reopen().expect("r3.5 pin");
+    assert_eq!(pin.moved(&earlier), None);
+    assert_eq!(earlier.manifest_sha256(), RETAINED_R3_5_SNAPSHOT);
+    assert_ne!(
+        earlier.manifest_sha256(),
+        bundled::identity().expect("issued").snapshot_sha256()
+    );
+}

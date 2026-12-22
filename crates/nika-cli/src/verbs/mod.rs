@@ -18,7 +18,6 @@ pub mod examples;
 pub mod explain_file;
 pub mod fix;
 pub mod graph;
-pub mod guard;
 pub mod init;
 pub mod inspect;
 pub mod key;
@@ -32,6 +31,8 @@ pub mod session;
 pub mod sign;
 pub mod test;
 pub mod tools;
+/// `nika guard`, the hook's judge: a member of this unit (ADR-162).
+pub use nika_cli_guard as guard;
 pub use nika_cli_host::{catalog, compile, doctor, explain, probe, welcome, wire};
 // The trace-reading plane descended to `nika-trace` 2026-08-11 (the 15k
 // prod-LOC wall · D-2026-07-09-N1 one unit, two members · the ADR-110
@@ -110,6 +111,11 @@ pub(crate) fn check_project_workflow(wf: &RawWorkflow, path: &str) -> (RawWorkfl
     // check reads the MCP state files from the working directory, the run's project root.
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     (report.hints).extend(nika_cli_host::oracle::approval_hints(&wf, &root));
+    // And where the granted paths lead on this disk, a link followed, as the run opens them.
+    let mut read = |p: &str| std::fs::read_to_string(p).map_err(|e| e.to_string());
+    let places = nika_service_execution::places_of(&wf, path, &root, &mut read);
+    report.note_places(places.hints, places.in_use);
+    nika_cli_host::oracle::settle_readme_hints(&mut report.hints, &wf, &root);
     stamp_judged_semantic(&wf, &mut report);
     (wf, report)
 }

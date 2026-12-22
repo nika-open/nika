@@ -6,15 +6,25 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
+use std::os::fd::AsFd;
 use std::path::{Component, Path, PathBuf};
 
 use nix::dir::Dir;
-use nix::fcntl::{AtFlags, OFlag, open, openat, renameat};
+use nix::fcntl::{AT_FDCWD, AtFlags, OFlag, openat, renameat};
 use nix::sys::stat::{Mode, SFlag, fstatat, mkdirat};
 use nix::unistd::{UnlinkatFlags, linkat, unlinkat};
 
 const DIR_MODE: Mode = Mode::from_bits_truncate(0o700);
 const FILE_MODE: Mode = Mode::from_bits_truncate(0o600);
+
+/// How a folder is opened to go through it and nothing else: for search alone, which reads none
+/// of its names. Elsewhere there is no such open, and a folder that refuses reading stays refused.
+#[cfg(target_os = "macos")]
+const TO_CROSS: OFlag = OFlag::O_SEARCH;
+#[cfg(target_os = "linux")]
+const TO_CROSS: OFlag = OFlag::O_PATH;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const TO_CROSS: OFlag = OFlag::O_RDONLY;
 
 mod reserved_log;
 pub use reserved_log::ReservedLog;
@@ -33,28 +43,28 @@ pub struct OwnedDir {
 impl OwnedDir {
     /// Walk every normalized component through held descriptors, refusing
     /// symlinks. macOS's inherited `/var`, `/tmp`, and `/etc` aliases are
-    /// expanded to their fixed `/private/*` targets before the walk.
+    /// expanded to their fixed `/private/*` targets before the walk. The
+    /// folder itself is opened for reading; a folder above it that refuses
+    /// reading, as under a host sandbox that hides it, is only crossed.
     ///
     /// # Errors
     /// The path is inaccessible or any named component is a symlink.
     pub fn open(path: &Path) -> io::Result<Self> {
         let named = normalize_named_path(path)?;
         let anchor = if named.is_absolute() { "/" } else { "." };
-        let fd = open(
-            anchor,
-            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(io_error)?;
-        let mut fd = File::from(fd);
+        let mut components = (named.components())
+            .filter(|part| !matches!(part, Component::RootDir | Component::CurDir))
+            .peekable();
+        let mut fd = enter(&AT_FDCWD, OsStr::new(anchor), components.peek().is_none())?;
         let mut absolute_depth = named.is_absolute().then_some(0usize);
         let mut walked = PathBuf::from(anchor);
-        for component in named.components() {
+        while let Some(component) = components.next() {
+            let last = components.peek().is_none();
             match component {
                 Component::RootDir | Component::CurDir => {}
                 Component::ParentDir => {
                     walked.push("..");
-                    fd = open_dir(&fd, OsStr::new(".."))?;
+                    fd = enter(&fd, OsStr::new(".."), last)?;
                     if let Some(depth) = &mut absolute_depth {
                         *depth = depth.saturating_sub(1);
                     }
@@ -64,14 +74,14 @@ impl OwnedDir {
                     if absolute_depth == Some(0)
                         && matches!(name.to_str(), Some("var" | "tmp" | "etc"))
                     {
-                        fd = open_dir(&fd, OsStr::new("private"))?;
-                        fd = open_dir(&fd, name)?;
+                        fd = enter(&fd, OsStr::new("private"), false)?;
+                        fd = enter(&fd, name, last)?;
                         absolute_depth = Some(2);
                         walked.push(name);
                         continue;
                     }
                     walked.push(name);
-                    fd = open_dir(&fd, name)
+                    fd = enter(&fd, name, last)
                         .map_err(|error| link_named(&fd, name, &walked, error))?;
                     if let Some(depth) = &mut absolute_depth {
                         *depth += 1;
@@ -145,7 +155,7 @@ impl OwnedDir {
             if components.peek().is_none() {
                 return open_regular_file(&parent, name);
             }
-            parent = open_dir(&parent, name)?;
+            parent = cross_dir(&parent, name)?;
         }
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -194,7 +204,7 @@ impl OwnedDir {
                 Ok(_) => {}
                 Err(_) => return false,
             }
-            match open_dir(&parent, name) {
+            match cross_dir(&parent, name) {
                 Ok(dir) => parent = dir,
                 Err(_) => return false,
             }
@@ -217,7 +227,7 @@ impl OwnedDir {
                     let Component::Normal(part) = component else {
                         return false;
                     };
-                    match open_dir(&parent, part) {
+                    match cross_dir(&parent, part) {
                         Ok(dir) => parent = dir,
                         Err(_) => return false,
                     }
@@ -540,15 +550,32 @@ impl OwnedDir {
     /// Returns an error when the replacement cannot be written, renamed, or synchronized; the
     /// temporary entry is then removed.
     pub fn write_atomic_bytes(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        self.replace_entry(name, body, true)
+    }
+
+    /// The replacement of [`OwnedDir::write_atomic_bytes`], held to the folder and private like
+    /// it, that does not wait for the disk: after a power failure the entry may be missing,
+    /// empty or its earlier self.
+    ///
+    /// # Errors
+    /// Returns an error when the replacement cannot be written or renamed; the temporary entry
+    /// is then removed.
+    pub fn write_atomic_bytes_unsynced(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        self.replace_entry(name, body, false)
+    }
+
+    fn replace_entry(&self, name: &str, body: &[u8], synced: bool) -> io::Result<()> {
         validate_component(name)?;
         // A random temporary name (`tmp_sibling`'s), never the pid: a
         // predictable name lets an entry planted there refuse every write.
         let (tmp, mut file) = self.create_spare(name)?;
         let result = (|| {
             file.write_all(body)?;
-            file.sync_all()?;
+            if synced {
+                file.sync_all()?;
+            }
             renameat(&self.fd, tmp.as_str(), &self.fd, name).map_err(io_error)?;
-            self.fd.sync_all()
+            if synced { self.fd.sync_all() } else { Ok(()) }
         })();
         if result.is_err() {
             let _ = self.remove(&tmp);
@@ -752,15 +779,40 @@ fn link_named(parent: &File, name: &OsStr, walked: &Path, error: io::Error) -> i
     )
 }
 
-pub(crate) fn open_dir(parent: &File, name: &OsStr) -> io::Result<File> {
-    let fd = openat(
+pub(crate) fn open_dir(parent: &impl AsFd, name: &OsStr) -> io::Result<File> {
+    folder(parent, name, OFlag::O_RDONLY)
+}
+
+/// Open a folder on the way to another one: for reading as [`open_dir`] does, and when that is
+/// refused, for search alone ([`TO_CROSS`]). Both opens refuse a link, and the refusal reported
+/// is the first one.
+pub(crate) fn cross_dir(parent: &impl AsFd, name: &OsStr) -> io::Result<File> {
+    match open_dir(parent, name) {
+        Err(refused) if refused.kind() == io::ErrorKind::PermissionDenied => {
+            folder(parent, name, TO_CROSS).map_err(|_| refused)
+        }
+        opened => opened,
+    }
+}
+
+/// The next folder of a walk: the `last` one is held for reading, the others are crossed.
+fn enter(parent: &impl AsFd, name: &OsStr, last: bool) -> io::Result<File> {
+    if last {
+        open_dir(parent, name)
+    } else {
+        cross_dir(parent, name)
+    }
+}
+
+fn folder(parent: &impl AsFd, name: &OsStr, access: OFlag) -> io::Result<File> {
+    openat(
         parent,
         name,
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        access | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
         Mode::empty(),
     )
-    .map_err(io_error)?;
-    Ok(File::from(fd))
+    .map(File::from)
+    .map_err(io_error)
 }
 
 /// Why [`OwnedDir::read_contained`] handed over no bytes.
@@ -969,6 +1021,102 @@ mod tests {
         assert!(
             OwnedDir::open(&resolved.join("home")).is_ok(),
             "the resolved path opens"
+        );
+    }
+
+    /// `hidden/project/seen`, and `hidden/link` to that project.
+    fn below_a_hidden_folder(root: &Path) -> PathBuf {
+        let hidden = root.join("hidden");
+        std::fs::create_dir_all(hidden.join("project")).expect("project");
+        std::fs::write(hidden.join("project/seen"), "seen").expect("file");
+        std::os::unix::fs::symlink("project", hidden.join("link")).expect("link");
+        hidden
+    }
+
+    /// What a process that may not list `hidden` opens below it: the project by its path, and a
+    /// file from above; a link stays refused by name, and `hidden` itself stays unread.
+    fn assert_crossed(root: &Path) {
+        let hidden = root.join("hidden");
+        let project = OwnedDir::open(&hidden.join("project")).expect("the project opens");
+        assert_eq!(project.names().expect("listed"), ["seen"]);
+        let above = OwnedDir::open(root).expect("the folder above opens");
+        for held in [
+            project.open_relative(Path::new("seen")),
+            above.open_relative(Path::new("hidden/project/seen")),
+        ] {
+            let mut text = String::new();
+            held.expect("opened")
+                .read_to_string(&mut text)
+                .expect("read");
+            assert_eq!(text, "seen");
+        }
+        let linked = OwnedDir::open(&hidden.join("link")).expect_err("a link");
+        assert!(
+            linked.to_string().contains("is a symbolic link"),
+            "{linked}"
+        );
+        assert!(above.open_relative(Path::new("hidden/link/seen")).is_err());
+        assert_eq!(
+            above.read_contained(Path::new("hidden/link/seen"), 8),
+            Err(ContainedRead::Linked)
+        );
+        let refused = OwnedDir::open(&hidden).expect_err("read for itself");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    /// A folder above the project that this process may enter and not list does not stop the
+    /// project from opening. The superuser lists every folder: nothing is hidden from it.
+    #[test]
+    fn a_project_opens_below_a_folder_that_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let root = tempfile::tempdir().expect("root");
+        let hidden = below_a_hidden_folder(root.path());
+        let mode = |bits| std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(bits));
+        mode(0o311).expect("hidden");
+        let judged = std::panic::catch_unwind(|| assert_crossed(root.path()));
+        mode(0o755).expect("restored");
+        judged.expect("crossed");
+    }
+
+    /// The same under the sandbox a host runs commands in, which hides the folder from this very
+    /// test, started again inside it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "the test starts itself again inside the sandbox"
+    )]
+    fn a_project_opens_below_a_folder_a_host_sandbox_hides() {
+        const INSIDE: &str = "NIKA_FS_TEST_HIDDEN_ROOT";
+        if let Some(root) = std::env::var_os(INSIDE) {
+            assert_crossed(Path::new(&root));
+            return;
+        }
+        let root = tempfile::tempdir().expect("root");
+        let real = std::fs::canonicalize(root.path()).expect("real");
+        let hidden = below_a_hidden_folder(&real);
+        let inside = std::process::Command::new("/usr/bin/sandbox-exec")
+            .arg("-p")
+            .arg(format!(
+                "(version 1)(allow default)(deny file-read-data (literal \"{}\"))",
+                hidden.display()
+            ))
+            .arg(std::env::current_exe().expect("this test"))
+            .args([
+                "--exact",
+                "owned_dir::tests::a_project_opens_below_a_folder_a_host_sandbox_hides",
+            ])
+            .env(INSIDE, &real)
+            .output()
+            .expect("sandbox-exec starts");
+        let said = String::from_utf8_lossy(&inside.stdout);
+        assert!(
+            inside.status.success() && said.contains("1 passed"),
+            "{said}"
         );
     }
 

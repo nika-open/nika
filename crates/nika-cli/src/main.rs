@@ -35,7 +35,7 @@ use init_args::{InitArgs, init_verb};
 use lazy::run_lazy;
 pub(crate) use nika_cli_host::help_card;
 use resident::resident_finding;
-use session_args::{SESSION_EXITS, SessionArgs, session_refusal};
+use session_args::{SESSION_LINES, SessionArgs, session_refusal};
 
 #[derive(Parser)]
 // The PUBLIC binary name is `nika` (the release renames the nika-cli artifact +
@@ -339,7 +339,7 @@ enum Command {
     /// Open the Session as NDJSON on stdio, for an app that drives it (the same Session as
     /// bare `nika` in this directory, its runs through this binary). The door opens on its
     /// exact line only: `--json`, at most one `--intelligence`, display flags aside.
-    #[command(hide = true, display_order = 74, after_help = SESSION_EXITS)]
+    #[command(hide = true, display_order = 74, after_help = SESSION_LINES)]
     Session(SessionArgs),
     /// Debug Adapter Protocol server (stdio) — time-travel a recorded
     /// run under a debugger UI: breakpoints on task lines · step forward
@@ -419,8 +419,10 @@ struct GuardArgs {
 /// The doctor arm's flags (the `GuardArgs` tuple-variant precedent).
 #[derive(Args)]
 struct DoctorArgs {
-    /// Probe local ports and compatible model lists (configured endpoints only;
-    /// bounded GET, no inference or download). Offline without it.
+    /// Ask each provider whether it accepts its key (one free request per
+    /// present key, never printed), and probe local ports and compatible
+    /// model lists (configured endpoints only; bounded GET, no inference or
+    /// download). Offline without it.
     #[arg(long)]
     ping: bool,
     /// Emit the machine projection (summary + findings[] — agents/CI
@@ -479,8 +481,9 @@ struct RunArgs {
     /// modes, so refused there (the machine surface owns its rendering).
     #[arg(long, conflicts_with_all = ["json", "output"])]
     no_progress: bool,
-    /// Quiet: print only the final verdict card (errors always). A human
-    /// surface · refused with `--no-progress` and the machine modes.
+    /// Quiet: print one verdict line, then only what needs reading (why the
+    /// run failed, the question it paused on, a caution). A human surface ·
+    /// refused with `--no-progress` and the machine modes.
     #[arg(long, conflicts_with_all = ["no_progress", "json", "output"])]
     quiet: bool,
     /// Plan only — show the static plan and execute ZERO effects (spec §10).
@@ -521,13 +524,22 @@ struct RunArgs {
     inputs_json: Option<String>,
     /// Resume from a prior run's NDJSON trace (`nika run … --json >
     /// trace.ndjson`): every task whose identity matches a journaled
-    /// success is skipped with a visible `task_cache_hit` — an edited
-    /// task or a changed input always re-runs (ADR-099). The trace keeps
+    /// success is skipped with a visible `task_cache_hit` — a task you
+    /// edit or whose input you change always re-runs (ADR-099). The trace keeps
     /// where each input came from, never its value: pass again every
     /// `--var` (or `--inputs-json`) the recorded run was given. A resume
     /// that leaves one out refuses (exit 3) and names it, before any task
-    /// runs. A trace without resume keys runs everything live (a notice,
-    /// never an error). The
+    /// runs. A finished task whose result the trace did not keep does not
+    /// run again when no task left to run reads it (a notice; a read that
+    /// returned bytes runs again all the same). When one
+    /// does, a task that only reads or computes runs again, and so does an
+    /// `exec:` whose output holds a secret (a notice); any other that acts
+    /// on the world, an `exec:` whatever its program does, refuses the
+    /// resume (exit 3), named. The run stops the same way at a finished task
+    /// that a task run again gave something else, unless it is a `nika:write`
+    /// that replaces its file. A task that did not finish runs again whole:
+    /// a `for_each` repeats its finished rows, a child workflow its
+    /// finished tasks. A trace resumed twice does twice what was left. The
     /// trace's tamper-evidence chain is VERIFIED before any record is
     /// trusted: a broken chain refuses (exit 2), naming `nika trace
     /// verify` and the `--resume-unverified` opt-out. The trace's
@@ -972,7 +984,9 @@ fn approval_lookup(root: &std::path::Path, server: &str, tool: &str) -> Option<S
 }
 
 /// [`approval_lookup`] under the operator's home `home` (`None`: not known): a tool the pins hold,
-/// under the registry's identity or a re-pointed one, is asked against the approval record.
+/// under the registry's identity or a re-pointed one, is asked against the approval record. Pins
+/// that cannot be trusted hold nothing: the answer is the run's own refusal of them, which opens
+/// with its code.
 fn approval_verdict(
     root: &std::path::Path,
     home: Option<&nika_runtime::guard_ledger::GuardHome>,
@@ -983,6 +997,13 @@ fn approval_verdict(
     match nika_mcp::pin::pinned_tool(root, server, tool) {
         PinVerdict::Pinned { .. } | PinVerdict::Repointed => {
             nika_mcp::approvals::unrecorded(root, home, server)
+        }
+        // The registry is read first: one that does not read is the static scan's own finding.
+        PinVerdict::Unreadable(why)
+            if why.starts_with("[NIKA-MCP-004]")
+                && nika_mcp::client::load_server_configs(root).is_ok() =>
+        {
+            Some(why)
         }
         _ => None,
     }
@@ -1429,6 +1450,23 @@ mod tests {
             project.verdict("abench", "find").as_deref(),
             Some("its entry in `.nika/mcp_servers.json` changed since it was approved")
         );
+    }
+
+    /// Pins cut short are answered with the refusal the run makes, code first, even with the
+    /// approval on record; a registry that does not read is the static scan's own finding.
+    #[test]
+    fn damaged_pins_are_answered_with_the_runs_own_refusal() {
+        let project = ApprovalProject::new("damaged");
+        project.record();
+        let state = project.root().join(".nika");
+        std::fs::write(state.join("mcp_pins.json"), "{\"mcp_pins_format\": 1, ").expect("damaged");
+        let why = project.verdict("abench", "find").expect("a refusal");
+        assert!(
+            why.starts_with("[NIKA-MCP-004] the MCP pin lockfile cannot be trusted: "),
+            "{why}"
+        );
+        std::fs::write(state.join("mcp_servers.json"), "{").expect("damaged registry");
+        assert_eq!(project.verdict("abench", "find"), None);
     }
 
     /// A tool the pins do not hold, or a server the registry does not name, is the static

@@ -19,6 +19,7 @@ use super::{CompileOutcome, CompileRequest, DiagnosticKind, Strategy};
 use crate::fidelity::{self, Diagnostic};
 use crate::types::{EditChange, Input};
 use crate::{CompileDiagnostic, CompileQuestion, CompileStatus, lexicon::Reading};
+use nika_compile_seats::foundry::brief;
 use nika_kernel::ai::provider::{Message, Role};
 use serde_json::{Value, json};
 
@@ -281,26 +282,8 @@ pub(super) fn prelude<'a>(
     };
     let pack_from = references.len();
     if let Some(pack) = &request.authoring_knowledge {
-        references.extend(pack.references.iter().map(|r| Reference {
-            id: r.id.clone(),
-            kind: match r.kind.as_str() {
-                "skeleton" => "skeleton",
-                "family" => "family",
-                "pattern" => "pattern",
-                "block" => "block",
-                "example" => "example",
-                "skill" => "skill",
-                _ => "reference",
-            },
-            text: r.text.clone(),
-        }));
+        references.extend(brief::shown(pack));
     }
-    let callables = knowledge::callables(&knowledge::builtins_for(&references, &reading.plan));
-    let sent: Vec<Value> = references
-        .iter()
-        .chain(callables.iter())
-        .map(Reference::receipt)
-        .collect();
     let revision = match &request.input {
         Input::Edit {
             source,
@@ -308,6 +291,18 @@ pub(super) fn prelude<'a>(
         } => Some((source.as_str(), words.as_str())),
         _ => None,
     };
+    let pack = request.authoring_knowledge.as_ref();
+    let builtins = pack.map(|pack| brief::lines(pack, brief::BUILTINS));
+    let base = revision.map(|(source, _)| source);
+    let callables = knowledge::contracts(
+        &references,
+        &reading.plan,
+        &builtins.unwrap_or_default(),
+        base,
+    );
+    let sent: Vec<Value> = (references.iter().chain(&callables))
+        .map(|reference| brief::receipt(reference, pack))
+        .collect();
     let floor_key = if revision.is_some() {
         "reader_observations_before_applying_change"
     } else {

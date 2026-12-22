@@ -25,7 +25,7 @@ source_sha256_16 = "714b6a39e6b90953"
 # A row upstream dropped that the contains() fallback would price as
 # another row keeps its last prices under a `# kept from` line.
 
-# ── anthropic (19 models) ──
+# ── anthropic (21 models) ──
 
 # kept from the previous snapshot: models.dev no longer lists it, and without this row it would be priced as `claude-sonnet-4`
 [[rules]]
@@ -91,6 +91,18 @@ determinism = "none"
 [[rules]]
 provider = "anthropic"
 model_pattern = "claude-sonnet-5-5"
+input_per_million = 2.0
+output_per_million = 10.0
+cache_read_per_million = 0.1
+cache_write_per_million = 2.5
+max_output_tokens = 128000
+context_window_tokens = 1000000
+open_weights = false
+
+# sourced from https://platform.claude.com/docs/en/about-claude/pricing.md (read 2026-12-22): released after this snapshot
+[[rules]]
+provider = "anthropic"
+model_pattern = "claude-sonnet-5-6"
 input_per_million = 2.0
 output_per_million = 10.0
 cache_read_per_million = 0.1
@@ -192,6 +204,18 @@ open_weights = false
 [[rules]]
 provider = "anthropic"
 model_pattern = "claude-opus-5-5"
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
+cache_write_per_million = 5.0
+max_output_tokens = 128000
+context_window_tokens = 1000000
+open_weights = false
+
+# sourced from https://platform.claude.com/docs/en/about-claude/pricing.md (read 2026-12-22): released after this snapshot
+[[rules]]
+provider = "anthropic"
+model_pattern = "claude-opus-5-6"
 input_per_million = 4.0
 output_per_million = 20.0
 cache_read_per_million = 0.2
@@ -2879,7 +2903,7 @@ open_weights = false
 status = "deprecated"
 tokenizer = "o200k_base"
 
-# ── openrouter (371 models) ──
+# ── openrouter (373 models) ──
 
 [[rules]]
 provider = "openrouter"
@@ -3880,6 +3904,18 @@ max_output_tokens = 128000
 context_window_tokens = 1000000
 open_weights = false
 
+# sourced from https://openrouter.ai/api/v1/models (read 2026-12-22): released after this snapshot
+[[rules]]
+provider = "openrouter"
+model_pattern = "anthropic/claude-sonnet-5.6"
+input_per_million = 2.0
+output_per_million = 10.0
+cache_read_per_million = 0.1
+cache_write_per_million = 2.5
+max_output_tokens = 128000
+context_window_tokens = 1000000
+open_weights = false
+
 [[rules]]
 provider = "openrouter"
 model_pattern = "anthropic/claude-sonnet-5.5"
@@ -4269,6 +4305,18 @@ input_per_million = 5.0
 output_per_million = 25.0
 cache_read_per_million = 0.5
 cache_write_per_million = 6.25
+max_output_tokens = 128000
+context_window_tokens = 1000000
+open_weights = false
+
+# sourced from https://openrouter.ai/api/v1/models (read 2026-12-22): released after this snapshot
+[[rules]]
+provider = "openrouter"
+model_pattern = "anthropic/claude-opus-5.6"
+input_per_million = 4.0
+output_per_million = 20.0
+cache_read_per_million = 0.2
+cache_write_per_million = 5.0
 max_output_tokens = 128000
 context_window_tokens = 1000000
 open_weights = false

@@ -68,6 +68,16 @@ path, which completes the seat's one empty `permits.fs` entry (`""`, flow or blo
 place, beside the entries the seat stated, in the direction the capability inference derives,
 each path the answer of one of the record's questions — never a path that escapes the
 workspace, never a glob, never a side with no empty entry or two.
+A recorded question that asks where the workflow keeps what it remembers (a constant it both
+reads and writes) offers the file in its own state folder, `./.nika/state/<name>/`, when the
+workflow is closed once the file lies there (`doors::state_path`, since 2026-12-22). An answer the
+check refuses for its place while that path passes is a finding on the question's key that names
+it, and the question stays: no candidate, so no judge is called.
+The strict HOT contract refuses a stated delete of files of this machine
+(`nika_compile_fidelity::fidelity::local_deletes`, since 2026-12-22): the assembler could only
+post it to an endpoint, so the request goes to an author, or the outcome says that it needs one.
+So does a write of one file per item in a folder (`fidelity::files_per_item`), which it could
+only write as one file.
 A replayed HOT record receives the reader's unnamed-destination floor again (idempotent), so a
 record written before that law asks the path of the write it lacked (« … dans un fichier »).
 The assembler's `const.output_path` question stays open when the answer names no file:
@@ -118,6 +128,35 @@ business day »), a date in another format, a date the calendar lacks or a word
 left over yields null `cron`.
 This does not claim unrestricted natural-language cadence understanding or add
 another cron parser. `nika-cadence` alone validates/executes the bound expression.
+
+A removal or a send no person approves is asked about, whatever the words of the request
+(`approval`, since 2026-12-22): one closed choice for all the removals of a workflow,
+`effect.delete.approval`, and one for all its sends, `effect.send.approval`. An approval the reader
+finds in the request is not asked again: the gate is owed (Laws 3 and 3b). Both choices cover what the
+assembler writes and what an author's file does
+(`nika_compile_fidelity::fidelity::{ungated_removals, ungated_sends}`, which say what they do not
+name). The question says what and where (`approval::place`: the path, the pattern of the listed
+folder, the address, the recipient, the command or the tool, else what the permits let the task
+reach), each place once and beyond three only counted, and spells both answers as a terminal takes them; an
+answer given with the request leaves nothing to ask. The assembler asks about its sends once
+nothing else is open. `automatic` keeps the act as it is. `human_first` holds it on a blocking gate:
+the assembler writes its own, and in an author's file the compiler writes a `nika:prompt` named
+`approve_<task>` before the task (`approval::gate`), since an answer round asks no author. That gate
+shows what the task acts on, never a secret nor what only an item of a loop knows, and waits for
+what the task waits for; the document is then re-emitted whole under the literal-projection proof
+(its presentation may normalize), and a task no gate can hold keeps the question. A file that asks a
+person and does not hold the act on the answer (`fidelity::unheeded`) gets no question: its author
+repairs it. The answer settles the act and nothing else: an author's file still waits for the
+judgment of the whole request before it is READY.
+
+`starting_words(&CompileOutcome)` gives the recorded words when they say only what starts a run
+(since 2026-12-22, #2419): a cadence the reader takes whole when it reads the phrase alone, or an
+event that is an arrival in words alone, in English and in French. A period the work covers
+(« for each month »), a distribution over a set, a path, a number, a condition, an exclusion or a
+word that says which ones (« when an unpaid invoice arrives ») is also work, so such a phrase
+gives none, and neither does one that says for how long (« every day for the next 30 days »). It
+reads the record and grants nothing: the judge of the bytes uses it to know which words no bytes
+owe.
 
 A period five cron fields cannot hold is no coarse label either (R4 A5 · C1):
 an alternating or counted day-or-longer period (« every other Monday », « every
@@ -877,10 +916,11 @@ normalized request of the money recursion.
 ## Answered endpoints and closed semantic replay
 
 An answered endpoint contributes its host only when a fetch URL or notify target reads the
-whole answered constant. When the HTTP permit list is absent, the core creates that list
-and re-emits the document only after checking its literal projection. A substring, another
-argument or an unused answer creates no such authority. This compile-time boundary does
-not authorize a Run.
+whole answered constant, or (since 2026-12-22) when a fetch URL starts with it and nothing
+after it can move the host. When the HTTP permit list is absent, the core creates that list
+and re-emits the document only after checking its literal projection. One `applied` finding on
+`permits.net.http` names the host added. A substring elsewhere, another argument or an unused
+answer creates no such authority. This compile-time boundary does not authorize a Run.
 
 A plan carrying `semantic_record` stays in that closed format: the observation decorator
 adds no `observed_world`, `reasked` or `verified_transform` keys. Replay receives the current

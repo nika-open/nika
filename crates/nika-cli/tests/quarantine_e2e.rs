@@ -40,6 +40,11 @@ use std::process::{Command, Output};
 
 #[path = "support/hostless.rs"]
 mod hostless;
+#[path = "quarantine_e2e/later_legs.rs"]
+mod later_legs;
+#[cfg(unix)]
+#[path = "quarantine_e2e/made_again.rs"]
+mod made_again;
 
 /// A `nika` under a scratch operator's home of this test process, the keychain left alone: no
 /// run of this suite reads or writes the operator's own guard folders. A test that needs a home
@@ -1142,7 +1147,8 @@ fn a_file_changed_after_the_crash_stays_in_place() {
     let stderr = String::from_utf8_lossy(&next.stderr);
     assert!(
         stderr.contains(&format!(
-            "a crashed run ({}) left report.md in place: you changed it since",
+            "a crashed run ({}) wrote report.md, which was not moved aside: it differs from what \
+             the last run wrote",
             stamp(&crashed)
         )),
         "{stderr}"
@@ -1412,4 +1418,1001 @@ fn a_run_with_no_home_known_keeps_no_hold() {
         std::fs::read_to_string(dir.path().join("out/a.txt")).expect("written"),
         "a"
     );
+}
+
+/// `wf` run again from `trace`, each of `vars` given as `--var`.
+fn resume(dir: &Path, wf: &str, trace: &Path, vars: &[&str], envs: &[(String, String)]) -> Output {
+    let mut command = bin();
+    command.args(["run", wf, "--json", "--color", "never"]);
+    for var in vars {
+        command.args(["--var", var]);
+    }
+    command
+        .arg("--resume")
+        .arg(trace)
+        .current_dir(dir)
+        .envs(envs.iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("binary runs")
+}
+
+/// The one journal of the project that is not among `known`.
+fn new_journal(dir: &Path, known: &[&Path]) -> PathBuf {
+    journals(dir)
+        .into_iter()
+        .find(|path| !known.contains(&path.as_path()))
+        .expect("the resumed run keeps its own journal")
+}
+
+/// The journal `run` says it wrote: its own, whatever its child workflows left
+/// beside it.
+fn journal_said(dir: &Path, run: &std::process::Output) -> PathBuf {
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let said = (stderr.lines())
+        .find_map(|line| line.strip_prefix("nika run: trace: "))
+        .and_then(|line| line.split(" · ").next());
+    dir.join(said.expect("the run names its journal"))
+}
+
+/// The resumed leg stops before the writer of the file its resume put back.
+const STOPPED_BEFORE_WF: &str = r#"
+nika: stopped-before
+inputs:
+  n: { type: integer, default: 3 }
+permits:
+  tools: ["nika:jq", "nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  src:
+    invoke: { tool: "nika:jq", args: { expression: 'if . > 5 then error("too many") else "clean rows: \(.)" end', input: "${{ inputs.n }}" } }
+  w:
+    with: { s: "${{ tasks.src.output }}" }
+    invoke: { tool: "nika:write", args: { path: "out/clean.txt", content: "${{ with.s }}", create_dirs: true } }
+  chk:
+    after: { w: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused" } }
+"#;
+
+/// The writer runs in the resumed leg and is refused: the file stands there.
+const REFUSED_WRITER_WF: &str = r#"
+nika: refused-writer
+inputs:
+  n: { type: integer, default: 3 }
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  w:
+    invoke: { tool: "nika:write", args: { path: "out/clean.txt", content: "clean rows: ${{ inputs.n }}", create_dirs: true, overwrite: false } }
+  chk:
+    after: { w: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused" } }
+"#;
+
+/// The writer's `when:` closes in the resumed leg.
+const CLOSED_WRITER_WF: &str = r#"
+nika: closed-writer
+inputs:
+  deliver: { type: bool, default: true }
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  w:
+    when: "${{ inputs.deliver == true }}"
+    invoke: { tool: "nika:write", args: { path: "out/clean.txt", content: "clean rows: 3", create_dirs: true } }
+  chk:
+    after: { w: terminal }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused" } }
+"#;
+
+/// The writer is closed in the resumed leg, and another task writes its path.
+const OTHER_WRITER_WF: &str = r#"
+nika: other-writer
+inputs:
+  first: { type: bool, default: true }
+  second: { type: bool, default: false }
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/clean.txt"] }
+tasks:
+  w1:
+    when: "${{ inputs.first == true }}"
+    invoke: { tool: "nika:write", args: { path: "out/clean.txt", content: "from the first", create_dirs: true } }
+  w2:
+    after: { w1: terminal }
+    when: "${{ inputs.second == true }}"
+    invoke: { tool: "nika:write", args: { path: "out/clean.txt", content: "from the second", create_dirs: true } }
+  chk:
+    after: { w2: terminal }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused" } }
+"#;
+
+/// #2505 · A file the resume put back is the resumed leg's to attend when that
+/// leg fails, whatever became of the task that wrote it: it never ran, it was
+/// refused, its `when:` closed, or another task wrote the path. The file moves
+/// to the resumed leg's own quarantine and its journal says so.
+#[test]
+fn a_put_back_file_is_attended_whatever_became_of_its_writer() {
+    for (wf, vars, bytes) in [
+        (STOPPED_BEFORE_WF, &["n=9"][..], "clean rows: 3"),
+        (REFUSED_WRITER_WF, &["n=4"], "clean rows: 3"),
+        (CLOSED_WRITER_WF, &["deliver=false"], "clean rows: 3"),
+        (
+            OTHER_WRITER_WF,
+            &["first=false", "second=true"],
+            "from the second",
+        ),
+    ] {
+        let name = wf.lines().nth(1).expect("the workflow's name");
+        let dir = tempfile::tempdir().expect("tmpdir");
+        std::fs::write(dir.path().join("w.nika"), wf).expect("workflow");
+        let envs = signing_key(dir.path());
+        let first = nika_run(dir.path(), "w.nika", &envs);
+        assert_eq!(first.status.code(), Some(1), "{name} · the first leg fails");
+        let trace = journal(dir.path());
+        assert!(
+            !dir.path().join("out/clean.txt").exists(),
+            "{name} · its file moved"
+        );
+
+        let resumed = resume(dir.path(), "w.nika", &trace, vars, &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(1), "{name} · {stderr}");
+        assert!(
+            stderr.contains("put back out/clean.txt"),
+            "{name} · {stderr}"
+        );
+        assert!(
+            !dir.path().join("out/clean.txt").exists(),
+            "{name} · a failed leg leaves the put-back file in place: {stderr}"
+        );
+        let latest = new_journal(dir.path(), &[&trace]);
+        let qdir = format!(".nika/quarantine/{}", stamp(&latest));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(&qdir).join("clean.txt"))
+                .expect("it is in the resumed leg's quarantine"),
+            bytes,
+            "{name}"
+        );
+        assert_eq!(field(&recorded_frame(&latest), "moved"), 1, "{name}");
+        assert_eq!(
+            sealed_covers(&latest)["quarantine"]["outputs"],
+            serde_json::json!([{
+                "path": "out/clean.txt", "quarantined_to": format!("{qdir}/clean.txt"),
+                "written_sha256": nika_event::source_id::sha256_hex(bytes.as_bytes()),
+            }]),
+            "{name}"
+        );
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains("out/clean.txt") && line.contains(&qdir)),
+            "{name} · the end of the leg names the file and where it is: {stderr}"
+        );
+    }
+}
+
+/// A child workflow that writes one file.
+const CHILD_WF: &str = r#"
+nika: child
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["out/**"] }
+tasks:
+  save:
+    invoke: { tool: "nika:write", args: { path: "out/child.txt", content: "written by the child", create_dirs: true } }
+outputs:
+  path: ${{ tasks.save.output }}
+"#;
+
+/// A parent that calls [`CHILD_WF`], writes a file of its own, then refuses.
+const PARENT_WF: &str = r#"
+nika: parent
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  call:
+    invoke: { workflow: "./child.nika" }
+  mine:
+    invoke: { tool: "nika:write", args: { path: "out/parent.txt", content: "written by the parent", create_dirs: true } }
+  refuse:
+    after: { call: success, mine: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused on purpose" } }
+"#;
+
+/// #2501 · A file a child workflow wrote stays in place when the run fails, and
+/// the run says so: the end line names it among what is kept, never "nothing",
+/// and so do the journal and the seal. A resumed leg serves the call from the
+/// journal: it says that what the child wrote before stays.
+#[test]
+fn a_failed_run_names_the_files_its_child_workflows_left_in_place() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("child.nika"), CHILD_WF).expect("child");
+    std::fs::write(dir.path().join("w.nika"), PARENT_WF).expect("workflow");
+    let envs = signing_key(dir.path());
+
+    let run = nika_run(dir.path(), "w.nika", &envs);
+
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{stderr}");
+    let trace = journal_said(dir.path(), &run);
+    let qdir = format!(".nika/quarantine/{}", stamp(&trace));
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("kept:"))
+            .collect::<Vec<_>>(),
+        [format!(
+            "nika run: failed as designed: refused on purpose · kept: out/child.txt (written by \
+             a child workflow) · quarantined: out/parent.txt in {qdir}"
+        )],
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/child.txt")).expect("it stays in place"),
+        "written by the child"
+    );
+    let recorded = recorded_frame(&trace);
+    assert_eq!(field(&recorded, "moved"), 1);
+    assert_eq!(field(&recorded, "kept"), 1);
+    assert_eq!(field(&recorded, "child_files"), r#"["out/child.txt"]"#);
+    assert_eq!(
+        sealed_covers(&trace)["quarantine"]["kept"],
+        serde_json::json!([
+            { "path": "out/child.txt", "action": "kept_in_place", "reason": "child_workflow" }
+        ])
+    );
+
+    let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(resumed.status.code(), Some(1), "{stderr}");
+    let latest = journal_said(dir.path(), &resumed);
+    assert_eq!(tasks_of(&latest, "task_cache_hit"), ["call", "mine"]);
+    let qdir = format!(".nika/quarantine/{}", stamp(&latest));
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("kept:"))
+            .collect::<Vec<_>>(),
+        [format!(
+            "nika run: failed as designed: refused on purpose · kept: anything the child \
+             workflow of `call` wrote in an earlier leg · quarantined: out/parent.txt in {qdir}"
+        )],
+        "{stderr}"
+    );
+}
+
+/// #2501 · The child itself fails after its write: the parent had nothing to
+/// attend, and still names the child's file.
+#[test]
+fn a_run_its_child_failed_names_the_childs_file() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(
+        dir.path().join("child.nika"),
+        r#"
+nika: child
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  save:
+    invoke: { tool: "nika:write", args: { path: "out/child.txt", content: "written by the child", create_dirs: true } }
+  refuse:
+    after: { save: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "refused below" } }
+"#,
+    )
+    .expect("child");
+    std::fs::write(
+        dir.path().join("w.nika"),
+        r#"
+nika: parent
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  call:
+    invoke: { workflow: "./child.nika" }
+"#,
+    )
+    .expect("workflow");
+    let envs = signing_key(dir.path());
+
+    let run = nika_run(dir.path(), "w.nika", &envs);
+
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.lines().any(|line| line
+            == "nika run: failed · kept: out/child.txt (written by a child workflow) · \
+                quarantined: nothing"),
+        "{stderr}"
+    );
+    let trace = journal_said(dir.path(), &run);
+    let recorded = recorded_frame(&trace);
+    assert_eq!(field(&recorded, "moved"), 0);
+    assert_eq!(field(&recorded, "child_files"), r#"["out/child.txt"]"#);
+    assert_eq!(
+        artifact_list(dir.path()),
+        ["child.nika", "out/child.txt", "w.nika"],
+        "nothing moved, nothing staged is left"
+    );
+}
+
+/// A run that reads a file, waits for a `go` file, then changes the file it
+/// read: `save` is the task that changes it.
+fn stale_read_wf(save: &str) -> String {
+    format!(
+        r#"
+nika: stale-read
+permits:
+  tools: ["nika:read", "nika:write", "nika:edit", "nika:remove_file"]
+  fs: {{ read: ["target/file.txt", "go"], write: ["target/file.txt"] }}
+  exec: ["test"]
+tasks:
+  now:
+    invoke: {{ tool: "nika:read", args: {{ path: "./target/file.txt" }} }}
+  gate:
+    after: {{ now: success }}
+    exec: {{ command: ["test", "-f", "go"] }}
+  save:
+    after: {{ gate: success }}
+    invoke: {save}
+outputs:
+  read: ${{{{ tasks.now.output }}}}
+"#
+    )
+}
+
+/// A first leg of [`stale_read_wf`] stopped at its gate, which now opens: its
+/// project, its journal and the signing key of its runs.
+fn stale_read_leg(save: &str) -> (tempfile::TempDir, PathBuf, [(String, String); 3]) {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), stale_read_wf(save)).expect("workflow");
+    std::fs::create_dir(dir.path().join("target")).expect("target");
+    std::fs::write(dir.path().join("target/file.txt"), "text as read").expect("the file");
+    let envs = signing_key(dir.path());
+    let first = nika_run(dir.path(), "w.nika", &envs);
+    assert_eq!(first.status.code(), Some(1), "the gate stops the first leg");
+    let trace = journal(dir.path());
+    std::fs::write(dir.path().join("go"), "").expect("the gate opens");
+    (dir, trace, envs)
+}
+
+/// The write and the edit that change the file [`stale_read_wf`] read.
+const SAVES: [(&str, &str); 2] = [
+    (
+        r#"{ tool: "nika:write", args: { path: "target/file.txt", content: "new text" } }"#,
+        "new text",
+    ),
+    (
+        r#"{ tool: "nika:edit", args: { path: "target/file.txt", find: "text", replace: "words" } }"#,
+        "words of a person",
+    ),
+];
+
+/// A resumed run serves its read from the journal, so a file changed between
+/// the legs holds bytes no task of the run saw. Before the run writes there,
+/// they are copied aside; the run goes on, and its end and its journal say
+/// where the copy is.
+#[test]
+fn a_resumed_write_keeps_the_bytes_its_served_read_never_saw() {
+    for (save, after) in SAVES {
+        let (dir, trace, envs) = stale_read_leg(save);
+        std::fs::write(dir.path().join("target/file.txt"), "text of a person").expect("theirs");
+
+        let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(0), "{save} · {stderr}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("target/file.txt")).expect("written"),
+            after
+        );
+        let latest = new_journal(dir.path(), &[&trace]);
+        assert_eq!(tasks_of(&latest, "task_cache_hit"), ["now"]);
+        let kept = format!(".nika/quarantine/{}/originals/file.txt", stamp(&latest));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(&kept)).expect("the bytes have a copy"),
+            "text of a person",
+            "{save}"
+        );
+        assert!(
+            (stderr.lines()).any(|line| line == kept_line("target/file.txt", &kept)),
+            "{save} · {stderr}"
+        );
+        let recorded = recorded_frame(&latest);
+        assert_eq!(field(&recorded, "moved"), 0);
+        assert_eq!(field(&recorded, "kept"), 1);
+        assert_eq!(
+            field(&recorded, "changed_since_read"),
+            r#"["target/file.txt"]"#
+        );
+        assert_eq!(
+            sealed_covers(&latest)["quarantine"]["kept"],
+            serde_json::json!([{
+                "path": "target/file.txt",
+                "action": "kept_in_place",
+                "original": kept,
+                "reason": "changed_since_read",
+            }])
+        );
+        assert!(
+            !artifact_list(dir.path())
+                .iter()
+                .any(|path| path.starts_with(".nika/originals/")),
+            "nothing staged is left"
+        );
+    }
+}
+
+/// The file still holds what the served read answered: the resumed run writes
+/// it as any run does, and there is nothing to keep or to say.
+#[test]
+fn a_resumed_write_over_the_bytes_it_read_keeps_nothing() {
+    let (dir, trace, envs) = stale_read_leg(SAVES[0].0);
+
+    let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(resumed.status.code(), Some(0), "{stderr}");
+    let latest = new_journal(dir.path(), &[&trace]);
+    assert_eq!(tasks_of(&latest, "task_cache_hit"), ["now"]);
+    assert!(
+        !kinds_of(&latest).iter().any(|k| k == "quarantine_recorded"),
+        "{:?}",
+        kinds_of(&latest)
+    );
+    assert!(!stderr.contains("target/file.txt"), "{stderr}");
+    assert_eq!(
+        artifact_list(dir.path()),
+        ["go", "target/file.txt", "w.nika"]
+    );
+}
+
+/// Two files read, then written, one item at a time, with a gate between.
+const FANNED_WF: &str = r#"
+nika: stale-fan
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["a.txt", "b.txt", "go"], write: ["a.txt", "b.txt"] }
+  exec: ["test"]
+tasks:
+  now:
+    for_each: { items: ["a.txt", "b.txt"] }
+    invoke: { tool: "nika:read", args: { path: "${{ item }}" } }
+  gate:
+    after: { now: success }
+    exec: { command: ["test", "-f", "go"] }
+  save:
+    after: { gate: success }
+    for_each: { items: ["a.txt", "b.txt"] }
+    invoke: { tool: "nika:write", args: { path: "${{ item }}", content: "new text" } }
+outputs:
+  read: ${{ tasks.now.output }}
+"#;
+
+/// Each item of a served fan-out answered for its own file: only the one that
+/// changed since has bytes to keep.
+#[test]
+fn a_served_fan_out_answers_for_each_of_its_files() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), FANNED_WF).expect("workflow");
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(dir.path().join(name), "text as read").expect("the file");
+    }
+    let envs = signing_key(dir.path());
+    let first = nika_run(dir.path(), "w.nika", &envs);
+    assert_eq!(first.status.code(), Some(1), "the gate stops the first leg");
+    let trace = journal(dir.path());
+    std::fs::write(dir.path().join("go"), "").expect("the gate opens");
+    std::fs::write(dir.path().join("b.txt"), "text of a person").expect("theirs");
+
+    let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert_eq!(resumed.status.code(), Some(0), "{stderr}");
+    let latest = new_journal(dir.path(), &[&trace]);
+    assert_eq!(
+        field(&recorded_frame(&latest), "changed_since_read"),
+        r#"["b.txt"]"#
+    );
+    let kept = format!(".nika/quarantine/{}/originals/b.txt", stamp(&latest));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(kept)).expect("the bytes have a copy"),
+        "text of a person"
+    );
+}
+
+/// What the end of a resumed leg says of bytes the run did not know.
+fn kept_line(path: &str, kept: &str) -> String {
+    format!(
+        "nika run: `{path}` held something this run did not recognise: a copy of it is kept at \
+         {kept}"
+    )
+}
+
+/// `wf` stopped at its gate, which then opens; `seed` is written beforehand.
+fn gated_leg(wf: &str, seed: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Envs) {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(dir.path().join("w.nika"), wf).expect("workflow");
+    for (path, text) in seed {
+        let at = dir.path().join(path);
+        std::fs::create_dir_all(at.parent().expect("a folder")).expect("folder");
+        std::fs::write(at, text).expect("the file");
+    }
+    let envs = signing_key(dir.path());
+    let first = nika_run(dir.path(), "w.nika", &envs);
+    assert_eq!(first.status.code(), Some(1), "the gate stops the first leg");
+    let trace = journal(dir.path());
+    std::fs::write(dir.path().join("go"), "").expect("the gate opens");
+    (dir, trace, envs)
+}
+
+/// The environment of [`signing_key`].
+type Envs = [(String, String); 3];
+
+/// The resumed leg at `latest` kept `text`, which stood at `path`, and its end
+/// and its journal say so.
+fn assert_kept(dir: &Path, run: &Output, latest: &Path, (path, text): (&str, &str)) {
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let name = Path::new(path).file_name().expect("a name");
+    let kept = format!(
+        ".nika/quarantine/{}/originals/{}",
+        stamp(latest),
+        name.to_string_lossy()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&kept)).ok().as_deref(),
+        Some(text),
+        "{path} · {stderr}"
+    );
+    let line = kept_line(path, &kept);
+    assert_eq!(
+        stderr.lines().filter(|said| *said == line).count(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(
+        field(&recorded_frame(latest), "changed_since_read"),
+        serde_json::json!([path]).to_string()
+    );
+}
+
+/// Make the copies impossible: a file stands where their folder goes.
+fn block_copies(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.join(".nika/originals"));
+    std::fs::write(dir.join(".nika/originals"), "").expect("no folder can stand there");
+}
+
+/// A path is one file whatever its spelling: a first task that changes nothing
+/// there, then a write that names the file otherwise, and the bytes that stood
+/// there still have a copy.
+#[test]
+fn a_second_spelling_of_a_path_is_the_same_file() {
+    for spelling in ["target/file.txt", "./target/file.txt", "target//file.txt"] {
+        let wf = r#"
+nika: two-spellings
+permits:
+  tools: ["nika:read", "nika:write", "nika:edit"]
+  fs: { read: ["target/file.txt", "go"], write: ["target/file.txt"] }
+  exec: ["test"]
+tasks:
+  now:
+    invoke: { tool: "nika:read", args: { path: "target/file.txt" } }
+  gate:
+    after: { now: success }
+    exec: { command: ["test", "-f", "go"] }
+  patch:
+    after: { gate: success }
+    invoke: { tool: "nika:edit", args: { path: "target/file.txt", find: "as read", replace: "x" } }
+    on_error: { recover: "no match" }
+  save:
+    after: { patch: success }
+    invoke: { tool: "nika:write", args: { path: "SPELLED", content: "new text" } }
+"#
+        .replace("SPELLED", spelling);
+        let (dir, trace, envs) = gated_leg(&wf, &[("target/file.txt", "text as read")]);
+        std::fs::write(dir.path().join("target/file.txt"), "text of a person").expect("theirs");
+
+        let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+        assert_eq!(resumed.status.code(), Some(0), "{spelling}");
+        let latest = new_journal(dir.path(), &[&trace]);
+        assert_kept(
+            dir.path(),
+            &resumed,
+            &latest,
+            (spelling, "text of a person"),
+        );
+    }
+}
+
+/// A run that creates `out/draft.md`, then writes it again behind a gate.
+/// `READ` is a task that reads it in between, or nothing.
+const DRAFT_WF: &str = r#"
+nika: draft
+inputs:
+  n: { type: integer, default: 1 }
+permits:
+  tools: ["nika:read", "nika:write"]
+  fs: { read: ["out/draft.md", "go"], write: ["out/draft.md"] }
+  exec: ["test"]
+tasks:
+  make:
+    invoke: { tool: "nika:write", args: { path: "out/draft.md", content: "draft ${{ inputs.n }}", create_dirs: true } }
+READ  gate:
+    after: { make: success }
+    exec: { command: ["test", "-f", "go"] }
+  save:
+    after: { gate: success }
+    invoke: { tool: "nika:write", args: { path: "out/draft.md", content: "final" } }
+"#;
+
+const DRAFT_READ: &str = r#"  now:
+    after: { make: success }
+    invoke: { tool: "nika:read", args: { path: "out/draft.md" } }
+"#;
+
+/// The file a failed run left in its quarantine is the person's once they
+/// correct it there: the resume puts it back, and it has a copy before any task
+/// writes over it, whether a read of it was served, none was, or the task that
+/// made it runs again.
+#[test]
+fn a_file_corrected_in_the_quarantine_is_kept_before_a_write() {
+    for (read, vars) in [(DRAFT_READ, &[][..]), ("", &[]), ("", &["n=2"])] {
+        let (dir, trace, envs) = gated_leg(&DRAFT_WF.replace("READ", read), &[]);
+        let moved = format!(".nika/quarantine/{}/draft.md", stamp(&trace));
+        std::fs::write(dir.path().join(moved), "corrected by hand").expect("theirs");
+
+        let resumed = resume(dir.path(), "w.nika", &trace, vars, &envs);
+
+        let case = format!("{} {vars:?}", read.len());
+        assert_eq!(resumed.status.code(), Some(0), "{case}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("out/draft.md")).expect("written"),
+            "final"
+        );
+        let latest = new_journal(dir.path(), &[&trace]);
+        assert_kept(
+            dir.path(),
+            &resumed,
+            &latest,
+            ("out/draft.md", "corrected by hand"),
+        );
+    }
+}
+
+/// A put-back file nobody touched is the run's own: nothing is kept apart, and
+/// nothing is said of it.
+#[test]
+fn a_put_back_file_nobody_touched_is_written_over_in_silence() {
+    for (read, vars) in [(DRAFT_READ, &[][..]), ("", &[]), ("", &["n=2"])] {
+        let (dir, trace, envs) = gated_leg(&DRAFT_WF.replace("READ", read), &[]);
+
+        let resumed = resume(dir.path(), "w.nika", &trace, vars, &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(0), "{stderr}");
+        assert!(!stderr.contains("is kept at"), "{stderr}");
+        let latest = new_journal(dir.path(), &[&trace]);
+        assert!(!kinds_of(&latest).contains(&"quarantine_recorded".to_owned()));
+    }
+}
+
+/// The corrected file goes through a leg that never writes it: it returns to the
+/// quarantine, and the leg after still knows it for the person's.
+#[test]
+fn a_corrected_file_stays_the_persons_through_a_leg_that_fails_before_it() {
+    let (dir, trace, envs) = gated_leg(&DRAFT_WF.replace("READ", ""), &[]);
+    let moved = format!(".nika/quarantine/{}/draft.md", stamp(&trace));
+    std::fs::write(dir.path().join(moved), "corrected by hand").expect("theirs");
+    std::fs::remove_file(dir.path().join("go")).expect("the gate closes again");
+    let second = resume(dir.path(), "w.nika", &trace, &[], &envs);
+    assert_eq!(second.status.code(), Some(1), "the gate stops it again");
+    let again = new_journal(dir.path(), &[&trace]);
+    std::fs::write(dir.path().join("go"), "").expect("the gate opens");
+
+    let third = resume(dir.path(), "w.nika", &again, &[], &envs);
+
+    assert_eq!(third.status.code(), Some(0));
+    let latest = new_journal(dir.path(), &[&trace, &again]);
+    assert_kept(
+        dir.path(),
+        &third,
+        &latest,
+        ("out/draft.md", "corrected by hand"),
+    );
+}
+
+/// The tasks that change a file no copy of can be made, each with whether moving
+/// the file aside lets the run go on.
+const REFUSED: [(&str, bool); 3] = [
+    (SAVES[0].0, true),
+    (SAVES[1].0, false),
+    (
+        r#"{ tool: "nika:remove_file", args: { path: "target/file.txt" } }"#,
+        false,
+    ),
+];
+
+/// What a refusal tells the person to do works when they do it: making the copy
+/// possible, for each tool, and moving the file aside where the refusal says so.
+#[test]
+fn the_way_out_a_refusal_names_lets_the_run_go_on() {
+    for (save, movable) in REFUSED {
+        let (dir, trace, envs) = stale_read_leg(save);
+        let file = dir.path().join("target/file.txt");
+        std::fs::write(&file, "text of a person").expect("theirs");
+        block_copies(dir.path());
+
+        let refused = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+        let said = String::from_utf8_lossy(&refused.stdout).into_owned();
+        assert_eq!(refused.status.code(), Some(1), "{save} · {said}");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("untouched"),
+            "text of a person"
+        );
+        let way = if movable {
+            "Fix what stopped the copy, or move `target/file.txt` somewhere else, then resume the run"
+        } else {
+            "Fix what stopped the copy, then resume the run"
+        };
+        for part in [
+            "`target/file.txt` was left as it is: it holds something this run does not recognise, \
+             which may be your own work",
+            "no copy of it could be kept in `.nika/originals`",
+            way,
+        ] {
+            assert!(said.contains(part), "{save} · {part} · {said}");
+        }
+        assert_eq!(said.contains("somewhere else"), movable, "{save}");
+
+        let second = new_journal(dir.path(), &[&trace]);
+        if movable {
+            std::fs::rename(&file, dir.path().join("aside.txt")).expect("moved aside");
+        } else {
+            std::fs::remove_file(dir.path().join(".nika/originals")).expect("the copy can land");
+        }
+        let third = resume(dir.path(), "w.nika", &second, &[], &envs);
+        let said = String::from_utf8_lossy(&third.stdout);
+        assert_eq!(third.status.code(), Some(0), "{save} · {said}");
+        if !movable {
+            let latest = new_journal(dir.path(), &[&trace, &second]);
+            assert_kept(
+                dir.path(),
+                &third,
+                &latest,
+                ("target/file.txt", "text of a person"),
+            );
+        }
+    }
+}
+
+/// A put-back file returns to the quarantine of the leg that was refused, so its
+/// refusal does not say to move it aside: the copy made possible is the way out,
+/// and the correction is kept.
+#[test]
+fn the_way_out_of_a_put_back_file_is_the_copy() {
+    let (dir, trace, envs) = gated_leg(&DRAFT_WF.replace("READ", ""), &[]);
+    let moved = format!(".nika/quarantine/{}/draft.md", stamp(&trace));
+    std::fs::write(dir.path().join(moved), "corrected by hand").expect("theirs");
+    block_copies(dir.path());
+
+    let refused = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+    let said = String::from_utf8_lossy(&refused.stdout);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("). Fix what stopped the copy, then resume the run"),
+        "{said}"
+    );
+    let second = new_journal(dir.path(), &[&trace]);
+    std::fs::remove_file(dir.path().join(".nika/originals")).expect("the copy can land");
+    let third = resume(dir.path(), "w.nika", &second, &[], &envs);
+    assert_eq!(third.status.code(), Some(0));
+    let latest = new_journal(dir.path(), &[&trace, &second]);
+    assert_kept(
+        dir.path(),
+        &third,
+        &latest,
+        ("out/draft.md", "corrected by hand"),
+    );
+}
+
+/// The earlier leg read the file, then edited it itself: the resumed leg knows
+/// those bytes. It keeps no copy, says nothing of the file, and is not refused
+/// where no copy could be made.
+#[test]
+fn the_runs_own_edit_is_nobody_elses_change() {
+    let wf = r#"
+nika: own-edit
+permits:
+  tools: ["nika:read", "nika:write", "nika:edit"]
+  fs: { read: ["note.txt", "go"], write: ["note.txt"] }
+  exec: ["test"]
+tasks:
+  now:
+    invoke: { tool: "nika:read", args: { path: "note.txt" } }
+  one:
+    after: { now: success }
+    invoke: { tool: "nika:edit", args: { path: "note.txt", find: "a one", replace: "the one", count: 1 } }
+  two:
+    after: { one: success }
+    invoke: { tool: "nika:edit", args: { path: "./note.txt", find: "a two", replace: "the two" } }
+  gate:
+    after: { two: success }
+    exec: { command: ["test", "-f", "go"] }
+  save:
+    after: { gate: success }
+    invoke: { tool: "nika:write", args: { path: "note.txt", content: "final" } }
+"#;
+    for blocked in [false, true] {
+        let (dir, trace, envs) = gated_leg(wf, &[("note.txt", "a one, a two, a one")]);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("note.txt")).expect("edited"),
+            "the one, the two, a one"
+        );
+        if blocked {
+            block_copies(dir.path());
+        }
+
+        let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(0), "{blocked} · {stderr}");
+        assert!(!stderr.contains("note.txt"), "{blocked} · {stderr}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("note.txt")).expect("written"),
+            "final"
+        );
+    }
+}
+
+/// An inbox emptied by the resumed leg: the file it removes has a copy when it
+/// changed since its served read, and goes in silence when it did not.
+#[test]
+fn a_removed_file_that_changed_since_its_read_is_kept() {
+    let wf = r#"
+nika: inbox
+permits:
+  tools: ["nika:read", "nika:write", "nika:remove_file"]
+  fs: { read: ["inbox/a.txt", "go"], write: ["inbox/a.txt", "done/a.txt"] }
+  exec: ["test"]
+tasks:
+  now:
+    invoke: { tool: "nika:read", args: { path: "inbox/a.txt" } }
+  gate:
+    after: { now: success }
+    exec: { command: ["test", "-f", "go"] }
+  save:
+    after: { gate: success }
+    with: { t: "${{ tasks.now.output }}" }
+    invoke: { tool: "nika:write", args: { path: "done/a.txt", content: "${{ with.t }}", create_dirs: true } }
+  drop:
+    after: { save: success }
+    invoke: { tool: "nika:remove_file", args: { path: "./inbox/a.txt" } }
+"#;
+    for text in ["text of a person", "as read"] {
+        let (dir, trace, envs) = gated_leg(wf, &[("inbox/a.txt", "as read")]);
+        std::fs::write(dir.path().join("inbox/a.txt"), text).expect("the inbox");
+
+        let resumed = resume(dir.path(), "w.nika", &trace, &[], &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(0), "{stderr}");
+        assert!(!dir.path().join("inbox/a.txt").exists(), "{stderr}");
+        let latest = new_journal(dir.path(), &[&trace]);
+        if text == "as read" {
+            assert!(!stderr.contains("inbox/a.txt"), "{stderr}");
+        } else {
+            assert_kept(dir.path(), &resumed, &latest, ("./inbox/a.txt", text));
+        }
+    }
+}
+
+/// Many files written by child workflows: the end line names five and says where
+/// the rest are, and the journal names them all.
+#[test]
+fn the_end_line_names_five_of_the_childrens_files() {
+    let dir = tempfile::tempdir().expect("tmpdir");
+    std::fs::write(
+        dir.path().join("child.nika"),
+        r#"
+nika: child
+inputs:
+  n: { type: string }
+permits:
+  tools: ["nika:write"]
+  fs: { write: ["out/**"] }
+tasks:
+  save:
+    invoke: { tool: "nika:write", args: { path: "out/${{ inputs.n }}.md", content: "x", create_dirs: true } }
+"#,
+    )
+    .expect("child");
+    std::fs::write(
+        dir.path().join("w.nika"),
+        r#"
+nika: parent
+permits:
+  tools: ["nika:write", "nika:assert"]
+  fs: { write: ["out/**"] }
+tasks:
+  call:
+    for_each: { items: ["1", "2", "3", "4", "5", "6", "7"] }
+    invoke: { workflow: "./child.nika", args: { n: "${{ item }}" } }
+  refuse:
+    after: { call: success }
+    invoke: { tool: "nika:assert", args: { condition: false, message: "no" } }
+"#,
+    )
+    .expect("workflow");
+    let envs = signing_key(dir.path());
+
+    let run = nika_run(dir.path(), "w.nika", &envs);
+
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let trace = journal_said(dir.path(), &run);
+    let named: Vec<String> = (1..=5)
+        .map(|n| format!("out/{n}.md (written by a child workflow)"))
+        .collect();
+    let line = format!(
+        "nika run: failed as designed: no · kept: {} and 2 more: `child_files` in \
+         .nika/traces/{}.ndjson · quarantined: nothing",
+        named.join(", "),
+        stamp(&trace)
+    );
+    assert!(stderr.lines().any(|said| said == line), "{line}\n{stderr}");
+    let all: Vec<String> = (1..=7).map(|n| format!("out/{n}.md")).collect();
+    assert_eq!(
+        field(&recorded_frame(&trace), "child_files"),
+        serde_json::json!(all).to_string()
+    );
+}
+
+/// The copy holds a file's content, maybe one kept out of git: the end of the run
+/// says once that git does not ignore the copies' folder, and what to add. It
+/// says nothing where git ignores it, nor outside a repository.
+#[test]
+fn the_end_says_once_that_git_does_not_ignore_a_kept_copy() {
+    let hint = "nika run: git does not ignore .nika/quarantine/: add that line to .gitignore to \
+                keep these copies out of your commits";
+    for (repository, ignored, said) in [
+        (true, "target/\n", 1),
+        (true, "target/\n.nika/quarantine/\n", 0),
+        (false, "", 0),
+    ] {
+        let (dir, trace, envs) = stale_read_leg(SAVES[0].0);
+        let root = dir.path();
+        if repository {
+            let mut init = Command::new("git");
+            init.args(["init", "-q"]).current_dir(root);
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("GIT_") {
+                    init.env_remove(&key);
+                }
+            }
+            assert!(init.status().expect("git is on PATH").success());
+            std::fs::write(root.join(".gitignore"), ignored).expect("rules");
+        }
+        std::fs::write(root.join("target/file.txt"), "text of a person").expect("theirs");
+
+        let resumed = resume(root, "w.nika", &trace, &[], &envs);
+
+        let stderr = String::from_utf8_lossy(&resumed.stderr);
+        assert_eq!(resumed.status.code(), Some(0), "{stderr}");
+        assert!(stderr.contains("is kept at"), "{stderr}");
+        assert_eq!(
+            stderr.lines().filter(|line| *line == hint).count(),
+            said,
+            "{repository} {ignored:?} · {stderr}"
+        );
+        assert_eq!(stderr.contains("does not ignore"), said == 1, "{stderr}");
+    }
 }

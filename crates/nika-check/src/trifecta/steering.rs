@@ -39,8 +39,11 @@
 //!   said yes, so the content can cancel an approved action and never start
 //!   one. The same guard with `||`, or under a prompt that approves by
 //!   default, is steered.
-//! - A record field the engine authors (`status` · `error` · timings):
-//!   [`crate::analyzer::EdgeKind::carries_value`] is the one predicate.
+//! - A record field the engine authors (`status` · timings):
+//!   [`crate::analyzer::EdgeKind::carries_value`] is the one predicate. An
+//!   `error` is read apart: its `message` and most of its `details` can quote
+//!   the server (a redirect's address), its `code` and its kind cannot
+//!   ([`engine_wrote`]).
 //!
 //! The hint fires whether or not a gate sits upstream. The trifecta lane
 //! credits a gate that dominates the sink for content reaching an
@@ -82,7 +85,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use nika_schema::expression::NamespaceRef;
+use nika_schema::expression::{
+    Expr, NamespaceRef, expr_refs, scan_templates, task_error_paths, with_alias_paths,
+};
 use nika_schema::raw::{RawTask, RawWorkflow};
 use nika_schema::types::WhenGate;
 
@@ -131,11 +136,45 @@ pub(crate) fn hints(
 }
 
 /// One read of a guard: the `with:` key it names, the task whose content
-/// the key carries, and the ingress that content was born at.
+/// the key carries (its output, or its error), and the ingress that content
+/// was born at.
 struct Read {
     key: String,
     producer: usize,
+    error: bool,
     origin: String,
+}
+
+/// Whether the engine writes this part of an error of its own (spec 05 §error
+/// structure): its code, its category, which task and attempt it is, and what
+/// `details` says in the engine's closed words, of an answer (`challenge` is
+/// one it has a name for) or of a seat (`access`). An error or its `details`
+/// read whole is only tested for being there (`with.err != null`). Everything
+/// else can quote what the server sent.
+fn engine_wrote(path: &[String]) -> bool {
+    match path.first().map(String::as_str) {
+        None | Some("code" | "category" | "transient" | "task_id" | "attempt") => true,
+        Some("details") => matches!(
+            path.get(1).map(String::as_str),
+            None | Some("status_code" | "accepted" | "failure" | "challenge" | "access")
+        ),
+        Some(_) => false,
+    }
+}
+
+/// The expressions of a string's `${{ }}` islands.
+fn islands(text: &str) -> Vec<Expr> {
+    let islands = scan_templates(text).unwrap_or_default();
+    islands.into_iter().map(|island| island.expr).collect()
+}
+
+/// Every path these expressions read under `with.<key>`: empty for the key
+/// read whole, which each read of it is taken to do once.
+fn paths_under(exprs: &[Expr], key: &str) -> Vec<Vec<String>> {
+    let named = exprs.iter().flat_map(with_alias_paths);
+    let mut paths = vec![Vec::new()];
+    paths.extend(named.filter_map(|(alias, path)| (alias == key).then_some(path)));
+    paths
 }
 
 /// What every guard's judgment reads, derived once per check.
@@ -215,58 +254,74 @@ impl<'a> Graph<'a> {
     /// The first read of the guard, in source order, that reaches a marked
     /// producer no person stands for.
     fn steering_read(&self, task: &RawTask, src: &str) -> Option<Read> {
+        let guard = islands(src);
         refs_in_str(src).into_iter().find_map(|r| {
             let NamespaceRef::With(key) = r else {
                 return None;
             };
             let mut seen = BTreeSet::new();
-            self.producers(task, &key, &mut seen)
+            self.producers(task, (&key, &paths_under(&guard, &key)), &mut seen)
                 .into_iter()
-                .find_map(|producer| {
+                .find_map(|(producer, error)| {
                     let origin = self.outputs.get(producer)?.clone()?;
                     let gate = super::human_gate(&self.wf.tasks.get(producer)?.value.action);
                     (!gate).then(|| Read {
                         key: key.clone(),
                         producer,
+                        error,
                         origin,
                     })
                 })
         })
     }
 
-    /// The tasks whose CONTENT `with.<key>` carries: a value reference (the
-    /// output or a named binding, never a field the engine authors), every
-    /// member of a group fold, and what another key of the same task
-    /// carries.
-    fn producers(&self, task: &RawTask, key: &str, seen: &mut BTreeSet<String>) -> Vec<usize> {
+    /// The tasks whose CONTENT `with.<key>` carries, read at `paths`, and
+    /// whether it is their error's: a value reference (the output or a named
+    /// binding, never a field the engine authors), an error past the parts
+    /// the engine writes, every member of a group fold, and what another key
+    /// of the same task carries.
+    fn producers(
+        &self,
+        task: &RawTask,
+        (key, paths): (&str, &[Vec<String>]),
+        seen: &mut BTreeSet<String>,
+    ) -> Vec<(usize, bool)> {
         if !seen.insert(key.to_owned()) {
             return Vec::new();
         }
+        let read_at = |bound: &[String]| -> Vec<Vec<String>> {
+            paths.iter().map(|path| [bound, path].concat()).collect()
+        };
         let Some((_, value)) = task.with.iter().find(|(k, _)| k.value == key) else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for r in collect_json_strings(&value.value)
-            .into_iter()
-            .flat_map(refs_in_str)
-        {
+        let exprs: Vec<Expr> = (collect_json_strings(&value.value).into_iter())
+            .flat_map(islands)
+            .collect();
+        for r in exprs.iter().flat_map(expr_refs) {
             match r {
                 NamespaceRef::Tasks { id, field }
                     if role_of_field(field.as_deref()).carries_value() =>
                 {
-                    out.extend(self.ids.get(id.as_str()).copied());
+                    out.extend(self.ids.get(id.as_str()).map(|&at| (at, false)));
                 }
                 NamespaceRef::Group(name) => {
-                    out.extend(
-                        self.members
-                            .get(name.as_str())
-                            .into_iter()
-                            .flatten()
-                            .copied(),
-                    );
+                    let members = self.members.get(name.as_str()).into_iter().flatten();
+                    out.extend(members.map(|&at| (at, false)));
                 }
-                NamespaceRef::With(other) => out.extend(self.producers(task, &other, seen)),
+                NamespaceRef::With(other) => {
+                    let through: Vec<Vec<String>> = (paths_under(&exprs, &other).iter())
+                        .flat_map(|bound| read_at(bound))
+                        .collect();
+                    out.extend(self.producers(task, (&other, &through), seen));
+                }
                 _ => {}
+            }
+        }
+        for (id, bound) in exprs.iter().flat_map(task_error_paths) {
+            if read_at(&bound).iter().any(|path| !engine_wrote(path)) {
+                out.extend(self.ids.get(id.as_str()).map(|&at| (at, true)));
             }
         }
         out
@@ -292,6 +347,11 @@ impl<'a> Graph<'a> {
                 .map_or("?", |t| t.value.id.value.as_str())
         };
         let (id, key, producer) = (name(at), read.key.as_str(), name(read.producer));
+        let what = if read.error {
+            format!("text the error of `{producer}` can quote from its server")
+        } else {
+            format!("the output of `{producer}`")
+        };
         let carried = if read.origin == producer {
             String::new()
         } else {
@@ -316,8 +376,8 @@ impl<'a> Graph<'a> {
                 .to_owned(),
         };
         format!(
-            "untrusted content chooses whether `{id}` runs: its `when:` reads `with.{key}`, the \
-             output of `{producer}`{carried}, while private read, untrusted ingress and external \
+            "untrusted content chooses whether `{id}` runs: its `when:` reads `with.{key}`, \
+             {what}{carried}, while private read, untrusted ingress and external \
              egress are all permitted and {egress}. NIKA-SEC-009 judges content that reaches a \
              task's arguments, and a guard is not an argument: that law is silent on this read, \
              and whoever writes the content picks the branch. {repair}, so the content can only \
@@ -467,6 +527,105 @@ tasks:
         let help = crate::hint_help(KIND).expect("`nika explain branch-steering` has a row");
         for part in ["`when:`", "`inputs.*`", "child workflow", "is_clean"] {
             assert!(help.contains(part), "missing `{part}`: {help}");
+        }
+    }
+
+    /// An error holds what the server wrote (a redirect's address, the message that quotes it)
+    /// beside what the engine writes of its own (`code`, `details.status_code`): a guard on the
+    /// first is steered like one on the output, whichever hop names the field, and a guard on the
+    /// second, or on whether there is an error, is a read of how the task ended.
+    #[test]
+    fn a_guard_on_the_server_s_words_in_an_error_is_steered() {
+        let read = |binding: &str, guard: &str| {
+            let y = swap(WITNESS, NEWS_BINDING, &format!("      err: {binding}\n"));
+            swap(&y, GUARD, &format!("when: ${{{{ {guard} }}}}"))
+        };
+        for (binding, guard) in [
+            (
+                "${{ tasks.news.error }}",
+                "with.err.message.contains('urgent')",
+            ),
+            (
+                "${{ tasks.news.error }}",
+                "with.err.details.redirects.hops[0].location == '/urgent'",
+            ),
+            (
+                "${{ tasks.news.error.message }}",
+                "with.err.contains('urgent')",
+            ),
+            (
+                "${{ tasks.news.error.details.redirects }}",
+                "with.err.hops[0].location == '/urgent'",
+            ),
+            (
+                "${{ tasks.news.error.message.contains('urgent') }}",
+                "with.err == true",
+            ),
+            (
+                "${{ tasks.news.error }}\n      told: ${{ with.err }}",
+                "with.told.message.contains('urgent')",
+            ),
+        ] {
+            let r = report(&read(binding, guard));
+            let hints = steered(&r);
+            assert_eq!(hints.len(), 1, "{binding} · {guard}: {:?}", r.hints);
+            assert!(
+                hints[0]
+                    .advice
+                    .contains("text the error of `news` can quote"),
+                "{}",
+                hints[0].advice
+            );
+        }
+        for (binding, guard) in [
+            (
+                "${{ tasks.news.error }}",
+                "with.err.code == 'NIKA-BUILTIN-FETCH-001'",
+            ),
+            (
+                "${{ tasks.news.error }}",
+                "with.err.details.status_code == 404",
+            ),
+            (
+                "${{ tasks.news.error.details }}",
+                "with.err.status_code == 404",
+            ),
+            ("${{ tasks.news.error }}", "with.err != null"),
+            ("${{ tasks.news.error.transient }}", "with.err == true"),
+            (
+                "${{ tasks.news.error }}",
+                "with.err.details.challenge.value == 'captcha'",
+            ),
+        ] {
+            let r = report(&read(binding, guard));
+            assert!(steered(&r).is_empty(), "{binding} · {guard}: {:?}", r.hints);
+        }
+    }
+
+    /// A model that read the page fails with the seat's class in `details.access`, which the engine
+    /// writes in closed words and the documentation tells authors to act on, beside a message and a
+    /// `partial_output` that can quote the page.
+    #[test]
+    fn a_guard_on_the_class_of_a_seat_s_failure_is_not_steered() {
+        let read = |guard: &str| {
+            let judge = concat!(
+                "  judge:\n",
+                "    with: { page: \"${{ tasks.news.output }}\" }\n",
+                "    infer: { prompt: \"Sum up: ${{ with.page }}\" }\n",
+                "  post:\n",
+            );
+            let y = swap(WITNESS, "  post:\n", judge);
+            let y = swap(&y, NEWS_BINDING, "      err: ${{ tasks.judge.error }}\n");
+            let y = swap(&y, GUARD, &format!("when: ${{{{ {guard} }}}}"));
+            steered(&report(&y)).len()
+        };
+        for (guard, hints) in [
+            ("with.err.message.contains('urgent')", 1),
+            ("with.err.details.partial_output.contains('urgent')", 1),
+            ("with.err.details.access.class == 'turn_failed'", 0),
+            ("with.err.details.access.limit == 'quota'", 0),
+        ] {
+            assert_eq!(read(guard), hints, "{guard}");
         }
     }
 

@@ -40,7 +40,7 @@ use crate::fidelity::Diagnostic;
 use crate::sketch::{Sketch, revision};
 use crate::types::{EditChange, Input};
 use crate::{CompileError, lexicon};
-use nika_compile_seats::foundry::{ComponentCatalog, document};
+use nika_compile_seats::foundry::{ComponentCatalog, brief, document};
 use nika_kernel::ai::provider::{Message, ProviderInferDyn, Role};
 use serde_json::{Value, json};
 
@@ -948,7 +948,10 @@ fn source_opened<'a>(
     );
     opening["base_source"] = json!(base);
     opening["base_document"] = document::nodes(base).unwrap_or_default();
-    opening["components"] = document::components(catalog);
+    opening["components"] = brief::offered(
+        document::components(catalog),
+        request.authoring_knowledge.as_ref(),
+    );
     opening["composed"] = json!(
         (document::carried(request.plan.as_ref()).iter())
             .map(|receipt| json!({"component": receipt["component"]["id"],

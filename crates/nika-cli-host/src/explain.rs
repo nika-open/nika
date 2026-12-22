@@ -227,6 +227,15 @@ fn closer_line(code: &str) -> &'static str {
              `permits.fs.read` already opens the host's account file to the \
              child — a green PERMITS is not its promise."
         }
+        // Spec 14 law 2: an argument that holds a template has a value only at run.
+        "NIKA-COMP-004" => {
+            "`nika check` judges the arguments written in the file, their \
+             names and the child's `outputs:` against `returns:`; an \
+             argument that is computed (a `${{ }}` template) is judged at \
+             RUN, once its value is known and before the child starts. The \
+             output of a skipped task is `null`: a required input with no \
+             default takes it only as `{ union: [string, \"null\"] }`."
+        }
         // #1582: check refuses a literal floor target; the hop a redirect
         // makes, and a name that RESOLVES into the floor, exist only at run.
         "NIKA-SEC-005" => {
@@ -398,14 +407,27 @@ fn run_verdict_closer(code: &str) -> Option<&'static str> {
              non-array before a run; every other type error at evaluation is the RUN's \
              verdict."
         }
+        // isolation.rs `UNHELD_WITHIN`: nothing can cancel a binding, so the engine ends it.
+        "NIKA-VAR-004" => {
+            "a RUN verdict: a clean `nika check` does not rule it out. A run gives one \
+             `extract:` binding 5 minutes; a program that needs longer goes into a `nika:jq` \
+             task, which its own `timeout:` bounds, or an `exec:` task, or reads less: filter \
+             the value first."
+        }
+        // refused_calls.rs: check runs the evaluator's own bundle laws on a bundle it can read.
+        "NIKA-DECIDE-001" => {
+            "`nika check` names this under `run ready ✖`, not as a finding, for a bundle \
+             written in the file (inline, or one `const:`) whose task always runs; a bundle \
+             read from a path or built at run, and one behind a `when:`, a `for_each` or an \
+             `on_error:`, is the RUN's verdict."
+        }
         // The classes only a run raises: a budget, a timeout, a cancellation,
         // a spawn, a tool call, a decision, a value at evaluation.
         "NIKA-INFER-005" | "NIKA-EXEC-002" | "NIKA-AGENT-001" | "NIKA-AGENT-002"
         | "NIKA-AGENT-005" | "NIKA-AGENT-006" | "NIKA-AGENT-007" | "NIKA-SEC-002"
         | "NIKA-SEC-003" | "NIKA-SEC-010" | "NIKA-SEC-011" | "NIKA-TIMEOUT-001"
-        | "NIKA-CANCEL-001" | "NIKA-MCP-001" | "NIKA-MCP-002" | "NIKA-DECIDE-001"
-        | "NIKA-DECIDE-002" | "NIKA-TYPE-101" | "NIKA-VAR-002" | "NIKA-VAR-004"
-        | "NIKA-VAR-009" => {
+        | "NIKA-CANCEL-001" | "NIKA-MCP-001" | "NIKA-MCP-002" | "NIKA-DECIDE-002"
+        | "NIKA-TYPE-101" | "NIKA-VAR-002" | "NIKA-VAR-009" => {
             "a RUN verdict: this engine raises it while the workflow runs, and a clean \
              `nika check` does not rule it out."
         }
@@ -1019,6 +1041,20 @@ mod tests {
         assert!(refused.contains("before a run") && refused.contains("RUN's verdict, before any"));
     }
 
+    /// Spec 14 law 2: check reads the arguments a file writes, and only the run knows the
+    /// computed ones.
+    #[test]
+    fn the_typed_call_code_says_what_check_reads_and_what_the_run_judges() {
+        let closer = closer_line("NIKA-COMP-004");
+        assert!(
+            closer.contains("written in the file")
+                && closer.contains("computed")
+                && closer.contains("RUN"),
+            "{closer}"
+        );
+        assert!(!closer.contains("before a run ever starts"), "{closer}");
+    }
+
     /// Spec 02 §Reference images: the two codes an agent's `vision:` refuses with are partly
     /// check's and partly the run's, and each closer says which half is which, never only
     /// « `nika check` catches this ».
@@ -1116,11 +1152,9 @@ mod tests {
             "NIKA-CANCEL-001",
             "NIKA-MCP-001",
             "NIKA-MCP-002",
-            "NIKA-DECIDE-001",
             "NIKA-DECIDE-002",
             "NIKA-TYPE-101",
             "NIKA-VAR-002",
-            "NIKA-VAR-004",
             "NIKA-VAR-009",
         ];
         let unraised = [
@@ -1160,8 +1194,18 @@ mod tests {
                 "a blank answer under any other cap is the RUN's verdict.",
             ),
             (
+                "NIKA-VAR-004",
+                "A run gives one `extract:` binding 5 minutes; a program that needs longer goes \
+                 into a `nika:jq` task, which its own `timeout:` bounds, or an `exec:` task, or \
+                 reads less: filter the value first.",
+            ),
+            (
                 "NIKA-VAR-006",
                 "every other type error at evaluation is the RUN's verdict.",
+            ),
+            (
+                "NIKA-DECIDE-001",
+                "one behind a `when:`, a `for_each` or an `on_error:`, is the RUN's verdict.",
             ),
         ] {
             let out = run(code);
@@ -1174,11 +1218,9 @@ mod tests {
         }
         // Every row these lists name is still in the canon: a renamed code fails here.
         let rows = nika_pack::error_codes();
+        let kept = |code: &str| rows.iter().any(|row| row.code == code);
         for code in run_only.iter().chain(&unraised).chain(&["NIKA-INFER-002"]) {
-            assert!(
-                rows.iter().any(|row| row.code == *code),
-                "{code} left the canon"
-            );
+            assert!(kept(code), "{code} left the canon");
         }
     }
 

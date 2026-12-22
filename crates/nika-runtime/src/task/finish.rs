@@ -4,25 +4,40 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Finish, RawTask, SettleAs, TaskRecord, Value, approval_refusal_finish, bind_outputs,
-    declassify_evidence, filter_leaky_resume,
+    Finish, RawTask, SettleAs, TaskRecord, Value, bind_outputs, declassify_evidence,
+    filter_leaky_resume,
 };
-use crate::approval::Journaled;
 
-/// NEP-0013 law 1 on a cache hit: a gate the journal serves carries its
-/// journaled decision on only while the gate binds the content that decision
-/// bound (the hash is re-stamped on the hit, so the next resume judges it the
-/// same way). Otherwise the gate fails typed and no task waiting on it starts.
-pub(super) fn served_decision(verdict: Journaled, mut finish: Finish, task: &RawTask) -> Finish {
-    match verdict {
-        Journaled::NotPrompt => finish,
-        Journaled::Bound(hash) => {
-            if let Some(stamp) = finish.resume.as_mut() {
-                stamp.approval = Some(hash);
-            }
-            finish
-        }
-        Journaled::Refused(refusal) => approval_refusal_finish(finish.id, task, *refusal),
+/// The finish of a gate whose journaled decision stands: served as it was
+/// taken, with the hashes and the ticket it was journaled with, so that every
+/// later resume judges that decision and no copy of it. A withdrawn one
+/// carries no ticket on: a later leg asks again where something is left.
+pub(super) fn served_gate(
+    task: &RawTask,
+    prior: &crate::resume::PriorSuccess,
+    jq_clock: nika_cap::JqClock,
+) -> Finish {
+    let mut settle = SettleAs::CacheHit {
+        output: Value::clone(&prior.output),
+    };
+    let (def_hash, input_hash) = (prior.def_hash.clone(), prior.input_hash.clone());
+    let mut stamp = crate::resume::ResumeStamp::new(def_hash, input_hash, None);
+    let shown = prior.approval_shown_hash.clone();
+    stamp.approval = (shown.filter(|_| !prior.withdrawn)).map(|shown_hash| {
+        Box::new(crate::resume::BoundDecision {
+            shown_hash,
+            released: prior.approval_released.clone(),
+        })
+    });
+    Finish {
+        id: task.id.value.clone(),
+        named: bind_outputs(task, &mut settle, jq_clock),
+        settle,
+        resume: Some(stamp),
+        // Stamped by the caller with the pipeline's label.
+        integrity: nika_cap::Integrity::trusted(),
+        declassified: Vec::new(),
+        approval: None,
     }
 }
 
@@ -55,10 +70,14 @@ pub(super) fn assemble_ran_finish(
     let named = bind_outputs(task, &mut settle, jq_clock);
     let mut resume = filter_leaky_resume(resume, &settle, resume_ctx);
     // NEP-0013 law 1 · a decided gate's checkpoint names the content its
-    // decision bound: a later resume serves the decision only over it.
+    // decision bound, and what it released: a later resume serves the decision
+    // only over both.
     let decided = approval.as_ref().filter(|attested| attested.why.is_none());
     if let (Some(stamp), Some(decided)) = (resume.as_mut(), decided) {
-        stamp.approval = Some(decided.shown_hash.clone());
+        stamp.approval = Some(Box::new(crate::resume::BoundDecision {
+            shown_hash: decided.shown_hash.clone(),
+            released: decided.released.clone(),
+        }));
     }
     // F-O1 PR-3 · the task RAN — the door was used: the receipt
     // carries one `declassify` event per declared entry (the settle

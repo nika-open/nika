@@ -38,6 +38,7 @@ use crate::display::theme::{Role, Theme};
 use crate::{RunView, TaskRow, TaskState};
 
 pub(crate) use nika_dap::flow::{FlowEdge, flow_edges};
+use nika_dap::spill::Rehydrated;
 
 use super::VerbOutput;
 
@@ -50,11 +51,11 @@ const PREVIEW_CELLS: usize = 36;
 /// hint. The browsing density between the storyboard tail and `peek`.
 #[must_use]
 pub fn outputs(trace: &str, theme: Theme) -> VerbOutput {
-    let view = match load_view(trace) {
-        Ok(view) => view,
-        Err(out) => return out,
+    let (events, kept) = match nika_dap::recover::load_with_kept(trace) {
+        Ok(loaded) => loaded,
+        Err(why) => return VerbOutput::env(why),
     };
-    VerbOutput::ok(render_outputs(&view, trace, theme))
+    VerbOutput::ok(render_outputs(&folded(&events), &kept, trace, theme))
 }
 
 /// `nika trace outputs --json <trace>` — the per-task machine projection
@@ -94,11 +95,16 @@ pub(crate) fn load_view(trace: &str) -> Result<RunView, VerbOutput> {
     // crate (nika_dap::recover — the 15k descent); the fold into the
     // ONE RunView truth stays display-side.
     let events = nika_dap::recover::load_events(trace).map_err(VerbOutput::env)?;
+    Ok(folded(&events))
+}
+
+/// The one view of a run, over the whole of its journal.
+fn folded(events: &[nika_event::Event]) -> RunView {
     let mut view = RunView::new();
-    for event in &events {
+    for event in events {
         view.apply(event);
     }
-    Ok(view)
+    view
 }
 
 /// The em-dash cell for "no data" — `-` under `--ascii`.
@@ -107,19 +113,21 @@ fn dash(theme: Theme) -> &'static str {
 }
 
 /// One task's preview cell: the bounded shape + its byte size, or the
-/// no-data dash (a skip · a failure · an older engine's trace).
-fn preview_cell(row: &TaskRow, theme: Theme) -> String {
+/// no-data dash (a skip · a failure · an older engine's trace), with the
+/// reason when the value is one kept beside the journal that did not read back.
+fn preview_cell(row: &TaskRow, kept: &Rehydrated, theme: Theme) -> String {
     match row.output_json.as_deref() {
-        Some(text) => match shape::summarize(text, PREVIEW_CELLS) {
-            Some(s) => format!("{s} · {}", shape::fmt_bytes(text.len())),
-            None => dash(theme).to_owned(),
+        Some(text) => match (shape::summarize(text, PREVIEW_CELLS), kept.why(text)) {
+            (Some(s), _) => format!("{s} · {}", shape::fmt_bytes(text.len())),
+            (None, Some(why)) => format!("{} ({why})", dash(theme)),
+            (None, None) => dash(theme).to_owned(),
         },
         None => dash(theme).to_owned(),
     }
 }
 
 /// Render the per-task table + totals + the peek hint.
-fn render_outputs(view: &RunView, trace: &str, theme: Theme) -> String {
+fn render_outputs(view: &RunView, kept: &Rehydrated, trace: &str, theme: Theme) -> String {
     let rows = view.rows();
     let cells: Vec<[String; 4]> = rows
         .iter()
@@ -173,9 +181,9 @@ fn render_outputs(view: &RunView, trace: &str, theme: Theme) -> String {
     let _ = writeln!(out, "{}", theme.paint(Role::Dim, &head));
     for (row, c) in rows.iter().zip(&cells) {
         let mut preview = if row.recovered {
-            format!("{} · recovered", preview_cell(row, theme))
+            format!("{} · recovered", preview_cell(row, kept, theme))
         } else {
-            preview_cell(row, theme)
+            preview_cell(row, kept, theme)
         };
         // F-O1 · the born origin of an untrusted value, said in prose.
         if let Some(born) = view.integrity_note(row) {
@@ -248,6 +256,11 @@ pub fn peek(trace: &str, task: &str, raw: bool, theme: Theme) -> VerbOutput {
         return VerbOutput::env(unknown_task_message(&view, trace, task));
     };
     let Some(text) = row.output_json.as_deref() else {
+        // The task the run paused at records the question it asks: peek prints
+        // it whole, which the paused card of a very long one points to.
+        if !raw && let Some(question) = question_of(&events, task) {
+            return VerbOutput::ok(render_question_peek(row, question, theme));
+        }
         // A failed task records no output — its autopsy IS the recorded
         // failure. The failure card promised « autopsy: nika trace peek » ;
         // peek delivers it instead of shrugging. (`--raw` keeps its
@@ -280,6 +293,15 @@ pub fn peek(trace: &str, task: &str, raw: bool, theme: Theme) -> VerbOutput {
     let mut out = render_peek(row, text, recovered.as_deref(), born.as_deref(), theme);
     out.push_str(&item_table(row, theme));
     VerbOutput::ok(out)
+}
+
+/// The question the run paused at `task` on, as its last pause recorded it.
+fn question_of<'e>(events: &'e [nika_event::Event], task: &str) -> Option<&'e str> {
+    let pause =
+        (events.iter().rev()).find(|event| event.kind == nika_event::EventKind::WorkflowPaused)?;
+    (pause.str_field("task") == Some(task))
+        .then(|| pause.str_field("message"))
+        .flatten()
 }
 
 /// Load + fold, keeping the events so `recovered_from` is readable.
@@ -573,6 +595,20 @@ fn render_failure_peek(row: &TaskRow, theme: Theme) -> String {
             "  {}",
             theme.paint(Role::Dim, &format!("fix: nika explain {code}"))
         );
+    }
+    out
+}
+
+/// The peek of the task a run paused at: the question whole, line by line,
+/// each behind a bar and with its control and format characters written as
+/// code points, since a question can quote what the run fetched.
+fn render_question_peek(row: &TaskRow, question: &str, theme: Theme) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "  {}", theme.paint(Role::Strong, &row.id));
+    let paused = "paused · the question it asks, whole";
+    let _ = writeln!(out, "  {}\n", theme.paint(Role::Dim, paused));
+    for line in question.lines() {
+        let _ = writeln!(out, "  | {}", escape_controls(line));
     }
     out
 }

@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nika_harness::seat_from_lookup;
-use nika_verb_agent::{AgentEvent, AgentInput, AgentObserver, AgentVerb};
+use nika_verb_agent::{AgentEvent, AgentInput, AgentObserver, AgentVerb, AskTicket, GateAnswer};
 
 /// The asking harness, answering `initialize` as codex-acp 1.13.1 (whose MCP approvals are
 /// measured) and held in its `read-only` mode: handshake, then ONE permission ask whose answer
@@ -276,7 +276,8 @@ async fn an_mcp_tool_approval_pauses_with_its_names_in_the_question() {
     assert_eq!(
         err.to_string(),
         "harness gate: no tool named · execute: the harness's own MCP call server `docs`, tool \
-         `search`",
+         `search` · one call, \
+             its arguments not known to Nika",
         "the gate question names the server and the tool, nothing the agent wrote"
     );
     let seen = mcp_witnesses(&observer);
@@ -289,6 +290,27 @@ async fn an_mcp_tool_approval_pauses_with_its_names_in_the_question() {
     );
 }
 
+/// The ticket of the approval the asking harness puts: that question and no other.
+struct DocsAsk;
+
+impl AskTicket for DocsAsk {
+    fn spend(&self, question: &str) -> Result<(), String> {
+        let asked = "no tool named · execute: the harness's own MCP call server `docs`, tool \
+                     `search` · one call, \
+             its arguments not known to Nika";
+        if question == asked {
+            Ok(())
+        } else {
+            Err("the answer was given to another ask".to_owned())
+        }
+    }
+}
+
+/// `verdict`, given to the approval the asking harness puts.
+fn given_to_the_docs_ask(verdict: bool) -> GateAnswer {
+    GateAnswer::new(verdict.into(), Arc::new(DocsAsk))
+}
+
 /// 3 · the operator's bound verdict decides: `--answer <task>=true` grants the re-asked approval
 /// ONCE (witnessed as operator-granted, and the child reads its allow_once selected).
 #[tokio::test]
@@ -296,7 +318,7 @@ async fn the_operators_bound_answer_grants_the_reask_once() {
     let (verb, _guard) = seated_verb("mcp");
     let mut input = AgentInput::new("search the docs");
     input.permits = Some(permits_writing_out());
-    input.gate_answer = Some(serde_json::Value::Bool(true));
+    input.gate_answer = Some(given_to_the_docs_ask(true));
     let observer = VecObserver::default();
     let out = verb
         .run_observed(input, &observer)
@@ -323,7 +345,7 @@ async fn the_operators_bound_refusal_selects_the_agents_reject_once() {
     let (verb, _guard) = seated_verb("mcp");
     let mut input = AgentInput::new("search the docs");
     input.permits = Some(permits_writing_out());
-    input.gate_answer = Some(serde_json::Value::Bool(false));
+    input.gate_answer = Some(given_to_the_docs_ask(false));
     let observer = VecObserver::default();
     let out = verb
         .run_observed(input, &observer)

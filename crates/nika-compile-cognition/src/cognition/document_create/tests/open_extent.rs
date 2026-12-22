@@ -98,12 +98,18 @@ fn authored(out: &crate::CompileOutcome) -> Vec<String> {
         .collect()
 }
 
+/// `request` under this door's policy, its POST sent without asking: no gate of the file holds it,
+/// so the compiler would ask.
+fn unasked(request: crate::CompileRequest) -> crate::CompileRequest {
+    (request.with_authoring_policy(policy())).answer("effect.send.approval", "\"automatic\"")
+}
+
 #[tokio::test]
 async fn an_open_name_is_asked_then_answered_on_the_same_recorded_document() {
     let label = format!("Quel fichier désigne « {PAYLOAD} » ?");
     let author = Scripted::new(vec![door(&shorter(), &[]), asked(&asking(), &label)]);
     let open = open_stock();
-    let request = crate::CompileRequest::create(open.as_str()).with_authoring_policy(policy());
+    let request = unasked(crate::CompileRequest::create(open.as_str()));
     let out = compiled_with(&request, &author, None, None).await;
     assert_eq!(authored(&out), ["document", "document-repair"], "{out:#?}");
     let refused = found(&out, 0);
@@ -190,7 +196,7 @@ async fn a_question_naming_no_open_name_leaves_it_owed() {
 async fn a_settled_open_name_is_written_and_never_asked() {
     let document = shorter().replace("reports/report.json", "out/report.json");
     let author = Scripted::new(vec![door(&document, &[])]);
-    let request = crate::CompileRequest::create(STOCK).with_authoring_policy(policy());
+    let request = unasked(crate::CompileRequest::create(STOCK));
     let out = compiled_with(&request, &author, None, None).await;
     assert_eq!(authored(&out), ["document"], "{out:#?}");
     assert_eq!(found(&out, 0), "[]", "the settled path is written");

@@ -112,7 +112,10 @@ impl ModelEndpoint {
         let policy = known.and_then(|p| p.data_policy);
         route.clone_into(&mut self.provider);
         self.recognized = known.is_some();
-        self.locus = known.map_or(EndpointLocus::Unknown, locus_of);
+        self.locus = match known.map_or(EndpointLocus::Unknown, locus_of) {
+            EndpointLocus::Local if names_a_cloud(&self.model) => EndpointLocus::Unknown,
+            locus => locus,
+        };
         self.retention = policy.map(|d| d.retention.to_owned());
         self.trains = policy.map(|d| d.trains.to_owned());
         self
@@ -130,5 +133,33 @@ fn locus_of(p: &nika_catalog::Provider) -> EndpointLocus {
         EndpointLocus::Local
     } else {
         EndpointLocus::Cloud
+    }
+}
+
+/// Whether the name of a local provider's model marks one its own cloud runs: Ollama serves
+/// `gemma4:cloud` and `gpt-oss:120b-cloud` through the same local port as a pulled model, and
+/// passes the call on. Such a call is not local, whatever its port: where it ends is not known.
+fn names_a_cloud(model: &str) -> bool {
+    model
+        .strip_prefix("ollama/")
+        .is_some_and(|name| name.ends_with(":cloud") || name.ends_with("-cloud"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EndpointLocus, ModelEndpoint};
+
+    /// The local port of Ollama serves pulled models and the models of its cloud: the name alone
+    /// tells them apart, so only the first is said to run here.
+    #[test]
+    fn a_model_ollama_runs_in_its_cloud_is_never_local() {
+        let locus = |model: &str| ModelEndpoint::resolved(String::new(), model.to_owned()).locus;
+        for model in ["ollama/gpt-oss:120b-cloud", "ollama/gemma4:cloud"] {
+            assert_eq!(locus(model), EndpointLocus::Unknown, "{model}");
+        }
+        for model in ["ollama/gpt-oss:120b", "ollama/cloudy:7b", "vllm/seat"] {
+            assert_eq!(locus(model), EndpointLocus::Local, "{model}");
+        }
+        assert_eq!(locus("deepseek/x-cloud"), EndpointLocus::Cloud);
     }
 }

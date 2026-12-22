@@ -847,6 +847,13 @@ fn a_resume_names_the_completions_it_would_run_again_live() {
         line.contains("run again, live · keyless · unreadable · copied"),
         "{line}"
     );
+    assert!(
+        line.ends_with(
+            "(if one of these acts outside the run, the resume stops before any task instead; the \
+             others do not run again, a read of bytes excepted)"
+        ),
+        "{line}"
+    );
     let facts = RunFacts::read(&path).expect("frames");
     let view = facts.gate(Path::new("flow.nika"), "Ship it?", "confirm", &[]);
     assert!(view.contains(&line), "{view}");

@@ -44,13 +44,21 @@ base() { # <workspace>: the unit as it stands
   crate "$ws" nika-runtime-guard 'nika-runtime-laws = { path = "../nika-runtime-laws" }'
   crate "$ws" nika-runtime 'nika-runtime-laws = { path = "../nika-runtime-laws" }' \
     'nika-runtime-guard = { path = "../nika-runtime-guard" }'
-  crate "$ws" nika-cli 'nika-runtime = { path = "../nika-runtime" }'
+  crate "$ws" nika-cli-guard 'nika-runtime = { path = "../nika-runtime" }'
+  crate "$ws" nika-cli 'nika-runtime = { path = "../nika-runtime" }' \
+    'nika-cli-guard = { path = "../nika-cli-guard" }'
 }
 
 ws="$WORK/allowed"
 mkdir -p "$ws"
 base "$ws"
-expect "the runtime and its members name each other as allowed" 0 "$ws"
+expect "each unit and its members name each other as allowed" 0 "$ws"
+
+ws="$WORK/cli-guard"
+mkdir -p "$ws"
+base "$ws"
+crate "$ws" nika-mcp 'nika-cli-guard = { path = "../nika-cli-guard" }'
+expect "a crate other than the CLI that names its guard is refused" 1 "$ws"
 
 ws="$WORK/other"
 mkdir -p "$ws"

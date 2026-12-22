@@ -1035,7 +1035,7 @@ pub enum HttpError {
     },
 
     /// SSRF protection blocked the URL.
-    #[error("SSRF blocked: {url}")]
+    #[error("SSRF blocked: {}{url}", other_scheme(.url).map(|scheme| format!("blocked scheme {scheme}: ")).unwrap_or_default())]
     SsrfBlocked {
         /// The blocked URL.
         url: String,
@@ -1135,6 +1135,29 @@ pub enum HttpError {
         /// Error description.
         reason: String,
     },
+}
+
+impl HttpError {
+    /// The scheme of a blocked URL, when it is why the URL was blocked: neither `http` nor
+    /// `https`, it is refused before anything reads where the URL leads. `None` for any other
+    /// error.
+    #[must_use]
+    pub fn blocked_scheme(&self) -> Option<&str> {
+        match self {
+            Self::SsrfBlocked { url } => other_scheme(url),
+            _ => None,
+        }
+    }
+}
+
+/// The scheme `url` starts with, unless it is `http` or `https`: a letter, then letters, digits,
+/// `+`, `-` and `.`, up to the first `:` (RFC 3986 §3.1).
+fn other_scheme(url: &str) -> Option<&str> {
+    let (scheme, _) = (url.trim_start_matches(|c: char| c <= ' ')).split_once(':')?;
+    let named = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (scheme.bytes()).all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte));
+    let known = ["http", "https"];
+    (named && !known.iter().any(|http| scheme.eq_ignore_ascii_case(http))).then_some(scheme)
 }
 
 /// HTTP GET operations.
@@ -1563,7 +1586,38 @@ mod tests {
         let err = HttpError::SsrfBlocked {
             url: "http://169.254.169.254".into(),
         };
-        assert!(err.to_string().contains("SSRF blocked"));
+        assert_eq!(err.to_string(), "SSRF blocked: http://169.254.169.254");
+        assert_eq!(err.blocked_scheme(), None);
+    }
+
+    /// An address blocked for its scheme says so, and any other names none.
+    #[test]
+    fn a_blocked_scheme_is_named() {
+        let blocked = |url: &str| HttpError::SsrfBlocked { url: url.into() };
+        for (url, scheme) in [
+            ("localhost:8080/v1", "localhost"),
+            ("ftp://h.example/a", "ftp"),
+            (" file:///etc/hosts", "file"),
+            ("view-source:http://h.example", "view-source"),
+        ] {
+            let error = blocked(url);
+            assert_eq!(error.blocked_scheme(), Some(scheme), "{url}");
+            assert_eq!(
+                error.to_string(),
+                format!("SSRF blocked: blocked scheme {scheme}: {url}")
+            );
+        }
+        for url in [
+            "HTTPS://10.0.0.1/",
+            "internal.corp",
+            "10.0.0.1:80",
+            "[fe80::1%25eth0]",
+            "",
+        ] {
+            assert_eq!(blocked(url).blocked_scheme(), None, "{url}");
+            assert_eq!(blocked(url).to_string(), format!("SSRF blocked: {url}"));
+        }
+        assert_eq!(HttpError::Timeout { duration_ms: 1 }.blocked_scheme(), None);
     }
 
     #[test]

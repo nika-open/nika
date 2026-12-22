@@ -18,10 +18,15 @@ use serde_json::Value;
 
 pub use nika_secret::{REDACTED, resolve_secrets};
 
+use crate::resume_fields::fields::{CARRIED, IDENTITY, PAYLOAD};
 use crate::stamp::EventSink;
 
 #[cfg(test)]
 mod access_adapter_tests;
+mod cut;
+mod encoded;
+#[cfg(test)]
+mod encoded_tests;
 mod folder_entries;
 mod hits;
 mod image_requests;
@@ -29,39 +34,13 @@ mod image_requests;
 mod line_feed_tests;
 mod notices;
 mod received;
+mod tails;
 mod tool_calls;
 
 /// Below this length a needle scrubs ONLY the payload fields: a
 /// handful of characters rides inside hashes · ids · ordinary words
 /// and a frame-wide scrub would mangle the journal.
 const WIDE_SCRUB_MIN: usize = 8;
-
-/// The event fields whose payload may carry a resolved value (the
-/// terminal frame's outcome/output and the failure detail). `why` rides
-/// the unwind lane's outcome frames — a failed cleanup's error message
-/// can embed a stderr tail, the same class `detail` carries. Task notes
-/// also carry failed or recovered item identities. `seat_transcript` is
-/// the text a delegated seat's turn produced, the same class as `output`,
-/// and `seat_notices` the words its harness sent apart from that text.
-/// `tool_call_id` is the id a seat's harness gave a tool call, which an
-/// ask's decision names and the call's row holds: masked the same way on
-/// both, so the two still join. `parked` holds the errors of the recoveries
-/// a pause left waiting, and `recovered_from` the error a recovery repaired,
-/// on the failed frame of a recovered task a resume settled.
-const PAYLOAD_FIELDS: [&str; 12] = [
-    "outcome",
-    crate::resume_fields::fields::OUTPUT,
-    "detail",
-    "why",
-    "items",
-    "note",
-    "error_message",
-    "seat_transcript",
-    "seat_notices",
-    "tool_call_id",
-    crate::resume_fields::fields::PARKED,
-    crate::resume_fields::fields::RECOVERED_FROM,
-];
 
 /// The dynamic-flow backstop (S1). The static IFC sanctions every
 /// DECLARED secret flow; it cannot see a value that reaches a task's
@@ -70,7 +49,7 @@ const PAYLOAD_FIELDS: [&str; 12] = [
 /// `outcome`/`output` payloads would carry that value into the journal
 /// in plaintext. The runtime knows the resolved map, so the run's ONE
 /// sink seam is wrapped and every event's string fields are scrubbed
-/// (needles under `WIDE_SCRUB_MIN` · the `PAYLOAD_FIELDS` only)
+/// (needles under `WIDE_SCRUB_MIN` · the [`PAYLOAD`] fields only)
 /// before any lane (journal · `--json` · the live fold) sees them.
 ///
 /// The same seat cuts the received text a failure keeps (NIK-402 · the
@@ -87,15 +66,18 @@ const PAYLOAD_FIELDS: [&str; 12] = [
 pub struct RedactingSink<'a> {
     /// The lane this scrub rides (the run verb's whole tee in production).
     inner: &'a mut dyn EventSink,
-    /// The needles (raw · json-escaped, each also without its line feeds),
-    /// deduped — empty on the common no-secrets run, where emit scrubs
-    /// nothing. The escaped form catches the value INSIDE a payload that
-    /// carries serialized JSON text (the `outcome`/`output` fields), where
-    /// it appears escaped.
-    needles: Vec<hits::Needle>,
+    /// The needles (raw · json-escaped, each also without its line feeds,
+    /// and from [`WIDE_SCRUB_MIN`] bytes percent-encoded, in any letter case
+    /// and in base64), deduped — empty on the common no-secrets run, where
+    /// emit scrubs nothing. The escaped form catches the value INSIDE a
+    /// payload that carries serialized JSON text (the `outcome`/`output`
+    /// fields), where it appears escaped.
+    needles: hits::Needles,
     /// Each secret, as written and JSON-escaped, as the fold of a notice's
     /// line makes it, never empty, each once (`notices::forms_of`).
     forms: Vec<String>,
+    /// The values recorded so far that begin with the end of a secret (`tails`).
+    tails: Vec<tails::Tail>,
 }
 
 impl<'a> RedactingSink<'a> {
@@ -104,27 +86,32 @@ impl<'a> RedactingSink<'a> {
     /// binds).
     pub fn new(inner: &'a mut dyn EventSink, resolved: &BTreeMap<String, Value>) -> Self {
         let needles = needles_of(resolved);
-        let forms = notices::forms_of(&needles);
+        let forms = notices::forms_of(&needles.list);
         Self {
             inner,
             needles,
             forms,
+            tails: Vec::new(),
         }
     }
 
     /// `text` with every needle's hits masked, as written or JSON-escaped, also across line
     /// feeds, their union once (the `hits` module's rule). Borrowed when nothing matched (the
     /// common field), owned only on a hit. A needle shorter than [`WIDE_SCRUB_MIN`] bites only
-    /// when `key` is a [`PAYLOAD_FIELDS`] member — the over-redaction bound (P0-19) — and so
-    /// does a needle whose text without line feeds is shorter.
+    /// when `key` is a [`PAYLOAD`] member — the over-redaction bound (P0-19) — and so
+    /// does a needle whose text without line feeds is shorter. A field of [`IDENTITY`] is
+    /// compared by its exact text: only the secret as written is masked there.
     fn scrub<'t>(&self, key: &str, text: &'t str) -> Cow<'t, str> {
-        let shortest = if PAYLOAD_FIELDS.contains(&key) {
+        // `carried_records` holds no record a secret is found in: what is left names tasks.
+        if IDENTITY.contains(&key) || key == CARRIED {
+            return hits::mask_written(text, &self.needles, WIDE_SCRUB_MIN);
+        }
+        let shortest = if PAYLOAD.contains(&key) {
             0
         } else {
             WIDE_SCRUB_MIN
         };
-        let needles = (self.needles.iter()).filter(|needle| needle.raw.len() >= shortest);
-        hits::mask(text, needles, shortest)
+        hits::mask(text, &self.needles, shortest)
     }
 
     /// Item tables contain both content and protocol vocabulary. Scrub
@@ -177,7 +164,7 @@ impl<'a> RedactingSink<'a> {
         if keyed(&details, &self.needles) {
             return Cow::Owned(REDACTED.to_owned());
         }
-        scrub_value(&mut details, &self.needles);
+        scrub_value(&mut details, &self.needles, hits::mask);
         Cow::Owned(details.to_string())
     }
 
@@ -230,7 +217,7 @@ impl<'a> RedactingSink<'a> {
 
 /// Whether a key or a string of `value`, at any depth, holds a hit of a
 /// needle (the `hits` module's rule).
-fn holds(value: &Value, needles: &[hits::Needle]) -> bool {
+fn holds(value: &Value, needles: &hits::Needles) -> bool {
     let hit = |text: &str| matches!(hits::mask(text, needles, 0), Cow::Owned(_));
     match value {
         Value::String(text) => hit(text),
@@ -242,11 +229,8 @@ fn holds(value: &Value, needles: &[hits::Needle]) -> bool {
 
 /// Whether a key of `value`, at any depth, holds a hit of a needle of at least
 /// [`WIDE_SCRUB_MIN`] bytes: a shorter one rides inside the engine's own key names.
-fn keyed(value: &Value, needles: &[hits::Needle]) -> bool {
-    let hit = |key: &str| {
-        let wide = needles.iter().filter(|n| n.raw.len() >= WIDE_SCRUB_MIN);
-        matches!(hits::mask(key, wide, WIDE_SCRUB_MIN), Cow::Owned(_))
-    };
+fn keyed(value: &Value, needles: &hits::Needles) -> bool {
+    let hit = |key: &str| matches!(hits::mask(key, needles, WIDE_SCRUB_MIN), Cow::Owned(_));
     match value {
         Value::Object(map) => map.iter().any(|(key, v)| hit(key) || keyed(v, needles)),
         Value::Array(items) => items.iter().any(|v| keyed(v, needles)),
@@ -323,11 +307,11 @@ impl std::io::Write for Capped {
 /// the leak, not a false positive.
 pub fn scrub_outputs(outputs: &mut BTreeMap<String, Value>, resolved: &BTreeMap<String, Value>) {
     let needles = needles_of(resolved);
-    if needles.is_empty() {
+    if needles.list.is_empty() {
         return;
     }
     for value in outputs.values_mut() {
-        scrub_value(value, &needles);
+        scrub_value(value, &needles, hits::mask);
     }
 }
 
@@ -337,28 +321,32 @@ pub fn scrub_outputs(outputs: &mut BTreeMap<String, Value>, resolved: &BTreeMap<
 #[must_use]
 pub fn call_secrets(resolved: &BTreeMap<String, Value>) -> nika_kernel::http::RequestSecrets {
     nika_kernel::http::RequestSecrets::from_secrets(
-        needles_of(resolved).into_iter().map(|needle| needle.raw),
+        (needles_of(resolved).list.into_iter()).map(|needle| needle.raw),
     )
 }
+
+/// One text with its secrets masked: [`hits::mask`], or [`cut::mask`] for a text that can have been
+/// cut.
+type Mask = for<'t> fn(&'t str, &hits::Needles, usize) -> Cow<'t, str>;
 
 /// Rewrite every needle inside a JSON value, at any depth, by the sink's
 /// one rule (the `hits` module) · a secret nested in a returned object or
 /// array leaks exactly as loudly as one at the top.
-fn scrub_value(value: &mut Value, needles: &[hits::Needle]) {
+fn scrub_value(value: &mut Value, needles: &hits::Needles, mask: Mask) {
     match value {
         Value::String(s) => {
-            if let Cow::Owned(masked) = hits::mask(s, needles, 0) {
+            if let Cow::Owned(masked) = mask(s, needles, 0) {
                 *s = masked;
             }
         }
         Value::Array(items) => {
             for item in items {
-                scrub_value(item, needles);
+                scrub_value(item, needles, mask);
             }
         }
         Value::Object(map) => {
             for v in map.values_mut() {
-                scrub_value(v, needles);
+                scrub_value(v, needles, mask);
             }
         }
         _ => {}
@@ -367,7 +355,9 @@ fn scrub_value(value: &mut Value, needles: &[hits::Needle]) {
 
 impl EventSink for RedactingSink<'_> {
     fn emit(&mut self, mut event: Event) {
-        if !self.needles.is_empty() {
+        if !self.needles.list.is_empty() {
+            // First: it reads the turn's whole text before any of it is masked.
+            self.frame_tail(&mut event);
             let terminal = matches!(
                 event.kind,
                 EventKind::WorkflowCompleted | EventKind::WorkflowFailed
@@ -376,7 +366,8 @@ impl EventSink for RedactingSink<'_> {
                 // The terminal's outputs map is published unchanged or
                 // withheld whole, never rewritten inside its JSON.
                 if terminal && kv.key == OUTPUTS_FIELD {
-                    if !matches!(&kv.value, FieldValue::String(t) if self.outputs_unchanged(t)) {
+                    let kept = |t: &str| self.outputs_unchanged(t) && !self.holds_tail(t);
+                    if !matches!(&kv.value, FieldValue::String(t) if kept(t)) {
                         OUTPUTS_WITHHELD_FIELD.clone_into(&mut kv.key);
                         kv.value = FieldValue::Bool(true);
                     }
@@ -398,6 +389,8 @@ impl EventSink for RedactingSink<'_> {
                         "harness_image" => self.image_observation(text),
                         // So is a session's id (spec 17 §Harness sessions).
                         "harness_session" => self.session_record(text),
+                        // The label of a seat's ask is cut before it comes here.
+                        "gate" => cut::mask(text, &self.needles, WIDE_SCRUB_MIN),
                         // Not scrubbed here: a mask before every hit is found
                         // hides a longer secret (one that holds this one, or that
                         // the fold rebuilds). Masked with its lines below.
@@ -438,7 +431,7 @@ impl EventSink for RedactingSink<'_> {
 /// is found before any is masked and their union is masked once (`hits`), so
 /// no tail of either survives (never `***def`). The longest goes first, equal
 /// lengths in the value order, an order the notices' forms keep.
-fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<hits::Needle> {
+fn needles_of(resolved: &BTreeMap<String, Value>) -> hits::Needles {
     let mut raws: Vec<String> = resolved
         .values()
         .filter_map(|v| match v {
@@ -450,12 +443,39 @@ fn needles_of(resolved: &BTreeMap<String, Value>) -> Vec<hits::Needle> {
         .collect();
     // A stable sort: the set's value order breaks a tie.
     raws.sort_by_key(|raw| std::cmp::Reverse(raw.len()));
-    raws.into_iter()
+    let list = (raws.into_iter())
         .map(|raw| {
             let escaped = json_escaped(&raw);
             hits::Needle::new(raw, escaped)
         })
-        .collect()
+        .collect();
+    hits::Needles::new(list)
+}
+
+/// The run's secrets, for a caller that must know whether a text may be recorded to be served
+/// again: a resume never serves a value the journal holds masked.
+#[derive(Default)]
+pub struct HeldSecrets(hits::Needles);
+
+impl HeldSecrets {
+    /// The secrets of the resolved map.
+    #[must_use]
+    pub fn new(resolved: &BTreeMap<String, Value>) -> Self {
+        Self(needles_of(resolved))
+    }
+
+    /// Whether `text` holds one of them, whatever its length: exactly where [`RedactingSink`]
+    /// masks a payload, since the same search answers both.
+    #[must_use]
+    pub fn found_in(&self, text: &str) -> bool {
+        !hits::find(text, &self.0, 0).is_empty()
+    }
+
+    /// Mask every one of them in `value`, an error's detail, at any depth: each of its texts as
+    /// [`Self::mask_message`] masks a message.
+    pub fn scrub(&self, value: &mut Value) {
+        scrub_value(value, &self.0, cut::mask);
+    }
 }
 
 /// The value as it appears INSIDE a serialized JSON text (the shape the
@@ -1029,7 +1049,7 @@ mod tests {
 
     /// One completion event whose `output` field carries `payload` —
     /// the field a task's own result lands in, and the third member of
-    /// [`PAYLOAD_FIELDS`].
+    /// [`PAYLOAD`].
     fn output_event(payload: &str) -> Event {
         Event::new(
             EventId::new(uuid::Uuid::nil()),
@@ -1047,7 +1067,7 @@ mod tests {
     /// `exec` catting a file-sourced credential, an mcp tool echoing
     /// its input. It is the whole reason this backstop exists.
     ///
-    /// It was the one member of [`PAYLOAD_FIELDS`] no test named:
+    /// It was the one member of [`PAYLOAD`] no test named:
     /// removing it from the array left the suite green (2026-08-02),
     /// while its two siblings were each caught by name. The sibling
     /// above even documents covering it.
@@ -1095,7 +1115,7 @@ mod tests {
     #[test]
     fn every_payload_field_scrubs_a_short_needle() {
         let secret = "827351";
-        for field in PAYLOAD_FIELDS {
+        for field in PAYLOAD {
             let event = Event::new(
                 EventId::new(uuid::Uuid::nil()),
                 Timestamp::from_unix_ms(0),

@@ -117,7 +117,11 @@ fn unsupported_intent_on_a_terminal_never_routes_to_a_substitute() {
     );
     let output = p.expect(Eof).expect("returns without answering anything");
     let text = String::from_utf8_lossy(output.as_bytes());
-    assert!(text.contains("no substitute workflow"), "{text}");
+    assert!(text.contains("no workflow was written"), "{text}");
+    assert!(
+        text.contains("I could not read this sentence without a model"),
+        "{text}"
+    );
     assert_eq!(exit_code(&mut p), 2);
     assert_eq!(std::fs::read_dir(room.path()).expect("dir").count(), 0);
 }

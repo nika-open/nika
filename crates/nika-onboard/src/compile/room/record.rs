@@ -13,7 +13,7 @@ use nika_compile_cognition::rehearse::{
     LedgerFacts, Observation, RecordedCause, Rehearsal, RehearsalReport, RehearsedOutput,
     RoomEvidence, Spent,
 };
-use nika_runtime::{RunOutcome, RuntimeError, TaskStatus, TerminalCause};
+use nika_runtime::{RunOutcome, RuntimeError, TaskRecord, TaskStatus, TerminalCause};
 use nika_service_execution::DeniedEffects;
 
 use super::screen::{Output, Refused, Screened};
@@ -208,19 +208,25 @@ fn failed(outcome: &RunOutcome, screened: &Screened) -> (Rehearsal, Option<Failu
         };
         return (failed, Some(failure));
     };
+    let (failed, failure) = failing(task, record);
+    (failed, Some(failure))
+}
+
+/// The failure of `task`, which settled as `record`: its code, its message and its cause.
+pub(super) fn failing(task: &str, record: &TaskRecord) -> (Rehearsal, FailureRecord) {
     let (code, message) = record
         .error
         .as_ref()
         .map_or((String::new(), String::new()), |error| {
             (error.code.clone(), cut(&error.message))
         });
-    let failure = FailureRecord::new(task.clone(), code.clone(), recorded(record.cause));
+    let failure = FailureRecord::new(task, code.clone(), recorded(record.cause));
     let failed = Rehearsal::Failed {
         code,
-        task: task.clone(),
+        task: task.to_owned(),
         message,
     };
-    (failed, Some(failure))
+    (failed, failure)
 }
 
 /// Whether an output's absence is the candidate's own decision: every task that writes it is
@@ -257,7 +263,7 @@ fn effects(denied: DeniedEffects) -> EffectCounts {
 }
 
 /// At most [`MESSAGE_BOUND`] bytes of `text`, cut on a character boundary.
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     let end = (0..=text.len().min(MESSAGE_BOUND))
         .rev()
         .find(|at| text.is_char_boundary(*at))

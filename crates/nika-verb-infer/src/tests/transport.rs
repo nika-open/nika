@@ -53,6 +53,33 @@ async fn a_429_ends_the_call_at_its_first_answer_and_stays_transient() {
     assert_eq!(calls.len(), 1, "the receipt counts the one request sent");
 }
 
+/// What a run prints of a 401 (#2568): the refused key and the command that checks it, then the
+/// provider's words, and only then the pins and aliases.
+#[tokio::test]
+async fn a_refused_key_is_the_first_thing_a_failed_call_says() {
+    const REFUSED: &str = r#"{"error":{"code":"invalid_api_key","message":"Incorrect API key"}}"#;
+    let seam = SeamHttp::with_answers(&[(401, REFUSED)]);
+    let err = verb(&seam, "openai/gpt-4o-mini")
+        .run(InferInput::new("q"))
+        .await
+        .expect_err("a refused key fails the call");
+    assert_eq!(err.spec_code(), "NIKA-INFER-001");
+    assert!(!err.is_transient());
+    let text = err.to_string();
+    assert!(
+        text.starts_with("provider call failed during `infer`: the provider refused the key "),
+        "{text}"
+    );
+    let at = |words: &str| text.find(words).unwrap_or(usize::MAX);
+    assert!(
+        at("(HTTP 401): `nika doctor --ping` checks every key") < at("Incorrect API key"),
+        "{text}"
+    );
+    assert!(at("Incorrect API key") < at("envelope-only"), "{text}");
+    assert!(!text.contains("sk-test"), "{text}");
+    assert_eq!(seam.captured().len(), 1, "one request, no check of its own");
+}
+
 #[tokio::test]
 async fn a_schema_repair_sums_the_transport_across_round_trips() {
     // Round-trip 1: an invalid reply. Round-trip 2 (the schema repair): a valid one. The

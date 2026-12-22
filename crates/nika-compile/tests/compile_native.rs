@@ -625,7 +625,8 @@ async fn a_notify_target_placeholder_is_tolerated_and_its_answered_host_is_grant
             .answer(
                 "const.send_endpoint",
                 r#""http://hooks.example.invalid/recap""#,
-            ),
+            )
+            .answer("effect.send.approval", r#""automatic""#),
         &judge,
     )
     .await
@@ -876,7 +877,8 @@ async fn a_gap_the_seat_reports_never_vanishes_and_the_human_disposes_of_it() {
                 "const.send_endpoint",
                 r#""http://hooks.example.invalid/recap""#,
             )
-            .answer("gap.1", r#""drop""#),
+            .answer("gap.1", r#""drop""#)
+            .answer("effect.send.approval", r#""automatic""#),
         &judge,
     )
     .await

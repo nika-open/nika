@@ -1121,3 +1121,114 @@ fn in_the_tui_an_unjudged_phrasing_shows_the_wrong_result_it_cannot_repair() {
         "declined: nothing saved"
     );
 }
+
+// ─── the screen of `nika compile`, on this one binary ─────────────────────────────────────
+
+const APOLOGY: &str = "read ./in/orders.json, keep the orders whose status is late, have a model write one short apology that names them, save it to ./out/apology.md";
+
+/// What a person reads of a compile over `orders` whose scripted author gives `late` as the
+/// filter of the late orders, each time it is asked: the exit code and the screen.
+fn screen(orders: &str, late: &str) -> (Option<i32>, String) {
+    let world = World::new();
+    std::fs::write(world.project().join("in/orders.json"), orders).unwrap();
+    let sketch = json!({"name": "late-apology", "tasks": [
+        {"id": "read_orders", "verb": "invoke", "tool": "nika:read", "purpose": "the orders",
+         "reads": ["./in/orders.json"]},
+        {"id": "late", "verb": "invoke", "tool": "nika:jq", "purpose": "the late orders",
+         "with": [{"name": "orders", "from": "read_orders"}]},
+        {"id": "apology", "verb": "infer", "purpose": "one short apology that names them",
+         "with": [{"name": "late", "from": "late"}]},
+        {"id": "save", "verb": "invoke", "tool": "nika:write", "purpose": "the apology",
+         "writes": ["./out/apology.md"], "with": [{"name": "text", "from": "apology"}]},
+    ], "questions": [], "gaps": [], "notes": "read, filter, write, save"});
+    let fills = json!({"fills": [
+        {"task": "late", "field": "expression", "value": late},
+        {"task": "apology", "field": "prompt",
+         "value": "Write one short apology that names these late orders: ${{ with.late }}"},
+    ], "notes": "two holes"});
+    let seat = LoopbackSeat::start(vec![sketch.to_string()], vec![fills.to_string()]);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_nika"))
+        .current_dir(world.project())
+        .env_clear()
+        .env("HOME", world.base.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("NO_COLOR", "1")
+        .env("NIKA_KEYCHAIN", "off")
+        .env("NIKA_HARNESS_HOSTS", "off")
+        .env(
+            "NIKA_OLLAMA_BASE_URL",
+            format!("http://127.0.0.1:{}/v1", seat.port),
+        )
+        .args(["compile", APOLOGY, "apology.nika"])
+        .args(["--authoring-model", "ollama/llama3.2"])
+        .args(["--authoring-strategy", "sketch", "--authoring-repairs", "1"])
+        .args(["--answer", "model=\"mock/echo\""])
+        .output()
+        .unwrap();
+    let written = world.project().join("apology.nika").exists();
+    let screen = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(written, out.status.success(), "{screen}");
+    (out.status.code(), screen)
+}
+
+/// The rehearsal is why nothing is READY, or the file is ready and it met something it only
+/// tells: the screen says so in one line, with the file, its line when known and the step.
+#[test]
+fn the_screen_says_in_one_line_what_stopped_the_rehearsal() {
+    let day = |amount: &str| {
+        format!(
+            "[\n  {{\"customer\": \"Northwind\", \"status\": \"late\", \"amount\": \"12\"}},\n  {{\"customer\": \"Contoso\", \"status\": \"late\", \"amount\": \"{amount}\"}}\n]\n"
+        )
+    };
+    let amounts = r#"fromjson | map(select(.status == "late") | .amount | tonumber)"#;
+    let guard = r#"fromjson | if any(.[]; .amount == "N/A") then error("an amount is missing: nothing is written") else map(select(.status == "late")) end"#;
+    let lines = |text: &str| -> Vec<String> {
+        (text.lines().filter(|line| line.contains(" · rehearsal · ")))
+            .map(str::to_owned)
+            .collect()
+    };
+    let ready = " · the workflow is ready: this is not held against it";
+
+    let (code, text) = screen(&day("N/A"), amounts);
+    assert_eq!(code, Some(2), "{text}");
+    let said = lines(&text);
+    assert_eq!(said.len(), 2, "the finding, then its cause: {text}");
+    assert!(said[0].contains("nothing is READY"), "{text}");
+    let cause = "cause · rehearsal · on line 3 of ./in/orders.json, task late stops: cannot parse \"N/A\" as JSON";
+    assert!(said[1].starts_with(cause), "{text}");
+
+    let (code, text) = screen(&day("N/A"), guard);
+    assert_eq!(code, Some(0), "{text}");
+    let told = "told · rehearsal · on ./in/orders.json as it is now, task late stops: an amount is missing: nothing is written";
+    assert_eq!(lines(&text), [format!("{told}{ready}")], "{text}");
+
+    // A name of the person's file reaches the author's own stop: what drives a terminal in it is
+    // written out.
+    let named = r#"fromjson | if any(.[]; .amount == "N/A") then error("no amount for \(.[1].customer)") else map(select(.status == "late")) end"#;
+    let hidden = day("N/A").replace("Contoso", "red\\u001b]0;owned\\u0007\u{202e}gpj");
+    let (code, text) = screen(&hidden, named);
+    assert_eq!(code, Some(0), "{text:?}");
+    let shown = r"task late stops: no amount for red\u{1b}]0;owned\u{7}\u{202e}gpj";
+    let said = lines(&text);
+    assert!(said.len() == 1 && said[0].contains(shown), "{said:?}");
+    let raw = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+    assert!(!text.contains(raw), "{text:?}");
+
+    let (code, text) = screen("", amounts);
+    assert_eq!(code, Some(0), "{text}");
+    let said = lines(&text);
+    let told = "told · rehearsal · on ./in/orders.json, which holds no data yet, task late stops: ";
+    assert_eq!(said.len(), 1, "{text}");
+    assert!(
+        said[0].starts_with(told) && said[0].ends_with(ready),
+        "{text}"
+    );
+
+    let (code, text) = screen(&day("80"), amounts);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        lines(&text),
+        Vec::<String>::new(),
+        "nothing stopped: {text}"
+    );
+}

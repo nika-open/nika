@@ -348,9 +348,11 @@ where
         // to fail NIKA-INFER-001 unknown provider `grok` (B18).
         let provider_id = crate::profile::canonical_provider(provider_id);
         let Some(profile) = self.profiles.iter().find(|p| p.id == provider_id) else {
+            // The model string whole, never cut at its `/`: a model computed at run can be a
+            // value the journal masks, which a part of it no longer is.
             return Err(ProviderError::Other {
                 reason: format!(
-                    "unknown provider '{provider_id}' · known providers: {}",
+                    "unknown provider in model '{model}' · known providers: {}",
                     crate::profile::CANONICAL_IDS.join(", ")
                 ),
             });
@@ -536,7 +538,9 @@ where
     /// (a 429 · 503 · 529 ends the call with its typed transient rejection,
     /// [`crate::retry::transient_rejection`]), plus the [`TransportReport`] a verb folds into
     /// its receipt. On failure the typed error stays intact — its transience drives the author's
-    /// `retry:` or the Session's own counted policy — and the report rides beside it.
+    /// `retry:` or the Session's own counted policy — and the report rides beside it. One
+    /// refusal of Anthropic's has a second round-trip, which the report counts
+    /// ([`crate::retry`]).
     ///
     /// # Errors
     ///
@@ -578,7 +582,7 @@ where
             let entry = crate::dispatch_journal::open();
             let result = if self.profile.wire == WireFormat::Anthropic {
                 Box::pin(wire::anthropic::infer_tracked(
-                    self, request, &mut sent, &mut route, &mut call,
+                    self, request, &mut sent, &mut route, &mut call, &mut None,
                 ))
                 .await
             } else if self.profile.wire == WireFormat::Gemini {
@@ -610,15 +614,17 @@ where
         }
         let mut call = None;
         let mut route = None;
+        let mut refused = None;
         // The attempt is boxed: its state machine would otherwise carry the largest wire future
         // inline, and a nested run (a workflow invoking a workflow) polls it from a deeper stack
         // than a 2 MiB thread affords (the pre-push gate's child-run test).
         let entry = crate::dispatch_journal::open();
-        let result = Box::pin(self.infer_once(request, &mut route, &mut call)).await;
+        let result = Box::pin(self.infer_once(request, &mut route, &mut call, &mut refused)).await;
         if let Some(entry) = entry {
             entry.settle(call.as_ref(), result.is_ok());
         }
         report.record(call);
+        report.asked_again(refused);
         match result {
             Ok(mut response) => {
                 crate::overflow::mark_silent_overflow(&mut response, window);
@@ -653,16 +659,18 @@ where
         })
     }
 
-    /// One round-trip on the profile's wire.
+    /// One round-trip on the profile's wire; `refused` names the answer Anthropic's wire had the
+    /// same request sent once more after.
     async fn infer_once(
         &self,
         request: InferRequest,
         route: &mut Option<crate::retry::BillingRoute>,
         call: &mut Option<nika_types::cost::InferenceCall>,
+        refused: &mut Option<u16>,
     ) -> Result<InferResponse, ProviderError> {
         match self.profile.wire {
             WireFormat::Anthropic => {
-                wire::anthropic::infer_routed(self, request, route, call).await
+                wire::anthropic::infer_routed(self, request, route, call, refused).await
             }
             WireFormat::OpenAiCompat => {
                 wire::openai_compat::infer_routed(self, request, route, call).await
@@ -887,7 +895,15 @@ mod tests {
         let reg = ProviderRegistry::without_http(hermetic());
         let err = reg.resolve("acme/gpt-99").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("unknown provider 'acme'"), "{msg}");
+        assert!(
+            msg.contains("unknown provider in model 'acme/gpt-99'"),
+            "{msg}"
+        );
+        assert_eq!(
+            msg.matches("acme").count(),
+            1,
+            "the model string is quoted whole, and no part of it alone: {msg}"
+        );
         assert!(msg.contains("anthropic"), "lists knowns: {msg}");
         assert!(msg.contains("ollama"), "lists knowns: {msg}");
     }

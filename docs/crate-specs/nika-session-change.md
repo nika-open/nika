@@ -131,6 +131,10 @@ Two typed readings joined these modules on 2026-10-08, so every host reads the s
   `is_error`, `ends_turn`: Nika's loop parks its run on it; MCP returns the text). The session
   implements it against its own state; a loop or a transport only lists and relays, and no reply
   grants anything. The Session writer owns the contract's evolution.
+- `meaning` (22 December 2026, the ADR-144 amendment of that date) — what survived of the request,
+  clause by clause, from the compiler's own obligation ledger, and what a revision changed of it.
+  Pure: an outcome or a ledger in, words out. Its contract is written in `nika-session.md`; the
+  session decides when the view is shown, and keeps `nika_session::meaning`.
 - `lang` (19 October 2026, the ADR-144 amendment of that date) — the language the person speaks
   (`Lang`, read from their own lines) and the words the unit says in it. Beside it are
   `review::fr`, the review's lines in French, and `work::understood`, what the Session keeps of

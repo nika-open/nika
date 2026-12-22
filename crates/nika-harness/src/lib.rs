@@ -43,6 +43,7 @@ pub mod run_acp;
 mod scratch;
 mod session_folder;
 pub mod spawn;
+mod way_out;
 pub mod wire;
 
 pub use authoring::acp::codex::project_config as codex_project_config;
@@ -66,7 +67,7 @@ pub use offer::{
 };
 pub use probe::{
     AdapterProbeRow, LoginCheck, PresenceFact, VersionPin, judge_version, parse_version,
-    presence_facts, probe_adapters, probe_adapters_sync,
+    presence_facts, presence_facts_within, probe_adapters, probe_adapters_sync,
 };
 pub use registry::{AdapterRow, AuthProbe, DISABLE_ENV, registry, registry_with};
 pub use run_acp::{AcpOneShot, AcpOneShotRefused, meet_acp_one_shot};

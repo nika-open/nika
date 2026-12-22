@@ -53,10 +53,7 @@ use crate::analyzer::status_gate::{
     StatusBindings, collect_bad_literals, collect_status_refs, judge_gate, status_bindings,
 };
 
-/// The `when:`-observable terminal statuses (spec `03-dag.md` §Task
-/// states — `pending`/`running` are non-terminal and never observable
-/// by a gate, which evaluates once all deps are terminal).
-pub const STATUS_VOCAB: [&str; 4] = ["success", "failure", "skipped", "cancelled"];
+pub use crate::analyzer::status_gate::STATUS_VOCAB;
 
 /// What a gate-reachability finding is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

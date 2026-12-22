@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_check::{CheckReport, CostCeiling};
+use nika_check::{CheckReport, CostCeiling, TaskCost};
 use nika_providers::ExecutionAccessPlan;
 use nika_providers::probe::ProviderProbe;
 use nika_providers::resolve_access::PinRefusal;
@@ -34,7 +34,7 @@ pub(crate) use nika_check::analyzer::unpriced_cloud_seat;
 /// (audit-before-run) · the required-input preflight below · the budget
 /// floor over the work still to run ([`budget_floor_refusal_remaining`]:
 /// `settled` names the tasks a resumed journal completed) · the MODELS rung
-/// over the seats this run uses · the access plan — all refuse BEFORE the
+/// over the seats this run still uses · the access plan — all refuse BEFORE the
 /// prologue, so a refused run emits zero events and spends zero tasks.
 pub(crate) fn gates_with_transport(
     wf: &RawWorkflow,
@@ -68,8 +68,10 @@ pub(crate) fn gates_with_transport(
     ) {
         return Err(err);
     }
-    let model_probes = if planless_harness { &[][..] } else { probes };
-    if let Some(err) = models_refusal(wf, report, model_override, overrides, (model_probes, plan)) {
+    // A harness attached without a plan judges its own models: only their names are read here.
+    let model_probes = (!planless_harness).then_some(probes);
+    let effective = (model_override, overrides);
+    if let Some(err) = models_refusal(wf, report, effective, (model_probes, plan), settled) {
         return Err(err);
     }
     // One Door · wave 1: a frozen plan IS the access admission — the
@@ -83,7 +85,6 @@ pub(crate) fn gates_with_transport(
             if let Some(err) = plan_refusal(plan) {
                 return Err(err);
             }
-            let effective = (model_override, overrides);
             if let Some(detail) = seated_file_credential(wf, report, effective, plan) {
                 return Err(RuntimeError::CredentialStoreReached { detail });
             }
@@ -475,7 +476,7 @@ pub fn plan_refusal(plan: &ExecutionAccessPlan) -> Option<RuntimeError> {
 }
 
 /// The budget-floor admission gate — `Some` run-abort error (NIKA-1709)
-/// when the workflow's unavoidable cost floor already exceeds the budget
+/// when the workflow's exposure at its declared limits already exceeds the budget
 /// the run was launched under. The ONE constructor both admission
 /// surfaces speak: the CLI's standalone preflight calls this same
 /// function and never reaches `run`, so the gate here is
@@ -656,7 +657,10 @@ pub fn budget_floor_refusal_remaining(
     };
     let floor =
         models_floor + priced_builtin_floor(&unsettled(wf, settled)) + mcp_floor(report, settled);
-    let message = floor_refusal(floor, budget)?;
+    let start: &dyn Fn(&TaskCost) -> Option<usize> = &|task| starting_route(plan?, task);
+    let models = (!seated_on_harness).then_some(start);
+    let message =
+        with_mcp_rows(cost, report, settled).floor_refusal_in(wf, floor, budget, models)?;
     Some(RuntimeError::BudgetFloor { message })
 }
 
@@ -668,12 +672,15 @@ fn start_floor(cost: &CostCeiling, plan: Option<&ExecutionAccessPlan>) -> f64 {
     let Some(plan) = plan else {
         return cost.min_path_total_usd;
     };
-    cost.min_path_from(|task| {
-        let (id, routes) = (&task.task, &task.routes);
-        let listed = routes.len() >= 2 && plan.task_route_count(id) == routes.len();
-        let first = routes.first().map(String::as_str);
-        listed.then(|| nika_providers::RouteWalk::of(Some(plan), id, first).route())
-    })
+    cost.min_path_from(|task| starting_route(plan, task))
+}
+
+/// The route of its `fallback:` list the frozen `plan` starts `task` on, `None` without a list.
+fn starting_route(plan: &ExecutionAccessPlan, task: &TaskCost) -> Option<usize> {
+    let (id, routes) = (&task.task, &task.routes);
+    let listed = routes.len() >= 2 && plan.task_route_count(id) == routes.len();
+    let first = routes.first().map(String::as_str);
+    listed.then(|| nika_providers::RouteWalk::of(Some(plan), id, first).route())
 }
 
 /// The cost envelope of the work still to run: `cost` without the tasks in
@@ -727,6 +734,22 @@ fn mcp_floor(report: &CheckReport, settled: &BTreeSet<String>) -> f64 {
     usd_of_nano(nano)
 }
 
+/// `cost` with the `mcp:` rows [`mcp_floor`] counts: a re-check under a model override holds
+/// none of its own, and the refusal would name another task for their price.
+fn with_mcp_rows<'c>(
+    mut cost: Cow<'c, CostCeiling>,
+    report: &CheckReport,
+    settled: &BTreeSet<String>,
+) -> Cow<'c, CostCeiling> {
+    let mut calls = (report.cost.mcp.iter())
+        .filter(|call| !settled.contains(&call.task))
+        .peekable();
+    if cost.mcp.is_empty() && calls.peek().is_some() {
+        cost.to_mut().mcp = calls.cloned().collect();
+    }
+    cost
+}
+
 /// `nano` nano-USD in USD, converted once from the integer sum, as the card
 /// converts it.
 #[allow(
@@ -751,17 +774,24 @@ fn unsettled<'w>(wf: &'w RawWorkflow, settled: &BTreeSet<String>) -> Cow<'w, Raw
 
 /// The MODELS rung `nika check` applies to a literal seat, over every seat
 /// this run uses before any effect, literal or rendered: the ONE resolver's
-/// refusal (through a declared default, as the check's rung reads it), then
-/// the thinking, capacity and classification laws (a decision model asked
-/// where it cannot answer · `NIKA-INFER-008`). A report judged over a
-/// template never saw the value a binding gave it, so the run re-derives the
-/// rung here and refuses NIKA-1707 with the rung's own words.
-fn models_refusal(
+/// refusal (through a declared default, as the check's rung reads it) and the
+/// models their provider no longer answers, then the thinking, capacity and
+/// classification laws (a decision model asked where it cannot answer ·
+/// `NIKA-INFER-008`). A report judged over a template never saw the value a
+/// binding gave it, so the run re-derives the rung here and refuses NIKA-1707
+/// with the rung's own words. A task in `settled` is served from the resumed
+/// journal and calls no model, so nothing here judges it. Without `probes`
+/// only the names are read.
+///
+/// The launch gate asks here; a host that resumes a journal asks first, before
+/// the resume touches anything.
+#[must_use]
+pub fn models_refusal(
     wf: &RawWorkflow,
     report: &CheckReport,
-    model_override: Option<&str>,
-    overrides: &BTreeMap<String, Value>,
-    (probes, plan): (&[ProviderProbe], Option<&ExecutionAccessPlan>),
+    (model_override, overrides): (Option<&str>, &BTreeMap<String, Value>),
+    (probes, plan): (Option<&[ProviderProbe]>, Option<&ExecutionAccessPlan>),
+    settled: &BTreeSet<String>,
 ) -> Option<RuntimeError> {
     let seated = effective_workflow(wf, model_override, overrides);
     let owned;
@@ -777,28 +807,45 @@ fn models_refusal(
         .models
         .iter()
         .filter_map(|m| {
+            let tasks: Vec<String> = (m.tasks.iter())
+                .filter(|task| !settled.contains(*task))
+                .cloned()
+                .collect();
+            if tasks.is_empty() && !m.tasks.is_empty() {
+                return None;
+            }
             let judged = match nika_check::static_literal_of(wf, &m.model) {
                 Some(default) => default.as_str()?,
                 None if m.model.contains("${{") => return None,
                 None => m.model.as_str(),
             };
-            let refused = nika_providers::resolve_refusals_per_task(judged, &m.tasks, probes, plan);
+            let refused = match probes {
+                Some(probes) => {
+                    nika_providers::launch_refusals_per_task(judged, &tasks, probes, plan)
+                        .into_iter()
+                        .map(|(refusal, _)| refusal)
+                        .collect()
+                }
+                None => Vec::from_iter(nika_providers::resolve_refusal(judged)),
+            };
             let why: Vec<String> = (refused.into_iter())
-                .map(|(refusal, _)| format!("`{judged}` · {}", refusal.why))
+                .map(|refusal| format!("`{judged}` · {}", refusal.why))
                 .collect();
             (!why.is_empty()).then(|| why.join(" · "))
         })
         .collect();
-    why.extend(nika_check::thinking_findings(wf).into_iter().map(|f| f.why));
-    why.extend(nika_check::capacity_findings(wf).into_iter().map(|f| f.why));
+    let remains = |task: &String| !settled.contains(task);
+    let thinking = (nika_check::thinking_findings(wf).into_iter()).filter(|f| remains(&f.task));
+    why.extend(thinking.map(|f| f.why));
+    let capacity = (nika_check::capacity_findings(wf).into_iter()).filter(|f| remains(&f.task));
+    why.extend(capacity.map(|f| f.why));
     // Spec 02 §Decision models: a decision model the run seats (a `model:` that renders, the
     // operator's `--model`) is judged before any provider call, by the check's own
     // classification laws over the literal the run will ask. The file's own literal findings
     // already left its report dirty, refused by the trust gate.
     why.extend(
-        report
-            .classify_findings
-            .iter()
+        (report.classify_findings.iter())
+            .filter(|f| remains(&f.task))
             .map(|f| format!("`{}` · {}: {}", f.task, f.code, f.detail)),
     );
     let why = (!why.is_empty()).then(|| why.join(" · "))?;

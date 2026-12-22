@@ -104,6 +104,16 @@ loopback suites use a `cfg(test)` copy of the session's loopback peer (`reasoner
 ADR-150 records why. The decision seat's suite stays with the session, whose runtime suites
 script its System One peer.
 
+## 4b. The offered ceilings and the priced calls
+
+`ceilings` (the amounts a person is offered for a run, the one recommended and why, and
+`over_at_launch`: what a run may cost when its launch would refuse the ceiling for that cost alone,
+and the least amount offered that lets it start; no amount under a known floor is offered, for a
+run or for a schedule) and `priced` (a host's activity, each returned call with its cost and what
+the preparation spent so far) descended from the session's runtime on 2026-12-22, when the session
+stood at the 25,000-line wall of ADR-154. They hold no state of a conversation. What the session
+reads of a past run (`last_cost`, `evidence`) stays with it.
+
 ## 5. Admission evidence
 
 The member inherits the admission of its unit, as `nika-session-change` does. Gate 5 (mutation)
@@ -125,7 +135,8 @@ usage and a provider's refusal not used), asked with the whole conversation and 
 tools. `SessionReasoner::agent_model` names it for the paths that can lead (the provider reasoner);
 every other path keeps the round driver. `observe` fetches one public page with GET through the
 fetch client's guard (no private, local or credentialed address, 15 s, 512 KiB) and reports what a
-person would see of it, never its whole text.
+person would see of it (status, final address, type, title, size), never its text, and says so in
+its own reply.
 
 `reasoner::agent_seat` (feature `access-harness`) opens the conversation a subscription seat chosen
 over ACP leads with its agent's own loop: the registry row the choice names under its audited

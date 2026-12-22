@@ -16,7 +16,9 @@ pub use authority::{
 };
 pub mod config;
 pub mod knowledge;
+mod next;
 pub mod observe;
+mod rehearsed;
 mod render;
 mod sidecar;
 pub use crate::serve_args::NativeAuthoringArgs;
@@ -340,17 +342,25 @@ fn run_with_capture(
         Ok(None) => (None, None),
         Err(failure) => return failure,
     };
-    // A named destination this compile did not write: what is there remains; only its
-    // presence is read, never through a link, never its bytes.
     let existing = dest
-        .filter(|path| written.is_none() && Path::new(path.as_str()).symlink_metadata().is_ok())
-        .map(String::as_str);
+        .map(String::as_str)
+        .filter(|path| written.is_none() && remains(path));
     let notes = render::Notes {
         plan: note.as_ref(),
         declined: declined.as_ref(),
         ignore: ignore.as_ref(),
     };
-    render::outcome(&outcome, written, existing, notes, args.json)
+    let door = next::Door::here(args, authority, &request);
+    render::outcome(&outcome, written, existing, notes, &door)
+}
+
+/// Why a destination that holds something is not written.
+const DESTINATION_EXISTS: &str = "destination exists; pass --force to overwrite";
+
+/// Whether something is at a named destination this compile did not write: only its presence is
+/// read, never through a link, never its bytes.
+fn remains(path: &str) -> bool {
+    Path::new(path).symlink_metadata().is_ok()
 }
 
 /// Only a Ready candidate with a named destination is written there, and counted as a draft;
@@ -393,7 +403,8 @@ fn write_ready<'a>(
 /// configuration (the strategy · the knowledge source · the reasoning effort: the flags over the
 /// environment, through the parser every door shares; a decision seat alone reads the effort
 /// only, the deterministic door nothing), then the authority under that strategy. A typed
-/// multiplicity the authority cannot honor is refused here, with zero calls.
+/// multiplicity the authority cannot honor is refused here, with zero calls, and so is a
+/// destination the write would refuse.
 fn authoring_setup(
     args: &CompileArgs,
     authority: &AuthoringAuthority,
@@ -404,6 +415,16 @@ fn authoring_setup(
             config: None,
             authority: None,
         });
+    }
+    // The write would refuse this name: it is refused before a request is paid for.
+    let dest = args.dest.as_ref().or(args.output.as_ref());
+    if !args.force && dest.is_some_and(|dest| remains(dest)) {
+        return Err(render::failure(
+            "destination",
+            DESTINATION_EXISTS,
+            exit::ENV,
+            args.json,
+        ));
     }
     let (explicit, env) = (
         explicit_settings(args),
@@ -558,12 +579,7 @@ fn workflow_id(dest: &str) -> String {
 }
 
 fn materialize(dest: &Path, candidate: &str, force: bool) -> std::io::Result<TraceIgnore> {
-    let conflict = || {
-        std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "destination exists; pass --force to overwrite",
-        )
-    };
+    let conflict = || std::io::Error::new(std::io::ErrorKind::AlreadyExists, DESTINATION_EXISTS);
     // Refuse ordinary conflicts before touching even the trace-protection file.
     if !force && dest.symlink_metadata().is_ok() {
         return Err(conflict());

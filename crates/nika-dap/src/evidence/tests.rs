@@ -170,7 +170,12 @@ fn seal_with(
         "workflow": workflow_hash,
         "engine": engine,
     });
-    let preimage = preimage(HashDomain::Trace, 1, &covers);
+    seal_over(sk, pk, &covers)
+}
+
+/// The seal event over `covers`, signed by `sk`.
+fn seal_over(sk: &minisign::SecretKey, pk: &str, covers: &Value) -> Event {
+    let preimage = preimage(HashDomain::Trace, 1, covers);
     let sig_box = minisign::sign(None, sk, Cursor::new(preimage.as_bytes()), None, None)
         .expect("the seal signs");
     Event::new(
@@ -782,7 +787,15 @@ fn the_manifest_attests_the_original_and_names_the_class() {
         .as_array()
         .expect("the key list");
     for key in [
-        "output", "outcome", "detail", "delta", "message", "choices", "items", "warning",
+        "carried_records",
+        "output",
+        "outcome",
+        "detail",
+        "delta",
+        "message",
+        "choices",
+        "items",
+        "warning",
     ] {
         assert!(fields.contains(&json!(key)), "the policy names {key}");
     }
@@ -856,6 +869,16 @@ fn verify_md_teaches_both_classes() {
         redacted.contains("INTEGRITY, not its CONTENT"),
         "the corollary leads: {redacted}"
     );
+    for said in [
+        "what a gate showed (prompt · choices · values)",
+        "what was answered",
+        "redaction.fields",
+        "A sha256 is not encryption",
+        "who answered a gate (`operator`)",
+        "the paths, programs and hosts the workflow's file writes out",
+    ] {
+        assert!(redacted.contains(said), "{said}: {redacted}");
+    }
     assert!(
         redacted.contains("trace.projection_sha256"),
         "the offline check is named"
@@ -881,5 +904,347 @@ fn verify_md_teaches_both_classes() {
         full.contains("CONTENT") && full.contains("sensitively"),
         "the full class SAYS it carries content: {full}"
     );
+    let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+}
+
+/// Every file of a written pack, with its text.
+fn files_of(dir: &Path) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = std::fs::read_dir(dir)
+        .expect("the pack directory")
+        .map(|entry| {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name().expect("a name").to_string_lossy();
+            let text = std::fs::read_to_string(&path).expect("a text file");
+            (name.into_owned(), text)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The content each run shape below carries, in every field that holds some: an account number,
+/// made up (no bank holds it, its check digits do not add up).
+const CONTENT: &str = "GB00TEST12345612345678";
+
+/// Runs as the engine journals them: one that succeeded (a seat's words, its tool call, the
+/// image it asked for, a classification, the run's outputs), one that failed (the error's
+/// words, the outputs it still published), one whose fetch failed (each hop's address with its
+/// query), then the shapes of [`runs_at_a_gate`].
+fn runs_with_content() -> Vec<(&'static str, Vec<Event>)> {
+    let quoted = format!("\"{CONTENT}\"");
+    let outcome = json!({"class": "success", "payload": {"value": CONTENT}}).to_string();
+    let failure = json!({"class": "failure", "payload": {"error": {"message": CONTENT}}});
+    let failure = failure.to_string();
+    let outputs = json!({ "text": CONTENT }).to_string();
+    let words = json!([{"title": "notice", "description": CONTENT}]).to_string();
+    let call = json!({"kind": "read", "locations": [CONTENT], "title": CONTENT}).to_string();
+    let asked = json!({"prompt": CONTENT, "status": "completed"}).to_string();
+    let image = json!({"folder_entry": format!("{CONTENT}.jpg")}).to_string();
+    let folder = json!({"skipped": [format!("{CONTENT}.txt")]}).to_string();
+    let chosen = json!({"choice": CONTENT}).to_string();
+    let hops = json!({"redirects": {"hops": [{"location": format!("/m?q={CONTENT}")}]}});
+    let hops = hops.to_string();
+    let message = format!("HTTP 404 from http://127.0.0.1/m?q={CONTENT}");
+    let started = || started_v2(&wf_semantic());
+    let succeeded = vec![
+        started(),
+        event(EventKind::InferClassified, &[("classification", &chosen)]),
+        event(
+            EventKind::AgentToolCallObserved,
+            &[("harness_tool_call", &call)],
+        ),
+        event(
+            EventKind::AgentImageRequestObserved,
+            &[("harness_image_request", &asked)],
+        ),
+        event(EventKind::AgentImageObserved, &[("harness_image", &image)]),
+        event(
+            EventKind::AgentImageFolderRead,
+            &[("harness_image_folder", &folder)],
+        ),
+        event(
+            EventKind::TaskCompleted,
+            &[
+                ("task", "ask"),
+                ("output", &quoted),
+                ("outcome", &outcome),
+                ("seat_transcript", CONTENT),
+                ("seat_notices", &words),
+            ],
+        ),
+        event(EventKind::WorkflowCompleted, &[("outputs", &outputs)]),
+    ];
+    let failed = vec![
+        started(),
+        event(
+            EventKind::TaskFailed,
+            &[("task", "ask"), ("detail", CONTENT), ("outcome", &failure)],
+        ),
+        event(
+            EventKind::WorkflowFailed,
+            &[("error_message", CONTENT), ("outputs", &outputs)],
+        ),
+    ];
+    let fetch = vec![
+        started(),
+        event(
+            EventKind::TaskFailed,
+            &[("task", "get"), ("outcome", &failure)],
+        ),
+        event(
+            EventKind::WorkflowFailed,
+            &[("error_message", &message), ("error_details", &hops)],
+        ),
+    ];
+    let mut runs = vec![
+        ("success", succeeded),
+        ("failure", failed),
+        ("fetch", fetch),
+    ];
+    runs.extend(runs_at_a_gate());
+    runs
+}
+
+/// Two legs of a run a person decides: one waiting at the gate (the message shown, its choices,
+/// the values in it, the files the run wrote, named after one), one answered (what was asked
+/// and what was typed, the condition as the file writes it, the reason it gives, the path each
+/// permit was judged on, a seat's session, its refusal, the image sent to it).
+fn runs_at_a_gate() -> [(&'static str, Vec<Event>); 2] {
+    let asked = format!("Pay to {CONTENT}?");
+    let choices = json!([CONTENT, "no"]).to_string();
+    let values = json!({ "iban": CONTENT }).to_string();
+    let path = format!("./out/{CONTENT}.md");
+    let written = json!({ &path: "unjudged" }).to_string();
+    let when = format!("with.iban == '{CONTENT}'");
+    let session = json!({"schema": "nika/harness-session@1", "session_id": CONTENT});
+    let session = session.to_string();
+    let refused = json!({"seat": "codex", "witness": CONTENT}).to_string();
+    let receipts = json!([{ "index": 0, "access_refused": {"witness": CONTENT} }]).to_string();
+    let sent = json!({ "path": path }).to_string();
+    let started = || started_v2(&wf_semantic());
+    let paused = vec![
+        started(),
+        event(
+            EventKind::WorkflowPaused,
+            &[
+                ("workflow", "pay"),
+                ("task", "approve"),
+                ("message", &asked),
+                ("choices", &choices),
+                ("values", &values),
+                ("written_paths", &written),
+            ],
+        ),
+    ];
+    let answered = vec![
+        started(),
+        event(
+            EventKind::ApprovalDecided,
+            &[
+                ("task", "approve"),
+                ("decision", "allow"),
+                ("question", &asked),
+                ("answer", CONTENT),
+            ],
+        ),
+        event(
+            EventKind::Declassify,
+            &[("task", "write"), ("from", "with.iban"), ("because", &when)],
+        ),
+        event(
+            EventKind::PermitChecked,
+            &[("task", "write"), ("plane", "fs"), ("gate", &path)],
+        ),
+        event(
+            EventKind::AgentSessionOpened,
+            &[("harness_session", &session)],
+        ),
+        event(EventKind::AgentVisionSent, &[("vision_image", &sent)]),
+        event(
+            EventKind::TaskSkipped,
+            &[
+                ("task", "note"),
+                ("when", &when),
+                ("route_receipts", &receipts),
+            ],
+        ),
+        event(
+            EventKind::TaskFailed,
+            &[("task", "ask"), ("access_refused", &refused)],
+        ),
+        event(EventKind::MemoryEntryRejected, &[("entry", &path)]),
+        event(EventKind::QuarantineRecorded, &[("manifest_error", &path)]),
+        event(EventKind::WorkflowFailed, &[("written_paths", &written)]),
+    ];
+    [("paused", paused), ("answered", answered)]
+}
+
+/// The default pack holds no content of the run, whatever the run settled as: not in the
+/// journal's projection, nor in the manifest, the receipt or `VERIFY.md`. The pack asked for in
+/// full keeps the exact bytes.
+#[test]
+fn no_file_of_a_redacted_pack_holds_the_runs_content() {
+    let workflow = stage("content-workflow", "pay.nika", WF_YAML);
+    let mut shown = Vec::new();
+    for (shape, events) in runs_with_content() {
+        let (raw, _) = chained(&events);
+        let name = format!("content-{shape}");
+        let (out, _) = pack_over(&name, &raw, Some(&workflow), &[]);
+        let files = files_of(&out);
+        let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["VERIFY.md", "journal.ndjson", "pack.json", "receipt.json"]
+        );
+        for (file, text) in &files {
+            for line in text.lines().filter(|line| line.contains(CONTENT)) {
+                let line: Value = serde_json::from_str(line).unwrap_or_default();
+                let keys: Vec<String> = (line["fields"].as_array().into_iter().flatten())
+                    .filter(|field| field["value"].to_string().contains(CONTENT))
+                    .map(|field| field["key"].to_string())
+                    .collect();
+                shown.push(format!("{shape} · {file} · {} {keys:?}", line["kind"]));
+            }
+        }
+        let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+
+        let (out, _) = pack_over_full(&format!("{name}-full"), &raw, Some(&workflow), &[]);
+        let journal = std::fs::read_to_string(out.join("journal.ndjson")).expect("the journal");
+        assert_eq!(journal, raw, "{shape}: a full pack keeps the exact bytes");
+        let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+    }
+    let _ = std::fs::remove_dir_all(workflow.parent().expect("parent"));
+    assert!(
+        shown.is_empty(),
+        "content in a redacted pack:\n{}",
+        shown.join("\n")
+    );
+}
+
+/// The seal of a failed run names the files its teardown moved aside. The default pack keeps
+/// every other fact the seal covers, in the journal's line and in the manifest, and the names
+/// ride as their sha256; the signature was judged over the original bytes.
+#[test]
+fn the_files_a_failed_run_left_are_named_by_no_redacted_pack() {
+    let (pk, sk) = keypair();
+    let sem = wf_semantic();
+    let path = format!("out/{CONTENT}.md");
+    let moved = json!({
+        "dir": ".nika/quarantine/one",
+        "outputs": [{"path": path, "quarantined_to": format!(".nika/quarantine/one/{CONTENT}.md")}],
+    });
+    let events = [started_v2(&sem), event(EventKind::WorkflowFailed, &[])];
+    let (mut raw, mut chain) = chained(&events);
+    let covers = json!({
+        "head": chain, "events": 2, "workflow": sem, "engine": "0.105.0",
+        "effects": {"exercised": 1}, "quarantine": moved, "a_later_fact": CONTENT,
+        "memory": {"v": 1, "stores": [
+            {"store": "default", "set_digest": "ab", "admitted_count": 2, "rejected": 0},
+            {"store": "notes", "error": path},
+        ]},
+    });
+    let seal = seal_over(&sk, &pk, &covers);
+    append_chained(&mut raw, &mut chain, &seal);
+    let keys = vec![(fingerprint(&pk), pk.clone())];
+
+    let (out, pack) = pack_over("seal-names", &raw, None, &keys);
+    for (file, text) in files_of(&out) {
+        assert!(!text.contains(CONTENT), "{file} names a file: {text}");
+    }
+    assert_eq!(pack["seal"]["verifies"], json!(true), "{}", pack["seal"]);
+    let projected = std::fs::read_to_string(out.join("journal.ndjson")).expect("journal written");
+    let line: Value =
+        serde_json::from_str(projected.lines().last().expect("the seal")).expect("a JSON line");
+    let text = field(&line, "covers")["value"].as_str().expect("a text");
+    let shipped: Value = serde_json::from_str(text).expect("covers is JSON");
+    assert_eq!(shipped, pack["seal"]["covers"], "one projection");
+    for key in ["head", "events", "workflow", "engine", "effects"] {
+        assert_eq!(shipped[key], covers[key], "{key} rides verbatim");
+    }
+    let stores = &shipped["memory"]["stores"];
+    assert_eq!(
+        stores[0], covers["memory"]["stores"][0],
+        "a store that reads"
+    );
+    assert_eq!(stores[1]["store"], json!("notes"));
+    for (cut, whole) in [
+        (&shipped["quarantine"], &moved.to_string()),
+        (&stores[1]["error"], &path),
+        (&shipped["a_later_fact"], &CONTENT.to_owned()),
+    ] {
+        assert_eq!(cut["sha256"], json!(sha256_hex(whole.as_bytes())), "{cut}");
+        assert!(cut["unavailable"].is_string(), "{cut}");
+    }
+    let named = pack["redaction"]["fields"].as_array().expect("the names");
+    for name in [
+        "covers.a_later_fact",
+        "covers.memory.stores.error",
+        "covers.quarantine",
+    ] {
+        assert!(named.contains(&json!(name)), "{name}: {named:?}");
+    }
+    assert_eq!(pack["redaction"]["placeholders"], json!(3));
+    let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+
+    let (out, pack) = pack_over_full("seal-names-full", &raw, None, &keys);
+    assert_eq!(
+        pack["seal"]["covers"], covers,
+        "a full pack keeps the seal whole"
+    );
+    let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+}
+
+/// A field neither list knows is redacted, and the manifest names it: a journal another version
+/// wrote never gives its content because this one does not know the field.
+#[test]
+fn a_field_this_version_does_not_know_is_redacted_and_named() {
+    let finished = event(
+        EventKind::TaskCompleted,
+        &[("task", "ask"), ("a_later_field", CONTENT)],
+    );
+    let (raw, _) = chained(&[started_v2(&wf_semantic()), finished, completed()]);
+    let (out, pack) = pack_over("unknown-field", &raw, None, &[]);
+    let projected = std::fs::read_to_string(out.join("journal.ndjson")).expect("journal written");
+    assert!(!projected.contains(CONTENT), "{projected}");
+    let named = pack["redaction"]["fields"].as_array().expect("the names");
+    assert!(named.contains(&json!("a_later_field")), "{named:?}");
+    assert_eq!(pack["redaction"]["placeholders"], json!(1));
+    let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
+}
+
+/// Nika 0.116.0 wrote the run's settlement into the journal beside its events: a line without
+/// `fields`, whose own keys hold the outputs and the error's words. They are redacted there, and
+/// the closed words an interrupted run ends on stay.
+#[test]
+fn a_settlement_line_gives_no_content() {
+    let (mut raw, mut chain) = chained(&[started_v2(&wf_semantic()), completed()]);
+    let settled = json!({
+        "kind": "run_settled", "status": "failed", "cause": "task", "chain": chain,
+        "outputs": {"iban": CONTENT}, "error": {"message": CONTENT},
+    });
+    let line = settled.to_string();
+    chain = sha256_hex(line.as_bytes());
+    let interrupted = json!({
+        "kind": "run_settled", "status": "interrupted", "cause": "operator", "chain": chain,
+        "execution": "01a29b33-cde4-7714-98f2-03499516f198",
+    });
+    let interrupted = interrupted.to_string();
+    raw.push_str(&[line.as_str(), &interrupted, ""].join("\n"));
+    let (out, pack) = pack_over("settlement-line", &raw, None, &[]);
+    assert_eq!(pack["trace"]["chain"], json!("intact"), "{pack}");
+    for (file, text) in files_of(&out) {
+        assert!(!text.contains(CONTENT), "{file}: {text}");
+    }
+    let projected = std::fs::read_to_string(out.join("journal.ndjson")).expect("journal written");
+    let lines: Vec<&str> = projected.lines().collect();
+    let cut: Value = serde_json::from_str(lines[2]).expect("a JSON line");
+    for key in ["kind", "status", "cause", "chain"] {
+        assert_eq!(cut[key], settled[key], "{key} rides verbatim");
+    }
+    for key in ["outputs", "error"] {
+        let digest = sha256_hex(settled[key].to_string().as_bytes());
+        assert_eq!(cut[key]["sha256"], json!(digest), "{key}");
+    }
+    assert_eq!(lines[3], interrupted, "closed words ride byte for byte");
     let _ = std::fs::remove_dir_all(out.parent().expect("parent"));
 }

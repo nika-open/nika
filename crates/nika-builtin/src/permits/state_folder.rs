@@ -41,6 +41,19 @@ impl FsBoundary {
         self.enforce(fs, path, FsAccess::Write).await
     }
 
+    /// [`Self::enforce_output`] of a file in `folder` whose name changes with its bytes: its
+    /// refusal offers the folder, never a name the next run would not give again.
+    pub(crate) async fn enforce_output_in<F: FsReadDyn>(
+        &self,
+        fs: &F,
+        folder: &str,
+        path: &str,
+    ) -> Result<(), BuiltinFailure> {
+        refuse_state_output(fs, path).await?;
+        self.enforce_within(fs, path, FsAccess::Write, Some(folder))
+            .await
+    }
+
     /// `paths`, a walk rooted at `root`, in their order, without the paths in a state folder
     /// when the walk leaves them out ([`Self::walk_skips_state_folders`]).
     pub(crate) async fn walk_keeps<F: FsReadDyn>(

@@ -926,11 +926,26 @@ fn append_paused_card(lines: &mut Vec<String>, view: &RunView, theme: &Theme) {
             &format!("paused · awaiting an answer for `{task}`")
         ),
     ));
+    if let Some(why) = view.paused_facts.asked_again.as_deref() {
+        let pieces = escape_controls(why).chars().map(String::from).collect();
+        push_wrapped(lines, theme, "asked again: ", pieces);
+    }
     if let Some(question) = view.paused_message.as_deref().and_then(quoted_question) {
-        lines.push(format!(
-            "    {}",
-            crate::vocab::hint(*theme, "question", &question)
-        ));
+        push_wrapped(lines, theme, "question: ", question.pieces);
+        if question.left_out > 0 {
+            let missing = format!(
+                "{} of the question · nika trace peek TRACE {task} prints it whole",
+                crate::vocab::count(question.left_out, "character")
+            );
+            lines.push(format!(
+                "    {}",
+                crate::vocab::hint(*theme, "not shown", &missing)
+            ));
+        }
+    }
+    for (label, text) in view.paused_facts.lines() {
+        let pieces = escape_controls(&text).chars().map(String::from).collect();
+        push_wrapped(lines, theme, label, pieces);
     }
     let gate = if paused_on_agent(view, task) {
         PausedGate::Agent
@@ -963,42 +978,59 @@ fn paused_on_agent(view: &RunView, task: &str) -> bool {
     })
 }
 
-/// The answer each gate binds. A confirm prompt (the stdlib default) takes a
-/// boolean, and the resume binds `yes`/`no` to it as the TTY does. An agent's
-/// harness gate also asks in `confirm`, but its answer stays the text typed,
-/// so only `true`/`false` grant or deny. Input/choice take a string; teaching
-/// `=true` on those modes burns the ticket (P11).
+/// The answer each gate binds, in the one command that gives it to the paused
+/// run: `nika run --answer … FILE` would start another run, and is never
+/// taught here. A confirm prompt (the stdlib default) takes a boolean, and the
+/// resume binds `yes`/`no` to it as the TTY does, and so does what an agent's
+/// harness asks. Input/choice take a string; teaching `=true` on those modes
+/// burns the ticket (P11).
 fn pause_answer_hint(task: &str, gate: PausedGate<'_>) -> String {
-    match gate {
-        PausedGate::Prompt(Some("input" | "choice")) => {
-            format!("nika run --answer {task}=\"your answer\" FILE")
-        }
-        PausedGate::Prompt(_) => {
-            format!("nika run --answer {task}=true FILE  (true or yes · false or no)")
-        }
-        PausedGate::Agent => format!("nika run --answer {task}=true FILE  (true or false)"),
-    }
+    let (value, takes) = match gate {
+        PausedGate::Prompt(Some("input" | "choice")) => ("\"your answer\"", ""),
+        PausedGate::Prompt(_) | PausedGate::Agent => ("true", "  (true or yes · false or no)"),
+    };
+    format!("nika run FILE --resume TRACE --answer {task}={value}{takes}")
 }
 
 /// The longest question the paused card prints, in characters of the
-/// printed form (escapes included), before the closing `…`.
-const QUESTION_MAX_CHARS: usize = 160;
+/// printed form (escapes included), before the closing `…`. A question a
+/// workflow writes fits whole; one that carries a fetched page does not, and
+/// the card then says how much it leaves out.
+const QUESTION_MAX_CHARS: usize = 4_000;
 
-/// A paused gate's question as one quoted terminal line, or `None` when it
-/// holds nothing printable. The text can carry content the run fetched, so
-/// nothing in it may act on the terminal or pass unseen: whitespace of any
-/// kind (a newline, a tab, a line separator) folds to one space; a control
-/// character (an escape sequence's lead byte, a bell, DEL, a C1 code) and an
-/// invisible format character (a bidirectional override, a zero-width
-/// character, a tag character) print as a visible `\u{…}` escape; `"` and
-/// `\` are escaped, so the text cannot close its quotes and append a line
-/// of its own. A long question is clipped with `…`, never inside an escape.
-fn quoted_question(message: &str) -> Option<String> {
-    let mut out = String::from("\"");
+/// The widest line the paused card draws, in characters.
+const CARD_WIDTH: usize = 100;
+
+/// What opens each line a wrap adds to the card: no text of a question opens
+/// a line of its own.
+const WRAP_MARK: &str = "| ";
+
+/// A paused gate's question, ready to wrap.
+struct QuotedQuestion {
+    /// The printed form between its quotes, escape by escape and character by
+    /// character: a line never breaks inside one.
+    pieces: Vec<String>,
+    /// How many characters of the question are not in it.
+    left_out: usize,
+}
+
+/// A paused gate's question between quotes, or `None` when it holds nothing
+/// printable. The text can carry content the run fetched, so nothing in it
+/// may act on the terminal or pass unseen: whitespace of any kind (a newline,
+/// a tab, a line separator) folds to one space; a control character (an
+/// escape sequence's lead byte, a bell, DEL, a C1 code) and an invisible
+/// format character (a bidirectional override, a zero-width character, a tag
+/// character) print as a visible `\u{…}` escape; `"` and `\` are escaped, so
+/// the text cannot close its quotes and append a line of its own. A question
+/// past [`QUESTION_MAX_CHARS`] ends with `…`, never inside an escape, and what
+/// it leaves out is counted.
+fn quoted_question(message: &str) -> Option<QuotedQuestion> {
+    let mut pieces = vec!["\"".to_owned()];
     let mut printed = 0;
-    let mut clipped = false;
+    let mut left_out = 0;
     let mut blank = true;
-    for c in message.trim().chars() {
+    let message = message.trim();
+    for (at, c) in message.char_indices() {
         let piece = if c.is_whitespace() {
             if blank {
                 continue;
@@ -1016,22 +1048,54 @@ fn quoted_question(message: &str) -> Option<String> {
         };
         let width = piece.chars().count();
         if printed + width > QUESTION_MAX_CHARS {
-            clipped = true;
+            left_out = message[at..].chars().count();
             break;
         }
-        out.push_str(&piece);
+        pieces.push(piece);
         printed += width;
     }
     if printed == 0 {
         return None;
     }
-    let kept = out.trim_end().len();
-    out.truncate(kept);
-    if clipped {
-        out.push('…');
+    if left_out > 0 {
+        pieces.push("…".to_owned());
     }
-    out.push('"');
-    Some(out)
+    pieces.push("\"".to_owned());
+    Some(QuotedQuestion { pieces, left_out })
+}
+
+/// Add `label` and `pieces` to the card, wrapped at [`CARD_WIDTH`]: after a
+/// space where the line holds one, anywhere between two pieces otherwise.
+/// Every added line opens with [`WRAP_MARK`], and the lines joined without it
+/// are the text again.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn push_wrapped(lines: &mut Vec<String>, theme: &Theme, label: &str, pieces: Vec<String>) {
+    const INDENT: &str = "    ";
+    let mut open = label;
+    let mut line: Vec<String> = Vec::new();
+    let mut width = INDENT.len() + open.len();
+    let mut push = |open: &str, line: &[String]| {
+        let text = format!("{open}{}", line.concat());
+        lines.push(format!("{INDENT}{}", theme.paint(Role::Dim, &text)));
+    };
+    for piece in pieces {
+        let more = piece.chars().count();
+        if width + more > CARD_WIDTH && !line.is_empty() {
+            let after_space = line.iter().rposition(|piece| piece == " ");
+            let rest = line.split_off(after_space.map_or(line.len(), |at| at + 1));
+            push(open, &line);
+            open = WRAP_MARK;
+            width = INDENT.len() + open.len();
+            width += rest
+                .iter()
+                .map(|piece| piece.chars().count())
+                .sum::<usize>();
+            line = rest;
+        }
+        line.push(piece);
+        width += more;
+    }
+    push(open, &line);
 }
 
 /// The Unicode format characters (general category Cf): invisible, yet they
@@ -1085,6 +1149,64 @@ pub fn clip_escaped(escaped: &str, max: usize) -> &str {
         }
         _ => kept,
     }
+}
+
+/// `text` escaped, in at most `cells` characters: past them its middle is cut, with a mark, so
+/// that its end stays. An escape is kept whole or not at all.
+#[must_use]
+pub fn middle_cut(text: &str, cells: usize) -> String {
+    let shown = escape_controls(text);
+    if shown.chars().count() <= cells {
+        return shown.into_owned();
+    }
+    let units: Vec<String> = (text.chars())
+        .map(|c| escape_controls(c.encode_utf8(&mut [0; 4])).into_owned())
+        .collect();
+    let mut left = cells.saturating_sub(1);
+    let (mut head, mut tail) = (0, units.len());
+    while head < tail {
+        // One from each end in turn, the start first.
+        let at_head = head <= units.len() - tail;
+        let next = if at_head { head } else { tail - 1 };
+        let width = units[next].chars().count();
+        if width > left {
+            break;
+        }
+        left -= width;
+        if at_head {
+            head += 1;
+        } else {
+            tail -= 1;
+        }
+    }
+    format!("{}…{}", units[..head].concat(), units[tail..].concat())
+}
+
+/// `text` over lines of at most `cells` characters, nothing left out: a line ends at a space,
+/// else before the last `.` or `[` it holds, so that a reference breaks between two of its
+/// parts, else where it is full.
+#[must_use]
+pub fn wrapped(text: &str, cells: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while rest.chars().count() > cells {
+        let full = clip_escaped(rest, cells);
+        let at = if rest[full.len()..].starts_with([' ', '.', '[']) {
+            full.len()
+        } else {
+            (full.rfind(' '))
+                .or_else(|| full.rfind(['.', '[']))
+                .filter(|at| *at > 0)
+                .unwrap_or(full.len())
+        };
+        if at == 0 {
+            break;
+        }
+        lines.push(rest[..at].to_owned());
+        rest = rest[at..].trim_start_matches(' ');
+    }
+    lines.push(rest.to_owned());
+    lines
 }
 
 // `&Theme` (not by-value) to match the `frame`/`verdict_frame` borrow that

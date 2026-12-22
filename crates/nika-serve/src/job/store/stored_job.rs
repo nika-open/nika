@@ -114,6 +114,9 @@ impl StoredJob {
                 Ok(settlement.clone())
             })
             .transpose()?;
+        if let Some(settlement) = &mut self.record.settlement {
+            super::diagnosis::made_whole(settlement, &self.record.error_message);
+        }
         self.record.paused_outputs = None;
         self.record.paused_receipt = None;
         if self.record.status == JobStatus::Paused

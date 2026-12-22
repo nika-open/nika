@@ -106,6 +106,7 @@ tasks:
         input: { r: "${{ with.r }}", diff: "${{ with.diff }}", lenses: "${{ with.lenses }}" }
         expression: >-
           .diff as $d | .lenses as $l
+          | if all(.r[]; . == null) then error("no reviewer answered, so nothing was reviewed: the trace says why") else . end
           | [.r | to_entries[] | select(.value != null) | .key as $k
              | .value.findings[] | . + {lens: $l[$k].name,
                  quoted: ((.quote | gsub("^[+\\- \\t]+|\\s+$"; "")) as $q
@@ -152,10 +153,11 @@ tasks:
     with:
       ref: ${{ tasks.referee.output }}
       g: ${{ tasks.grounded.output }}
+      r: ${{ tasks.review.output }}
     invoke:
       tool: "nika:jq"
       args:
-        input: { ref: "${{ with.ref }}", g: "${{ with.g }}" }
+        input: { ref: "${{ with.ref }}", g: "${{ with.g }}", r: "${{ with.r }}", lenses: "${{ const.lenses }}" }
         expression: >-
           . as $in
           | (.g | map({key: (.id | tostring), value: .}) | from_entries) as $by
@@ -165,7 +167,9 @@ tasks:
              | {file: $src[0].file, quote: ([$src[] | select(.quoted)] + $src)[0].quote,
                 severity, title, why, fix, lenses: ([$src[].lens] | unique)}]
           | sort_by($rank[.severity]) as $f
-          | {summary: $in.ref.summary, findings: $f}
+          | [[$in.lenses, $in.r] | transpose[] | select(.[1] == null) | .[0].name] as $silent
+          | {summary: ((if $silent == [] then "" else "Not reviewed for \($silent | join(", ")): no answer came back. " end) + $in.ref.summary),
+             not_reviewed: $silent, findings: $f}
     extract:
       n: ".findings | length"
 

@@ -10,16 +10,18 @@
 //! then the `mode:` extraction (`nika-extract`) — `mode: jq`
 //! composes THIS crate's one jq engine (`data::jq`), never a second one.
 
+pub(crate) mod body;
 mod challenge;
 mod notify;
 mod response;
-mod web_link;
+
+pub(crate) use response::{masked, masked_value};
 
 pub(crate) use challenge::names_a_challenge;
 
 use bytes::Bytes;
 use nika_cap::JqClock;
-use nika_extract::{ExtractMode, ExtractOptions};
+use nika_extract::{ExtractMode, ExtractOptions, web_link};
 use nika_kernel::io::clock::ClockDyn;
 use nika_kernel::io::fs::{FsMetaDyn, FsReadDyn};
 use nika_kernel::io::http::{
@@ -152,7 +154,15 @@ pub(crate) fn net_security_failure(e: &HttpError) -> Option<BuiltinFailure> {
         )),
         HttpError::SsrfBlocked { url } => Some(BuiltinFailure::new(
             crate::permits::SEC_SSRF,
-            format!("SSRF blocked · `{url}` resolves to a loopback/private/metadata target"),
+            match e.blocked_scheme() {
+                Some(scheme) => format!(
+                    "SSRF blocked · `{url}` is not an address this tool requests: its scheme is \
+                     `{scheme}`, not `http` or `https`"
+                ),
+                None => {
+                    format!("SSRF blocked · `{url}` resolves to a loopback/private/metadata target")
+                }
+            },
         )),
         HttpError::ConnectionLeftOrigin { host } => Some(BuiltinFailure::new(
             crate::permits::SEC_LEAVES,
@@ -279,17 +289,16 @@ pub(crate) async fn fetch_with_clock<
 /// decoded then run through the
 /// `mode:` extraction (default `markdown` · extract-modes-v0.1.md).
 ///
-/// CANCEL SAFETY: dropping this future detaches — it does NOT stop an
-/// in-flight extraction. A dropped `spawn_blocking` keeps running to
-/// completion on its pool thread, so the L3 timeout path leaves a
-/// bounded orphan, never unbounded work. The bound is two-sided:
-/// MEMORY by the L1 http 64 MiB body cap, and TIME by the extractor's
-/// own guarantees — the depth guard rejects pathological nesting in
-/// O(cap) BEFORE any parse (so a hostile body can't spin or, via
-/// htmd's recursive rcdom `Drop`, abort the whole process), and every
-/// mode is otherwise linear in the (capped) body. A panic inside the
-/// closure unwinds (workspace `panic = "unwind"`) to a `JoinError`
-/// handled at the call site — it is never a process-wide abort.
+/// CANCEL SAFETY: dropping this future stops an in-flight extraction.
+/// A dropped `spawn_blocking` keeps its pool thread, so the extraction
+/// asks as it goes whether its caller left (`nika_extract::while_wanted`)
+/// and ends there; a `mode: jq` program is stopped by its own cancel. The
+/// work is bounded besides: MEMORY by the L1 http 64 MiB body cap, TIME
+/// by the extractor's budgets (nesting refused before any parse, then the
+/// tree and its Markdown counted against the size of the page). A panic
+/// inside the closure unwinds (workspace `panic = "unwind"`) to a
+/// `JoinError` handled at the call site — it is never a process-wide
+/// abort.
 ///
 /// The echo scan's warning rides beside the outcome (ADR-157): a connection fetch's response and
 /// extracted value are scanned for its credential before release ([`crate::net_echo`]); the
@@ -385,7 +394,7 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     } = call;
     // The bounded-crawl family owns its arg surface and output shape.
     if args.contains_key("traverse") {
-        return crate::net_traverse::traverse(http, url, args).await;
+        return crate::net_traverse::traverse(http, url, args, (secrets, deadline)).await;
     }
     let response_policy = response::Policy::parse(args, C)?.with_secrets(secrets);
     let method = opt_str(args, "method", C)?.unwrap_or("GET").to_uppercase();
@@ -458,20 +467,33 @@ async fn fetch_value<H: HttpGetDyn + HttpPostDyn, F: FsReadDyn + FsMetaDyn, K: C
     Ok(response_policy.finish(&response, url, body))
 }
 
+/// Run an extraction on the blocking pool for as long as this future is awaited. Dropping it closes
+/// the helper process that evaluates a `mode: jq` program (a registered `nika_dataflow::jq`
+/// isolation) and ends the reading of a page.
+pub(crate) async fn while_read<T: Send + 'static>(
+    code: &'static str,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, BuiltinFailure> {
+    let cancel = nika_dataflow::jq::JqCancel::new();
+    let _cancelled_on_drop = cancel.on_drop();
+    tokio::task::spawn_blocking(move || {
+        let left = cancel.clone();
+        nika_extract::while_wanted(move || left.is_cancelled(), || cancel.scope(read))
+    })
+    .await
+    .map_err(|e| {
+        BuiltinFailure::new(code, format!("extraction task failed: {e}"))
+            .with_failure(RequestFailure::Other)
+    })
+}
+
 /// The body of an accepted answer, extracted on the blocking pool (split out of `fetch_value`
-/// at the 100-line ratchet). Dropping this future cancels a `mode: jq` extraction: the helper
-/// process evaluating it (a registered `nika_dataflow::jq` isolation) is closed. A body that
+/// at the 100-line ratchet). Dropping this future ends the extraction ([`while_read`]). A body that
 /// cannot be read in its mode is `extract`; a task that did not finish never judged the body,
 /// so it is `other` (#2361).
 async fn extracted(plan: ExtractPlan, code: &'static str) -> BuiltinOutcome {
-    let cancel = nika_dataflow::jq::JqCancel::new();
-    let _cancelled_on_drop = cancel.on_drop();
-    tokio::task::spawn_blocking(move || cancel.scope(|| plan.run(code)))
+    while_read(code, move || plan.run(code))
         .await
-        .map_err(|e| {
-            BuiltinFailure::new(code, format!("extraction task failed: {e}"))
-                .with_failure(RequestFailure::Other)
-        })
         .and_then(|result| {
             result.map_err(|failure| {
                 if failure.code == code {
@@ -629,7 +651,9 @@ impl ExtractPlan {
                     BuiltinFailure::new(code, "internal: mode jq reached without a jq expression")
                 })?;
                 let text = decode_utf8_strict(&self.body, code)?;
-                let input: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+                // RFC 8259 §8.1: a parser may ignore a leading byte order mark.
+                let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+                let input: serde_json::Value = serde_json::from_str(text).map_err(|e| {
                     BuiltinFailure::new(code, format!("response is not JSON (mode: jq): {e}"))
                 })?;
                 // Compose THE jq engine (data::jq · one data language · the
@@ -640,53 +664,89 @@ impl ExtractPlan {
                     serde_json::Value::String(expression),
                 );
                 jq_args.insert("input".to_owned(), input);
-                crate::data::jq_with_clock(&jq_args, self.jq_clock)
+                // No value or several is the fetch's own failure (stdlib §extract modes · `jq`).
+                // An error the program raises keeps the engine's code: a `retry.on_codes` that
+                // polls a server names it (spec 08 · H19).
+                crate::data::jq_with_clock(&jq_args, self.jq_clock).map_err(|mut failure| {
+                    if crate::data::not_one_value(&failure) {
+                        failure.code = code;
+                    }
+                    failure
+                })
             }
             // feed gets RAW BYTES: feed-rs owns charset detection (XML
             // prolog + BOM) — pre-transcoding would leave a stale prolog
-            // and mojibake non-ASCII (review lens 2 · P3-7).
-            ExtractMode::Feed => nika_extract::feed_from_bytes(&self.body)
-                .map_err(|e| BuiltinFailure::new(code, e.to_string())),
+            // and mojibake non-ASCII (review lens 2 · P3-7). A charset only
+            // the answer names is the one thing it cannot know.
+            ExtractMode::Feed => nika_extract::feed_from_bytes(&body::feed_bytes(
+                &self.body,
+                self.content_type.as_deref(),
+            ))
+            .map_err(|e| BuiltinFailure::new(code, e.to_string())),
             // The page modes clean a page. A body served as other text (CSV,
             // plain text, JSON, XML) has none: read as HTML it lost its line
             // breaks and gained markdown escapes, and a CSV then parsed to no
-            // rows. It comes back as served.
-            ExtractMode::Markdown | ExtractMode::Article | ExtractMode::Text
-                if self.content_type.as_deref().is_some_and(served_as_text) =>
-            {
-                let text = decode_text(&self.body, self.content_type.as_deref());
-                Ok(serde_json::Value::String(text.into_owned()))
-            }
-            other => {
-                let mut opts = ExtractOptions::new();
-                opts.base_url = Some(&self.base_url);
-                opts.selector = self.selector.as_deref();
-                // Cow: a UTF-8 body (the web's majority) borrows — no
-                // 64 MiB copy before the DOM build (review lens 3 P3).
-                let text = decode_charset(&self.body, self.content_type.as_deref());
-                // Extraction is deterministic (parse failures don't get
-                // better on retry).
-                let mut value = nika_extract::extract(&text, other, &opts)
-                    .map_err(|e| BuiltinFailure::new(code, e.to_string()))?;
-                // metadata gains the RFC 8288 hreflang alternates when
-                // the response carried a Link header (additive key).
-                if other == ExtractMode::Metadata
-                    && let Some(header) = self.link_header.as_deref()
-                    && let Some(object) = value.as_object_mut()
-                {
-                    let alternates = (web_link::alternates(header, &self.link_base).into_iter())
-                        .map(|alternate| response::masked_value(alternate, &self.secrets))
-                        .collect::<Vec<_>>();
-                    if !alternates.is_empty() {
-                        object.insert(
-                            "alternates".to_owned(),
-                            serde_json::Value::Array(alternates),
-                        );
+            // rows. It comes back as served. A body that is no text (a PDF, an
+            // image) has nothing to read at all, and is refused by name.
+            ExtractMode::Markdown | ExtractMode::Article | ExtractMode::Text => {
+                match body::reading(&self.body, self.content_type.as_deref()) {
+                    Ok(body::Reading::Page) => self.document(code),
+                    Ok(body::Reading::Text) => {
+                        let text = decode_text(&self.body, self.content_type.as_deref());
+                        Ok(serde_json::Value::String(text.into_owned()))
                     }
+                    Err(what) => Err(BuiltinFailure::new(
+                        code,
+                        format!(
+                            "the answer is {what}: `mode: {}` reads text · {}",
+                            self.mode,
+                            body::KEEPS_THE_ANSWER
+                        ),
+                    )),
                 }
-                Ok(value)
+            }
+            _ => self.document(code),
+        }
+    }
+
+    /// The modes that parse a document, decoded by its declared charset.
+    fn document(&self, code: &'static str) -> BuiltinOutcome {
+        let mode = self.mode;
+        let mut opts = ExtractOptions::new();
+        opts.base_url = Some(&self.base_url);
+        opts.selector = self.selector.as_deref();
+        // Cow: a UTF-8 body (the web's majority) borrows — no
+        // 64 MiB copy before the DOM build (review lens 3 P3).
+        let text = decode_charset(&self.body, self.content_type.as_deref());
+        // Extraction is deterministic (parse failures don't get
+        // better on retry).
+        let mut value = nika_extract::extract(&text, mode, &opts)
+            .map_err(|e| BuiltinFailure::new(code, e.to_string()))?;
+        // metadata gains the RFC 8288 hreflang alternates when the
+        // response carried a Link header: they come first, then the ones
+        // only the page's head announces.
+        if mode == ExtractMode::Metadata
+            && let Some(header) = self.link_header.as_deref()
+            && let Some(object) = value.as_object_mut()
+        {
+            let mut alternates = (web_link::alternates(header, &self.link_base).into_iter())
+                .map(|alternate| response::masked_value(alternate, &self.secrets))
+                .collect::<Vec<_>>();
+            if !alternates.is_empty() {
+                let known: std::collections::BTreeSet<String> =
+                    alternates.iter().map(ToString::to_string).collect();
+                if let Some(serde_json::Value::Array(head)) = object.remove("alternates") {
+                    let of_the_head =
+                        |alternate: &serde_json::Value| !known.contains(&alternate.to_string());
+                    alternates.extend(head.into_iter().filter(of_the_head));
+                }
+                object.insert(
+                    "alternates".to_owned(),
+                    serde_json::Value::Array(alternates),
+                );
             }
         }
+        Ok(value)
     }
 }
 
@@ -721,8 +781,8 @@ fn decode_utf8_strict(body: &[u8], code: &'static str) -> Result<String, Builtin
         BuiltinFailure::new(
             code,
             format!(
-                "response body is not valid UTF-8 ({e}) — `mode: raw`/`jq` need text; \
-                 binary payloads are not a fetch concern"
+                "response body is not valid UTF-8 ({e}) — `mode: raw`/`jq` need text · {}",
+                body::KEEPS_THE_ANSWER
             ),
         )
     })
@@ -739,7 +799,8 @@ fn decode_utf8_strict(body: &[u8], code: &'static str) -> Result<String, Builtin
 /// 3. **`<meta charset>` prescan** of the first 1024 bytes — legacy
 ///    pages that declare their charset only in HTML (windows-1251 /
 ///    `Shift_JIS` / GBK …). Closes the prior "header-less → UTF-8" gap.
-/// 4. **UTF-8** default.
+/// 4. **Nothing declared** — UTF-8, or windows-1252 when the bytes are
+///    not UTF-8 ([`body::undeclared`], the standard's fallback).
 ///
 /// Lossy by design — extraction is best-effort cleanup, a stray byte
 /// must not sink the page (the strict path is `raw`/`jq` above). `Cow`:
@@ -756,7 +817,7 @@ pub(crate) fn decode_charset<'a>(
                 .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
         })
         .or_else(|| meta_charset(body))
-        .unwrap_or(encoding_rs::UTF_8);
+        .unwrap_or_else(|| body::undeclared(body));
     encoding.decode(body).0
 }
 
@@ -1151,6 +1212,9 @@ mod observation_tests;
 
 #[cfg(test)]
 mod secret_tests;
+
+#[cfg(test)]
+mod body_tests;
 
 // `pub(crate)`: the dispatcher's own tests drive a fetch on its fake clock (`Ticking`).
 #[cfg(test)]

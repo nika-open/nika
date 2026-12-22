@@ -1,0 +1,23 @@
+nika: recorded-decision
+const:
+  target: "./out/approved.txt"
+permits:
+  exec: ["false"]
+  fs: { write: ["./out/**"] }
+  tools: ["nika:prompt", "nika:write"]
+tasks:
+  approve:
+    invoke:
+      tool: "nika:prompt"
+      args: { mode: "confirm", message: "Write the approved note?", default: true }
+  stop:
+    with: { go: "${{ tasks.approve.output }}" }
+    when: "${{ with.go == true }}"
+    exec: { command: ["false"] }
+  write_note:
+    after: { stop: success }
+    with: { go: "${{ tasks.approve.output }}" }
+    when: "${{ with.go == true }}"
+    invoke:
+      tool: "nika:write"
+      args: { path: "${{ const.target }}", content: "the approved note" }

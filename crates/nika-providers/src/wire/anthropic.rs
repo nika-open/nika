@@ -11,19 +11,20 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use nika_kernel::ai::provider::{
-    ContentBlock, InferEvent, InferEventStream, InferRequest, InferResponse, ProviderError, Role,
-    StopReason, ToolChoice,
+    ContentBlock, InferEvent, InferEventStream, InferRequest, InferResponse, ProviderError,
+    ReasoningWire, Role, StopReason, ToolChoice,
 };
 use nika_kernel::ai::provider::{ResponseFormat, TokenUsage};
-use nika_kernel::http::{HttpPostDyn, HttpRequest};
+use nika_kernel::http::{HttpPostDyn, HttpRequest, HttpResponse};
 use nika_kernel::secret::Secret;
 use serde_json::{Value, json};
 
 use super::{
-    EventMapper, SseEventStream, ToolNameMap, gen_ai_system, map_http_err, status_error, str_at,
-    u64_at,
+    EventMapper, SseEventStream, ToolNameMap, gen_ai_system, map_http_err, str_at, u64_at,
 };
 use crate::registry::ResolvedProvider;
+
+mod unmatched_thinking;
 
 /// The Messages API version every request names (the key check names it too).
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -37,24 +38,28 @@ pub(crate) async fn infer_routed<H>(
     request: InferRequest,
     route: &mut Option<crate::retry::BillingRoute>,
     call: &mut Option<nika_types::cost::InferenceCall>,
+    refused: &mut Option<u16>,
 ) -> Result<InferResponse, ProviderError>
 where
     H: HttpPostDyn + Send + Sync + 'static,
 {
     let mut sent = false;
-    infer_tracked(rp, request, &mut sent, route, call).await
+    infer_tracked(rp, request, &mut sent, route, call, refused).await
 }
 
 /// The same wire, with an exact dispatched/not-dispatched observation for the bounded
 /// registry: under an allowance a text request is reserved at its admission tariff, sent once
 /// without following a redirect, and settled from the reply's complete usage (the law the
 /// OpenAI-compatible wire's `infer_tracked` applies, in this wire's own request shape).
+///
+/// `refused` names the status of the answer [`posted`] sent the same request once more after.
 pub(crate) async fn infer_tracked<H>(
     rp: &ResolvedProvider<H>,
     request: InferRequest,
     sent: &mut bool,
     route: &mut Option<crate::retry::BillingRoute>,
     call: &mut Option<nika_types::cost::InferenceCall>,
+    refused: &mut Option<u16>,
 ) -> Result<InferResponse, ProviderError>
 where
     H: HttpPostDyn + Send + Sync + 'static,
@@ -95,8 +100,6 @@ where
         a.sent()?;
     }
     *sent = true;
-    // What the body carried, read back from the bytes this dispatch sends (R4 B16).
-    let wire = http_req.body.as_deref().map(reasoning_wire);
     let requested_endpoint = crate::retry::BillingRoute::new(
         rp.profile.id.into(),
         rp.wire_model.clone(),
@@ -108,7 +111,7 @@ where
         c.requested_endpoint = requested_endpoint;
     }
     crate::dispatch_journal::sent(call.as_ref());
-    let resp = http.post(http_req).await.map_err(|e| map_http_err(&e))?;
+    let (resp, wire) = posted(rp, http.as_ref(), http_req, refused).await?;
     *route = crate::retry::BillingRoute::new(
         rp.profile.id.into(),
         rp.wire_model.clone(),
@@ -124,12 +127,7 @@ where
         if let Some(a) = &mut attempt {
             a.answered(resp.status, &resp.final_url);
         }
-        return Err(status_error(
-            resp.status,
-            &resp.body,
-            resp.headers.get("retry-after").map(String::as_str),
-            rp.key.as_ref(),
-        ));
+        return Err(super::answered_error(rp, &resp));
     }
     let mut response = parse_response(rp, &resp.body, &names)?;
     response.reasoning_wire = wire;
@@ -147,6 +145,34 @@ where
     Ok(response)
 }
 
+/// The answer to `request`, and what the body it answers carried, read back from the bytes sent
+/// (R4 B16). Outside an allowance, which reserves one request per call, a refusal
+/// [`unmatched_thinking::left_out`] answers has the request sent once more: `refused` then names
+/// the first answer's status, and the second answer is the call's, whatever it says.
+async fn posted<H>(
+    rp: &ResolvedProvider<H>,
+    http: &H,
+    request: HttpRequest,
+    refused: &mut Option<u16>,
+) -> Result<(HttpResponse, Option<ReasoningWire>), ProviderError>
+where
+    H: HttpPostDyn + Send + Sync + 'static,
+{
+    let mut wire = request.body.as_deref().map(reasoning_wire);
+    let first = rp.admission.is_none().then(|| request.clone());
+    let mut resp = http.post(request).await.map_err(|e| map_http_err(&e))?;
+    if resp.status == 400
+        && let Some(first) = first
+        && let Some(second) =
+            unmatched_thinking::left_out(rp, first, &super::answered_error(rp, &resp))
+    {
+        *refused = Some(resp.status);
+        wire = second.body.as_deref().map(reasoning_wire);
+        resp = http.post(second).await.map_err(|e| map_http_err(&e))?;
+    }
+    Ok((resp, wire))
+}
+
 #[cfg(test)]
 async fn infer<H>(
     rp: &ResolvedProvider<H>,
@@ -155,10 +181,11 @@ async fn infer<H>(
 where
     H: HttpPostDyn + Send + Sync + 'static,
 {
-    infer_routed(rp, request, &mut None, &mut None).await
+    infer_routed(rp, request, &mut None, &mut None, &mut None).await
 }
 
-/// Streaming inference.
+/// Streaming inference. A refusal comes before the first event, so the request it has sent once
+/// more ([`unmatched_thinking::left_out`]) follows nothing the caller has seen.
 pub(crate) async fn infer_stream<H>(
     rp: &ResolvedProvider<H>,
     request: InferRequest,
@@ -169,12 +196,24 @@ where
     let names = ToolNameMap::from_tools(&request.tools);
     let http_req = build_request(rp, &request, true, &names)?;
     let http = rp.http.as_ref().ok_or_else(wiring_bug)?;
-    let resp = http
+    let first = http_req.clone();
+    let mut resp = http
         .send_streaming(http_req)
         .await
         .map_err(|e| map_http_err(&e))?;
     if !(200..300).contains(&resp.status) {
-        return Err(super::stream_status_error(resp, rp.key.as_ref()).await);
+        let refused = super::stream_status_error(resp, rp.key.as_ref()).await;
+        let Some(second) = unmatched_thinking::left_out(rp, first, &refused) else {
+            return Err(super::naming_the_key(rp, refused));
+        };
+        resp = http
+            .send_streaming(second)
+            .await
+            .map_err(|e| map_http_err(&e))?;
+        if !(200..300).contains(&resp.status) {
+            let refused = super::stream_status_error(resp, rp.key.as_ref()).await;
+            return Err(super::naming_the_key(rp, refused));
+        }
     }
     let mapper = AnthropicMapper {
         key: rp.key.clone(),
@@ -307,17 +346,14 @@ fn with_effort(body: &mut Value, word: &str) -> Result<(), ProviderError> {
 
 /// The reasoning keys a dispatched Anthropic body carried, read back from its bytes:
 /// `thinking.type` and `output_config.effort`.
-fn reasoning_wire(body: &[u8]) -> nika_kernel::ai::provider::ReasoningWire {
+fn reasoning_wire(body: &[u8]) -> ReasoningWire {
     let body: Value = serde_json::from_slice(body).unwrap_or_default();
     let word = |pointer: &str| {
         body.pointer(pointer)
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    nika_kernel::ai::provider::ReasoningWire::new(
-        word("/thinking/type"),
-        word("/output_config/effort"),
-    )
+    ReasoningWire::new(word("/thinking/type"), word("/output_config/effort"))
 }
 
 /// The default temperature of a Claude model that fixes its sampling: the only one it accepts.
@@ -497,7 +533,7 @@ fn request_body(
             "output_config".to_owned(),
             json!({ "format": {
                 "type": "json_schema",
-                "schema": normalize_output_schema(schema),
+                "schema": normalize_output_schema(schema, later_than_5_5(model)),
             }}),
         );
     }
@@ -539,29 +575,63 @@ const SUPPORTED_FORMATS: [&str; 10] = [
 /// STRIPPED at the wire; the authored constraints stay enforced by the
 /// verb's LOCAL validation + retry (the same contract as the `uniqueItems`
 /// strip on the openai path).
-fn normalize_output_schema(schema: &Value) -> Value {
+///
+/// On a `later` model ([`later_than_5_5`]) `nullable: true` becomes a type list too.
+fn normalize_output_schema(schema: &Value, later: bool) -> Value {
     let mut out = schema.clone();
-    normalize_node(&mut out);
+    normalize_node(&mut out, later);
     out
 }
 
+/// Whether `model` is a Claude later than 5.5, by the version its id names. Anthropic's API
+/// refuses `nullable` in a schema on those models only (its page on later models, read
+/// 2026-12-22); the others take it, and hold a schema to 16 parameters of several types.
+fn later_than_5_5(model: &str) -> bool {
+    // A date (`claude-opus-5-20270101`) is no version.
+    let mut version =
+        (model.split('-')).filter_map(|part| part.parse::<u32>().ok().filter(|n| *n < 100));
+    let mut next = || version.next().unwrap_or(0);
+    model.starts_with("claude-") && (next(), next()) > (5, 5)
+}
+
 /// In-place dialect rewrite of one schema node and its descendants.
-fn normalize_node(node: &mut Value) {
+fn normalize_node(node: &mut Value, later: bool) {
     let Some(obj) = node.as_object_mut() else {
         return;
     };
-    descend_subschemas(obj);
+    descend_subschemas(obj, later);
     fold_oneof_into_anyof(obj);
     strip_unsupported(obj);
     if obj.get("type").and_then(Value::as_str) == Some("object") {
         obj.insert("additionalProperties".to_owned(), Value::Bool(false));
+    }
+    if later {
+        nullable_as_type_list(obj);
+    }
+}
+
+/// `nullable: true` beside one `type` → the list of that type and `null`, the form Anthropic
+/// gives for it. A node with `enum`, `const` or `allOf` keeps the keyword (that list would let no
+/// `null` through there), as does one without one `type`: the API's error names it.
+fn nullable_as_type_list(obj: &mut serde_json::Map<String, Value>) {
+    let narrowed = ["enum", "const", "allOf"]
+        .iter()
+        .any(|key| obj.contains_key(*key));
+    if narrowed || obj.get("nullable") != Some(&Value::Bool(true)) {
+        return;
+    }
+    if let Some(Value::String(one)) = obj.get("type") {
+        let list = json!([one, "null"]);
+        obj.insert("type".to_owned(), list);
+        obj.remove("nullable");
     }
 }
 
 /// Recurse into every child that is itself a schema (composition +
 /// container keywords; internal `$ref`/`$defs` are supported upstream, so
 /// the definitions are normalized too).
-fn descend_subschemas(obj: &mut serde_json::Map<String, Value>) {
+fn descend_subschemas(obj: &mut serde_json::Map<String, Value>, later: bool) {
+    let normalize_node = |node: &mut Value| normalize_node(node, later);
     if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
         props.values_mut().for_each(normalize_node);
     }
@@ -627,6 +697,8 @@ fn strip_unsupported(obj: &mut serde_json::Map<String, Value>) {
     ] {
         obj.remove(kw);
     }
+    // An annotation of the author's tools (`x-order`), which a model later than 5.5 refuses.
+    obj.retain(|key, _| !key.starts_with("x-"));
     if obj
         .get("minItems")
         .and_then(Value::as_u64)
@@ -836,8 +908,9 @@ fn map_stop(raw: Option<&str>) -> StopReason {
         // `model_context_window_exceeded`: the response filled the model's context window,
         // truncated as at the output cap.
         Some("max_tokens" | "model_context_window_exceeded") => StopReason::MaxTokens,
-        // A paused server-tool loop: incomplete content, never a normal end.
-        Some("pause_turn") => StopReason::Interrupted,
+        // A paused server-tool loop, or an answer the API could not hold to its schema (HTTP 200,
+        // content empty or cut): incomplete content, never a normal end.
+        Some("pause_turn" | "schema_enforcement_failed") => StopReason::Interrupted,
         Some("stop_sequence") => StopReason::StopSequence,
         Some("tool_use") => StopReason::ToolUse,
         Some("refusal") => StopReason::ContentFilter,
@@ -1127,12 +1200,15 @@ mod tests {
     }
 
     /// The Claude 5 models think by default on this wire (no `thinking` key is sent, yet they
-    /// think): the catalog records it, Opus 5.5 as never off, Sonnet 5.5 with an off switch this
-    /// wire does not send. A plain request carries neither `thinking` nor `temperature`.
+    /// think): the catalog records it, Opus 5.6, Sonnet 5.6 and Opus 5.5 as never off, Sonnet 5.5
+    /// with an off switch this wire does not send. A plain request carries neither `thinking` nor
+    /// `temperature`.
     #[test]
     fn claude_5_reasoning_facts_match_this_wire() {
         use nika_catalog::types::model::ThinkingOff;
         for (model, off) in [
+            ("claude-opus-5-6", ThinkingOff::Never),
+            ("claude-sonnet-5-6", ThinkingOff::Never),
             ("claude-opus-5-5", ThinkingOff::Never),
             ("claude-fable-5-2", ThinkingOff::Never),
             ("claude-fable-5-1", ThinkingOff::Never),
@@ -1149,6 +1225,37 @@ mod tests {
             let plain = plain.expect("body");
             assert!(plain.get("thinking").is_none(), "{model}: {plain}");
             assert!(plain.get("temperature").is_none(), "{model}: {plain}");
+        }
+    }
+
+    /// Claude Opus 5.6 and Sonnet 5.6 (migration guides, 2026-12-22) refuse a sampling parameter
+    /// and a thinking budget: each is refused here before any byte, naming the model.
+    #[tokio::test]
+    async fn a_claude_5_6_request_refuses_fixed_controls_before_any_byte() {
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let mut warm = req(vec![Message::text(Role::User, "x")]);
+            warm.temperature = Some(0.2);
+            let mut top = req(vec![Message::text(Role::User, "x")]);
+            top.extra.params.insert("top_k".into(), json!(5));
+            let mut budget = req(vec![Message::text(Role::User, "x")]);
+            budget.max_tokens = Some(16_000);
+            budget.thinking_budget = Some(4_000);
+            for (r, word) in [
+                (warm, "`temperature: 0.2`"),
+                (top, "`top_k`"),
+                (budget, "`thinking.budget_tokens: 4000`"),
+            ] {
+                let fake = FakeHttp::with_json(200, "{}");
+                let rp = resolved_with(&fake, &format!("anthropic/{model}"), "sk-ant-test");
+                let why = infer(&rp, r).await.expect_err("refused").to_string();
+                assert!(fake.captured().is_empty(), "{model}: nothing was sent");
+                assert!(
+                    why.contains(&format!("`{model}`"))
+                        && why.contains(word)
+                        && why.contains("nothing was sent"),
+                    "{why}"
+                );
+            }
         }
     }
 
@@ -1272,7 +1379,7 @@ mod tests {
         assert_eq!(body["thinking"]["budget_tokens"], 4_000);
     }
 
-    /// Anthropic's thinking-tool-workflows page (2026-11-24): Opus 5.5, Sonnet 5.5, Fable 5.2,
+    /// Anthropic's define-tools page (2026-12-22): Opus 5.6 and 5.5, Sonnet 5.6 and 5.5, Fable 5.2,
     /// Mythos 5.2, Fable 5.1 and Mythos 5.1 answer `tool_choice` `any` or `tool` with HTTP 400.
     /// Such a request is refused before any byte, naming the repair; `auto` and `none` are sent,
     /// as is a forced choice on Haiku 5.5 and Fable 5, which accept one, and a request with no
@@ -1291,6 +1398,8 @@ mod tests {
             "claude-mythos-5-2",
             "claude-fable-5-1",
             "claude-mythos-5-1",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-opus-5-5",
             "claude-sonnet-5-5",
         ] {
@@ -1416,6 +1525,10 @@ mod tests {
         };
         for (model, kind) in [
             ("claude-fable-5-2", "disabled"),
+            ("claude-opus-5-6", "disabled"),
+            ("claude-sonnet-5-6", "disabled"),
+            ("claude-opus-5-6", "between_tools"),
+            ("claude-sonnet-5-6", "between_tools"),
             ("claude-opus-5-5", "disabled"),
             ("claude-sonnet-5-5", "disabled"),
             ("claude-mythos-5-1", "disabled"),
@@ -1711,6 +1824,93 @@ mod tests {
             "unknown format dropped"
         );
         assert!(props["phone"].get("not").is_none());
+    }
+
+    /// The schema `model` receives for `schema`.
+    fn sent_schema(model: &str, schema: &Value) -> Value {
+        let mut r = req(vec![Message::text(Role::User, "x")]);
+        r.response_format = ResponseFormat::JsonSchema(schema.clone());
+        body_of(model, &r, false).expect("body")["output_config"]["format"]["schema"].take()
+    }
+
+    /// Anthropic's page on models later than 5.5 (read 2026-12-22): a keyword of another
+    /// vocabulary is an error there. An `x-…` one says nothing to the model and never leaves; a
+    /// property of that name does.
+    #[test]
+    fn an_x_keyword_never_leaves_and_a_property_of_that_name_does() {
+        let authored = json!({
+            "type": "object", "x-order": ["x-note"], "additionalProperties": false,
+            "properties": {"x-note": {"type": "string", "x-label": "Note"}},
+            "required": ["x-note"]
+        });
+        for model in ["claude-opus-5-6", "claude-opus-5-5"] {
+            assert_eq!(
+                sent_schema(model, &authored),
+                json!({
+                    "type": "object", "additionalProperties": false,
+                    "properties": {"x-note": {"type": "string"}}, "required": ["x-note"]
+                }),
+                "{model}"
+            );
+        }
+    }
+
+    /// `nullable: true` leaves as the type list the same page gives for it, on the models that
+    /// refuse the keyword; the others take it and receive it as written. A node a type list would
+    /// not make nullable keeps it, so the API's error names it.
+    #[test]
+    fn nullable_leaves_as_a_type_list_on_the_models_that_refuse_it() {
+        let kept = json!({
+            "level": {"type": "string", "enum": ["low", "high"], "nullable": true},
+            "either": {"anyOf": [{"type": "string"}, {"type": "integer"}], "nullable": true},
+            "never": {"type": "string", "nullable": false}
+        });
+        let mut authored = json!({
+            "type": "object", "additionalProperties": false, "properties": kept,
+            "required": ["note", "rows"]
+        });
+        authored["properties"]["note"] = json!({"type": "string", "nullable": true});
+        authored["properties"]["rows"] = json!({"type": "array", "items": {
+            "type": "object", "nullable": true, "additionalProperties": false,
+            "properties": {"n": {"type": "integer", "nullable": true}}
+        }});
+        for model in [
+            "claude-opus-5-5",
+            "claude-fable-5-2",
+            "claude-haiku-4-5-20251001",
+        ] {
+            assert_eq!(sent_schema(model, &authored), authored, "{model}");
+        }
+        let mut expected = authored.clone();
+        expected["properties"]["note"] = json!({"type": ["string", "null"]});
+        expected["properties"]["rows"]["items"] = json!({
+            "type": ["object", "null"], "additionalProperties": false,
+            "properties": {"n": {"type": ["integer", "null"]}}
+        });
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            assert_eq!(sent_schema(model, &authored), expected, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_claude_later_than_5_5_is_read_in_its_id() {
+        for later in [
+            "claude-opus-5-6",
+            "claude-haiku-5-10",
+            "claude-opus-6-20270101",
+        ] {
+            assert!(later_than_5_5(later), "{later}");
+        }
+        for earlier in [
+            "claude-sonnet-5-5",
+            "claude-fable-5-2",
+            "claude-opus-5-20270101",
+            "claude-3-7-sonnet-20250219",
+            "claude-mythos-preview",
+            "gpt-6",
+        ] {
+            assert!(!later_than_5_5(earlier), "{earlier}");
+        }
     }
 
     #[test]

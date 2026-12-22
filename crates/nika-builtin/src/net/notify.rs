@@ -229,10 +229,12 @@ pub(super) fn answer(status: u16, body: &[u8], target: &str) -> Option<String> {
     let head = String::from_utf8_lossy(&body[..body.len().min(ANSWER_SCAN)]);
     let parts = target_parts(target);
     let withheld: Vec<&str> = parts.iter().map(String::as_str).collect();
-    ProviderHttpError::new(status, None, None, None)
-        .with_message(&head, &withheld)
-        .message()
-        .map(str::to_owned)
+    let details = ProviderHttpError::new(status, None, None, None).with_message(&head, &withheld);
+    let said = details.message()?;
+    // An answer read in part states no length.
+    let partial = body.len() > ANSWER_SCAN && said.ends_with(" characters in full)");
+    let kept = said.rsplit_once(" (").filter(|_| partial);
+    Some(kept.map_or(said, |(kept, _)| kept).to_owned())
 }
 
 /// The target, its path and query, its password, and each path segment

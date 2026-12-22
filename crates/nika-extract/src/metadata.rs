@@ -11,9 +11,14 @@
 //! (`LazyLock` — `Selector` is `Send + Sync`); the impossible
 //! parse-failure branch fails SOFT (the selector is skipped).
 
+use std::cell::Cell;
 use std::sync::LazyLock;
 
-use scraper::{Html, Selector};
+use nika_types::extract::ExtractMode;
+use scraper::{Html, Node, Selector};
+use url::Url;
+
+use crate::ExtractError;
 
 /// A `LazyLock` over an infallible-by-construction static selector.
 /// The `Option` carries the (unreachable) parse-failure branch without
@@ -28,6 +33,8 @@ static CANONICAL: LazyLock<Option<Selector>> =
     LazyLock::new(|| parse_static(r#"link[rel="canonical"]"#));
 // `rel~=` is the CSS word-match: catches `icon` AND `shortcut icon`.
 static ICON: LazyLock<Option<Selector>> = LazyLock::new(|| parse_static(r#"link[rel~="icon"]"#));
+static ALTERNATES: LazyLock<Option<Selector>> =
+    LazyLock::new(|| parse_static("link[rel][hreflang][href]"));
 static HTML_TAG: LazyLock<Option<Selector>> = LazyLock::new(|| parse_static("html"));
 static ANCHORS: LazyLock<Option<Selector>> = LazyLock::new(|| parse_static("a[href]"));
 static BASE_HREF: LazyLock<Option<Selector>> = LazyLock::new(|| parse_static("base[href]"));
@@ -71,8 +78,12 @@ const MAX_PROPERTIES_PER_ITEM: usize = 1024;
 /// prefixes route to their objects · the scalar names (`description` ·
 /// `author` · `article:published_time`) land at the top level ·
 /// first-wins (`or_insert_with` · the page's head order is canonical).
+/// `property` and `name` are the attributes that name a card's `og:` and
+/// `twitter:` keys: pages write each in the other one too, so the caller folds
+/// the head twice, as the formats say first, and swapped for what is left.
 fn fold_meta_tag(
     el: &scraper::ElementRef<'_>,
+    (property, name): (&str, &str),
     out: &mut serde_json::Map<String, serde_json::Value>,
     og: &mut serde_json::Map<String, serde_json::Value>,
     twitter: &mut serde_json::Map<String, serde_json::Value>,
@@ -80,7 +91,7 @@ fn fold_meta_tag(
     let Some(content) = el.value().attr("content") else {
         return;
     };
-    if let Some(property) = el.value().attr("property") {
+    if let Some(property) = el.value().attr(property) {
         if let Some(key) = property.strip_prefix("og:")
             && !key.is_empty()
         {
@@ -90,7 +101,7 @@ fn fold_meta_tag(
                 .or_insert_with(|| content.into());
         }
     }
-    if let Some(name) = el.value().attr("name") {
+    if let Some(name) = el.value().attr(name) {
         if let Some(key) = name.strip_prefix("twitter:")
             && !key.is_empty()
         {
@@ -107,15 +118,93 @@ fn fold_meta_tag(
     }
 }
 
+/// Bytes the addresses and the structured data of a page may take, for one byte of the page and
+/// beyond that, and at most: a resolved address repeats its base, and a microdata value stands
+/// under each of its names.
+const TIMES: usize = 32;
+const SPARE: usize = 1024 * 1024;
+const OUTPUT_CEILING: usize = 64 * 1024 * 1024;
+
+/// What is left of these bytes.
+pub(crate) struct Room {
+    ceiling: usize,
+    left: Cell<usize>,
+    past: Cell<bool>,
+}
+
+impl Room {
+    pub(crate) fn of(page: &str) -> Self {
+        let ceiling = (page.len() * TIMES + SPARE).min(OUTPUT_CEILING);
+        Self {
+            ceiling,
+            left: Cell::new(ceiling),
+            past: Cell::new(false),
+        }
+    }
+
+    /// Take `bytes`. `false` once they are spent: what is read then is refused ([`Self::judge`]).
+    fn takes(&self, bytes: usize) -> bool {
+        match self.left.get().checked_sub(bytes) {
+            Some(left) if !self.past.get() => self.left.set(left),
+            _ => self.past.set(true),
+        }
+        !self.past.get()
+    }
+
+    /// What was read, refused once the bytes were spent.
+    pub(crate) fn judge<T>(&self, read: T, mode: ExtractMode) -> Result<T, ExtractError> {
+        if self.past.get() {
+            return Err(ExtractError::Html {
+                mode,
+                reason: format!(
+                    "its addresses and structured data pass {} bytes, the most a page of its size \
+                     may give: read a part of it with `mode: selector`, or all of it with \
+                     `mode: raw`",
+                    self.ceiling
+                ),
+            });
+        }
+        Ok(read)
+    }
+}
+
+/// The bytes a value read from a page takes, near enough.
+fn weight(value: &serde_json::Value) -> usize {
+    // The microdata nests within `MAX_MICRODATA_DEPTH`.
+    match value {
+        serde_json::Value::String(text) => text.len() + 2,
+        serde_json::Value::Array(items) => items.iter().map(weight).sum::<usize>() + 2,
+        serde_json::Value::Object(map) => {
+            (map.iter().map(|(key, value)| key.len() + weight(value) + 4)).sum::<usize>() + 2
+        }
+        _ => 8,
+    }
+}
+
+/// Bytes an address may have and still be what the others of its page are written against: no
+/// site has one that long, and each of them repeats it.
+pub(crate) const MAX_BASE: usize = 8 * 1024;
+
+/// An address as what others are written against, unless it is longer than one is.
+pub(crate) fn as_base(address: Option<&str>) -> Option<Url> {
+    (address.filter(|address| address.len() <= MAX_BASE))
+        .and_then(|address| Url::parse(address).ok())
+}
+
 /// `mode: metadata` — the spec's documented object shape. `og`/`twitter`
 /// are ALWAYS objects (stable shape for jq consumers); scalar keys are
 /// omitted when absent (JSON absence over null).
-pub(crate) fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
-    let doc = Html::parse_document(body);
+pub(crate) fn metadata(body: &str, base: Option<&str>) -> Result<serde_json::Value, ExtractError> {
+    let doc = &crate::html::admitted(body, ExtractMode::Metadata)?;
+    let room = Room::of(body);
+    room.judge(metadata_of(doc, base, &room), ExtractMode::Metadata)
+}
+
+fn metadata_of(doc: &Html, base: Option<&str>, room: &Room) -> serde_json::Value {
     // Honor `<base href>`: canonical/favicon/microdata URLs resolve against
     // the document's effective base, not the fetch URL (WHATWG).
-    let base = effective_base(&doc, base);
-    let base = base.as_deref();
+    let base = effective_base(doc, base);
+    let base = base.as_ref();
     let mut out = serde_json::Map::new();
     let mut og = serde_json::Map::new();
     let mut twitter = serde_json::Map::new();
@@ -129,11 +218,7 @@ pub(crate) fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
         }
     }
 
-    if let Some(sel) = META.as_ref() {
-        for el in doc.select(sel) {
-            fold_meta_tag(&el, &mut out, &mut og, &mut twitter);
-        }
-    }
+    fold_meta(doc, &mut out, &mut og, &mut twitter);
 
     if let Some(sel) = CANONICAL.as_ref()
         && let Some(href) = doc
@@ -155,6 +240,14 @@ pub(crate) fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
         out.insert("favicon".to_owned(), resolved.into());
     }
 
+    let alternates = collect_alternates(doc, base, room);
+    if !alternates.is_empty() {
+        out.insert(
+            "alternates".to_owned(),
+            serde_json::Value::Array(alternates),
+        );
+    }
+
     if let Some(sel) = HTML_TAG.as_ref()
         && let Some(lang) = doc
             .select(sel)
@@ -168,23 +261,11 @@ pub(crate) fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
     // schema.org structured data (JSON-LD + microdata) — the two
     // embedded-structured-data carriers, surfaced schema-agnostically for
     // the caller's jq/infer step to walk. Only inserted when non-empty.
-    if let Some(blocks) = collect_jsonld(&doc) {
+    if let Some(blocks) = collect_jsonld(doc) {
         out.insert("jsonld".to_owned(), blocks);
     }
-    if let Some(items) = collect_microdata(&doc, base) {
+    if let Some(items) = collect_microdata(doc, base, room) {
         out.insert("microdata".to_owned(), items);
-    }
-
-    // Fallback: a page with a missing/empty `<title>` or no
-    // `<meta name=description>` (common on SPAs) borrows from `og:` then
-    // `twitter:` — the standard extractor behavior (Mercury/readability).
-    // Only fills an ABSENT key, so an explicit `<title>` always wins.
-    for key in ["title", "description"] {
-        if !out.contains_key(key)
-            && let Some(v) = og.get(key).or_else(|| twitter.get(key))
-        {
-            out.insert(key.to_owned(), v.clone());
-        }
     }
 
     // Absolutize the URL-valued og/twitter keys against the effective base
@@ -201,6 +282,99 @@ pub(crate) fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
     out.insert("og".to_owned(), serde_json::Value::Object(og));
     out.insert("twitter".to_owned(), serde_json::Value::Object(twitter));
     serde_json::Value::Object(out)
+}
+
+/// Fold every `<meta>` of the page ([`fold_meta_tag`]), then fill a missing
+/// title or description from the cards: a page with a missing/empty `<title>`
+/// or no `<meta name=description>` (common on SPAs) borrows from `og:` then
+/// `twitter:` — the standard extractor behavior (Mercury/readability). Only an
+/// ABSENT key is filled, so an explicit `<title>` always wins, and so does what
+/// the attribute the format names says over the swapped one.
+fn fold_meta(
+    doc: &Html,
+    out: &mut serde_json::Map<String, serde_json::Value>,
+    og: &mut serde_json::Map<String, serde_json::Value>,
+    twitter: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    for attributes in [("property", "name"), ("name", "property")] {
+        if let Some(sel) = META.as_ref() {
+            for el in doc.select(sel) {
+                fold_meta_tag(&el, attributes, out, og, twitter);
+            }
+        }
+        for key in ["title", "description"] {
+            if !out.contains_key(key)
+                && let Some(v) = og.get(key).or_else(|| twitter.get(key))
+            {
+                out.insert(key.to_owned(), v.clone());
+            }
+        }
+    }
+}
+
+/// The languages the head announces, as `{href, hreflang}` in document order
+/// (`<link rel="alternate" hreflang="fr" href="/fr">`), each target resolved
+/// against `base`. `lang` repeats `hreflang`: it is the key this array used
+/// when only a `Link:` header filled it.
+fn collect_alternates(doc: &Html, base: Option<&Url>, room: &Room) -> Vec<serde_json::Value> {
+    let Some(sel) = ALTERNATES.as_ref() else {
+        return Vec::new();
+    };
+    doc.select(sel)
+        .filter_map(|el| {
+            let attr = |name| el.value().attr(name);
+            let alternate = attr("rel")?
+                .split_ascii_whitespace()
+                .any(|rel| rel.eq_ignore_ascii_case("alternate"));
+            let hreflang = attr("hreflang")?.trim();
+            if !alternate || hreflang.is_empty() {
+                return None;
+            }
+            let href = resolve(attr("href")?, base)?;
+            Some(serde_json::json!({ "href": href, "hreflang": hreflang, "lang": hreflang }))
+        })
+        .take_while(|alternate| room.takes(weight(alternate)))
+        .collect()
+}
+
+/// One JSON-LD block. A line break or a tab written raw inside a string is not
+/// JSON, and pages carry it in every other description: such a block is read
+/// again with those characters escaped, which changes nothing it says.
+fn jsonld_block(raw: &str) -> Option<serde_json::Value> {
+    let source = raw.trim();
+    serde_json::from_str(source)
+        .or_else(|refused| match control_characters_escaped(source) {
+            Some(escaped) => serde_json::from_str(&escaped),
+            None => Err(refused),
+        })
+        .ok()
+}
+
+/// `source` with the control characters inside its strings written `\u00XX`;
+/// `None` when it holds none, or one after a `\`, which escapes nothing.
+fn control_characters_escaped(source: &str) -> Option<String> {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(source.len() + 16);
+    let (mut in_string, mut escaped, mut found) = (false, false, false);
+    for c in source.chars() {
+        if in_string && c < '\u{20}' {
+            if escaped {
+                return None;
+            }
+            found = true;
+            // Writing to a String is infallible.
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+        if in_string {
+            in_string = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+        } else {
+            in_string = c == '"';
+        }
+    }
+    found.then_some(out)
 }
 
 /// schema.org JSON-LD blocks — the highest-yield path for NON-article pages
@@ -220,10 +394,7 @@ fn collect_jsonld(doc: &Html) -> Option<serde_json::Value> {
         // Bound the parse attempts first (a real page has 1–3 blocks;
         // the attempt window is generous but finite).
         .take(MAX_JSONLD_ATTEMPTS)
-        .filter_map(|el| {
-            let raw = el.text().collect::<String>();
-            serde_json::from_str::<serde_json::Value>(raw.trim()).ok()
-        })
+        .filter_map(|el| jsonld_block(&el.text().collect::<String>()))
         .take(MAX_JSONLD_BLOCKS)
         .collect();
     (!blocks.is_empty()).then_some(serde_json::Value::Array(blocks))
@@ -234,12 +405,12 @@ fn collect_jsonld(doc: &Html) -> Option<serde_json::Value> {
 /// 2024 · legacy + recipe-heavy, where JSON-LD is absent). Returns
 /// `[{type, id?, properties}]` — the W3C item model, schema-agnostic like
 /// `jsonld[]` (the caller's jq walks it) — or `None` when there are none.
-fn collect_microdata(doc: &Html, base: Option<&str>) -> Option<serde_json::Value> {
+fn collect_microdata(doc: &Html, base: Option<&Url>, room: &Room) -> Option<serde_json::Value> {
     let sel = MICRODATA_ITEMS.as_ref()?;
     let items: Vec<serde_json::Value> = doc
         .select(sel)
         .take(MAX_MICRODATA_ITEMS)
-        .map(|item| microdata_item(item, base, 0))
+        .map(|item| microdata_item(item, base, 0, room))
         .collect();
     (!items.is_empty()).then_some(serde_json::Value::Array(items))
 }
@@ -249,8 +420,9 @@ fn collect_microdata(doc: &Html, base: Option<&str>) -> Option<serde_json::Value
 /// ALWAYS arrays (a property may repeat · stable shape for jq consumers).
 fn microdata_item(
     item: scraper::ElementRef<'_>,
-    base: Option<&str>,
+    base: Option<&Url>,
     depth: usize,
+    room: &Room,
 ) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     if let Some(itemtype) = item.value().attr("itemtype") {
@@ -271,8 +443,15 @@ fn microdata_item(
             let Some(names) = prop_el.value().attr("itemprop") else {
                 continue;
             };
-            let value = microdata_value(prop_el, base, depth);
+            if !room.takes(0) {
+                break;
+            }
+            let value = microdata_value(prop_el, base, depth, room);
+            let bytes = weight(&value);
             for name in names.split_whitespace() {
+                if !room.takes(bytes + name.len()) {
+                    break;
+                }
                 if let Some(arr) = properties
                     .entry(name.to_owned())
                     .or_insert_with(|| serde_json::Value::Array(Vec::new()))
@@ -330,11 +509,12 @@ fn property_elements(item: scraper::ElementRef<'_>) -> Vec<scraper::ElementRef<'
 /// · `data`/`meter@value` · else the text content).
 fn microdata_value(
     el: scraper::ElementRef<'_>,
-    base: Option<&str>,
+    base: Option<&Url>,
     depth: usize,
+    room: &Room,
 ) -> serde_json::Value {
     if el.value().attr("itemscope").is_some() {
-        return microdata_item(el, base, depth + 1);
+        return microdata_item(el, base, depth + 1, room);
     }
     let attr = el.value();
     let text = || el.text().collect::<String>().trim().to_owned();
@@ -362,45 +542,99 @@ fn microdata_value(
 /// `base`, http(s) only (mailto/javascript/tel are not crawlable),
 /// deduplicated first-occurrence-wins. Without a base, relative hrefs
 /// are skipped (nothing sound to resolve them against).
-pub(crate) fn links(body: &str, base: Option<&str>) -> serde_json::Value {
-    let doc = Html::parse_document(body);
-    let base = effective_base(&doc, base);
-    let base = base.as_deref();
+pub(crate) fn links(body: &str, base: Option<&str>) -> Result<serde_json::Value, ExtractError> {
+    let doc = crate::html::admitted(body, ExtractMode::Links)?;
+    let room = Room::of(body);
+    room.judge(links_of(&doc, base, &room).into(), ExtractMode::Links)
+}
+
+/// The addresses of [`links`], in a page already parsed.
+pub(crate) fn links_of(doc: &Html, base: Option<&str>, room: &Room) -> Vec<String> {
+    let base = effective_base(doc, base);
+    let base = base.as_ref();
     let mut seen = std::collections::BTreeSet::new();
-    let mut out: Vec<serde_json::Value> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
 
     if let Some(sel) = ANCHORS.as_ref() {
         for el in doc.select(sel) {
+            // What is cut short here is refused by the caller, which asks again.
+            if crate::stop::asked() {
+                break;
+            }
             let Some(href) = el.value().attr("href") else {
                 continue;
             };
             let Some(resolved) = resolve(href, base) else {
                 continue;
             };
-            if seen.insert(resolved.clone()) {
-                out.push(resolved.into());
+            if !seen.contains(&resolved) {
+                if !room.takes(resolved.len()) {
+                    break;
+                }
+                seen.insert(resolved.clone());
+                out.push(resolved);
             }
         }
     }
-    serde_json::Value::Array(out)
+    out
+}
+
+/// Refuse a page whose addresses pass the ceiling once each is written whole against the base,
+/// as readability writes them.
+pub(crate) fn whole_addresses(
+    doc: &Html,
+    base: Option<&str>,
+    page: &str,
+) -> Result<(), ExtractError> {
+    let elements = || doc.tree.values().filter_map(Node::as_element);
+    let declared = elements()
+        .filter(|element| element.name() == "base")
+        .filter_map(|element| element.attr("href"))
+        .map(str::len)
+        .filter(|bytes| *bytes <= MAX_BASE)
+        .max();
+    let fetch = base.map(str::len).filter(|bytes| *bytes <= MAX_BASE);
+    let whole = declared.unwrap_or(0) + fetch.unwrap_or(0);
+    let room = Room::of(page);
+    for element in elements() {
+        let addresses = match element.name() {
+            "a" => usize::from(
+                (element.attr("href")).is_some_and(|address| !address.starts_with("http")),
+            ),
+            // The `src`, the `poster` and every candidate of a `srcset`, which an image loaded
+            // later keeps under another name.
+            "img" | "picture" | "figure" | "video" | "audio" | "source" => {
+                let candidates = element
+                    .attrs()
+                    .map(|(_, value)| value.matches(", ").count());
+                3 + candidates.max().unwrap_or(0)
+            }
+            _ => 0,
+        };
+        if !room.takes(addresses.saturating_mul(whole)) {
+            break;
+        }
+    }
+    room.judge((), ExtractMode::Article)
 }
 
 /// The document's EFFECTIVE base URL (WHATWG): the first `<base href>` in
 /// tree order, resolved against the fetch URL (an `href` may itself be
 /// relative), else the fetch URL unchanged. Pages that declare `<base
 /// href>` (CMS, AMP, doc sites) resolve every relative link/canonical/img
-/// against IT, not the fetch URL — honoring it is a correctness fix.
-fn effective_base(doc: &Html, fetch: Option<&str>) -> Option<String> {
+/// against IT, not the fetch URL — honoring it is a correctness fix. One past [`MAX_BASE`] is
+/// not used.
+fn effective_base(doc: &Html, fetch: Option<&str>) -> Option<Url> {
+    let fetch = as_base(fetch);
     let declared = BASE_HREF
         .as_ref()
         .and_then(|sel| doc.select(sel).next())
         .and_then(|el| el.value().attr("href"))
-        .filter(|h| !h.is_empty());
-    match declared {
-        // `<base href>` resolved against the fetch URL (or absolute on its own).
-        Some(href) => resolve_any(href, fetch).or_else(|| fetch.map(str::to_owned)),
-        None => fetch.map(str::to_owned),
-    }
+        .filter(|href| (1..=MAX_BASE).contains(&href.len()));
+    // `<base href>` resolved against the fetch URL (or absolute on its own).
+    declared
+        .and_then(|href| resolve_any(href, fetch.as_ref()))
+        .or(fetch)
 }
 
 /// Resolve a string-valued URL key IN PLACE against `base`: a relative or
@@ -410,38 +644,39 @@ fn effective_base(doc: &Html, fetch: Option<&str>) -> Option<String> {
 fn absolutize_url(
     map: &mut serde_json::Map<String, serde_json::Value>,
     key: &str,
-    base: Option<&str>,
+    base: Option<&Url>,
 ) {
     if let Some(v) = map.get(key).and_then(serde_json::Value::as_str)
         && let Some(abs) = resolve_any(v, base)
     {
-        map.insert(key.to_owned(), abs.into());
+        map.insert(key.to_owned(), abs.to_string().into());
     }
 }
 
 /// Like [`resolve`] but keeps ANY scheme (the base URL itself need not be
 /// http(s) to be a valid resolution root — though in practice it is).
-fn resolve_any(href: &str, base: Option<&str>) -> Option<String> {
-    match base.and_then(|b| url::Url::parse(b).ok()) {
-        Some(base_url) => base_url.join(href).ok().map(|u| u.to_string()),
-        None => url::Url::parse(href).ok().map(|u| u.to_string()),
+fn resolve_any(href: &str, base: Option<&Url>) -> Option<Url> {
+    match base {
+        Some(base) => base.join(href).ok(),
+        None => Url::parse(href).ok(),
     }
 }
 
 /// Resolve one href: against `base` when provided, else only absolute
 /// http(s) URLs survive. Anything non-http(s) (mailto · javascript ·
 /// tel · data) is dropped.
-fn resolve(href: &str, base: Option<&str>) -> Option<String> {
-    let url = match base.and_then(|b| url::Url::parse(b).ok()) {
-        Some(base_url) => base_url.join(href).ok()?,
-        None => url::Url::parse(href).ok()?,
-    };
+fn resolve(href: &str, base: Option<&Url>) -> Option<String> {
+    let url = resolve_any(href, base)?;
     matches!(url.scheme(), "http" | "https").then(|| url.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn metadata(body: &str, base: Option<&str>) -> serde_json::Value {
+        super::metadata(body, base).expect("an ordinary page")
+    }
 
     /// Every URL-VALUED og key is absolutized against the base — not just
     /// `image`/`url`. A relative `og:video`/`og:audio`/`og:image:secure_url`

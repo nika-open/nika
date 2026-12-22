@@ -5,14 +5,16 @@
 //! refusing in the money law's words: the amounts an activation offers, one recommended from what
 //! the workflow is known to cost, or a typed amount. The amount they state continues the Run
 //! exactly as « run it max $X » would, through the explicit path of the money law; « yes » states
-//! no amount, and none is ever applied for them. Every other refusal stands.
+//! no amount, and none is ever applied for them. A Run under the Session's own default ceiling is
+//! asked for one too when its launch would refuse that default for what the workflow may cost.
+//! Every other refusal stands.
 
 use std::path::Path;
 
 use nika_onboard::compile::money;
 
 use super::super::ceilings::{self, Evidence};
-use super::{Ceiling, RunInputs, SessionRuntime, TurnOutcome, run_prefix};
+use super::{Ceiling, RunInputs, SESSION_DEFAULT, SessionRuntime, TurnOutcome, run_prefix};
 use crate::authoring::is_cancel;
 use crate::outcome::{Refusal, RefusalClass};
 use crate::work::{Offer, Waiting};
@@ -26,8 +28,13 @@ const RUN_CEILING: &str = "run.ceiling";
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::runtime) struct Asked {
     evidence: Option<Evidence>,
+    /// The least its launch admits, when it is known: no amount under it is offered.
+    floor: Option<f64>,
     french: bool,
     why: String,
+    /// What the run may cost at its declared limits and the Session's default it is over, when
+    /// that is why a ceiling is asked.
+    over: Option<(f64, f64)>,
 }
 
 impl Asked {
@@ -46,9 +53,54 @@ impl Asked {
             _ => String::new(),
         };
         Self {
-            evidence: ceilings::evidence(root, workflow),
-            french: lang == super::super::Lang::Fr || french(said),
             why,
+            ..Self::asking(root, workflow, said, lang)
+        }
+    }
+
+    /// A ceiling asked of the person for `workflow`, with no reason said yet.
+    fn asking(root: &Path, workflow: &Path, said: &str, lang: super::super::Lang) -> Self {
+        let (evidence, floor) = ceilings::evidence(root, workflow);
+        Self {
+            evidence,
+            floor,
+            french: lang == super::super::Lang::Fr || french(said),
+            why: String::new(),
+            over: None,
+        }
+    }
+
+    /// The same question, asked because the run may cost `cost` at its declared limits, over the
+    /// Session's `default`: its launch admits no less than `least`.
+    fn over(mut self, (cost, least): (f64, f64), default: f64) -> Self {
+        self.floor = Some(least);
+        let usd = |amount: f64| nika_display::vocab::stated_usd(amount);
+        // Rounded up to a tenth of a cent: said over the default, never as the default itself.
+        let cost = (cost * 1000.0).ceil() / 1000.0;
+        self.why = format!(
+            "at its declared limits it may cost ${}, more than the Session's default ceiling of ${}",
+            usd(cost),
+            usd(default)
+        );
+        self.over = Some((cost, default));
+        self
+    }
+
+    /// Why the run was not started and what is asked, as one line.
+    fn head(&self) -> String {
+        let usd = |amount: f64| nika_display::vocab::stated_usd(amount).replace('.', ",");
+        match (self.over, self.french) {
+            (None, true) => "Je n'ai pas lancé : quel plafond pour ce lancement ?".to_owned(),
+            (None, false) => "I did not start the run: what ceiling for this run?".to_owned(),
+            (Some((cost, default)), true) => format!(
+                "Je n'ai pas lancé : à ses limites déclarées, il peut coûter {} $, plus que le plafond par défaut de la session ({} $). Quel plafond pour ce lancement ?",
+                usd(cost),
+                usd(default)
+            ),
+            (Some(_), false) => format!(
+                "I did not start the run: {}. What ceiling for this run?",
+                self.why
+            ),
         }
     }
 
@@ -58,7 +110,7 @@ impl Asked {
         } else {
             super::super::Lang::En
         };
-        ceilings::offered(self.evidence, lang)
+        ceilings::offered(self.evidence, self.floor, lang)
     }
 
     /// The amount a reply could be: the one recommended.
@@ -71,20 +123,18 @@ impl Asked {
     /// the conversation or the line that asked the run is, English otherwise.
     fn question(&self) -> String {
         let example = self.example();
-        if self.french {
-            format!("Je n'ai pas lancé : quel plafond pour ce lancement ? (par ex. {example})")
-        } else {
-            format!("I did not start the run: what ceiling for this run? (e.g. {example})")
-        }
+        let such_as = if self.french { "par ex." } else { "e.g." };
+        format!("{} ({such_as} {example})", self.head())
     }
 
     /// The question's sentence and one short line, for a host that shows the options as rows.
     fn said(&self) -> String {
-        if self.french {
-            "Je n'ai pas lancé : quel plafond pour ce lancement ?\n  il ne dépensera pas plus · rien ne part avant ce choix".to_owned()
+        let then = if self.french {
+            "il ne dépensera pas plus · rien ne part avant ce choix"
         } else {
-            "I did not start the run: what ceiling for this run?\n  it may not spend more · nothing runs before you choose".to_owned()
-        }
+            "it may not spend more · nothing runs before you choose"
+        };
+        format!("{}\n  {then}", self.head())
     }
 
     /// The amounts as options: each one's key is the amount typed, the one recommended says why.
@@ -168,6 +218,31 @@ impl SessionRuntime {
             workflow: inputs.workflow().to_path_buf(),
         };
         (self.waiting() == waits).then(|| (RUN_CEILING, asked.said(), asked.offers(), true))
+    }
+
+    /// `ceiling`, or the question of one when it is the Session's own default and the launch of
+    /// `workflow` would refuse it for what the run may cost: the person reads that cost and says
+    /// their amount, where they read only that the run was refused (live test, 2026-12-21). A
+    /// ceiling the person or their project set goes to the launch as it is, and so does a run
+    /// given values, which may choose its model.
+    pub(super) fn asked_over_the_default(
+        &self,
+        ceiling: Ceiling,
+        said: &str,
+        (workflow, pin, given): (&Path, Option<&str>, &[String]),
+    ) -> Ceiling {
+        let Ceiling::Admitted(default, SESSION_DEFAULT) = ceiling else {
+            return ceiling;
+        };
+        let root = &self.snapshot.root;
+        let over = (given.is_empty())
+            .then(|| ceilings::over_at_launch(root, workflow, pin, default))
+            .flatten();
+        let Some(cost) = over else {
+            return ceiling;
+        };
+        let lang = self.language;
+        Ceiling::Asked(Asked::asking(root, workflow, said, lang).over(cost, default))
     }
 
     /// Ask the person for the ceiling of the run `inputs` holds; its inputs wait behind it.

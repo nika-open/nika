@@ -205,6 +205,26 @@ impl<'e> TaskFacts<'e> {
     }
 }
 
+/// The builtins that save files and report each one's path, size and sha256.
+const SAVES: [&str; 5] = [
+    "nika:chart",
+    "nika:image_fx",
+    "nika:image_compose",
+    "nika:image_generate",
+    "nika:tts_generate",
+];
+
+/// Whether [`derive()`] reads the field `key` of `event` for its value: an image the harness
+/// sent, or the answer of a tool that saves files (a fan-out's note does not name its tool).
+pub(super) fn reads(event: &Event, key: &str) -> bool {
+    let note = event.str_field("note").unwrap_or_default();
+    let saves = (note.strip_prefix("invoke · ")).map_or_else(
+        || note.starts_with("for_each · "),
+        |tool| SAVES.contains(&tool),
+    );
+    key == "harness_image" || (key == "outcome" && event.kind == EventKind::TaskCompleted && saves)
+}
+
 /// The files one `task_completed` frame records, when `tool` (the one that answered it)
 /// saves files and the value is the tool's own successful answer.
 fn written_files(event: &Event, tool: &str) -> Vec<Artifact> {

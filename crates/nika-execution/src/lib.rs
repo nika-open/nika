@@ -7,6 +7,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod error;
+mod mcp_admission;
 mod model_admission;
 mod service;
 mod snapshot;

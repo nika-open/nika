@@ -368,7 +368,7 @@ fn the_trace_cover_and_the_project_file_never_follow_a_link_out() {
     let before = room.outside();
     let dir = room.dir();
     let cover = format!(
-        "· skipped {} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/serve.token and .nika/serve/",
+        "· skipped {} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/",
         join(&dir, ".gitignore")
     );
     for force in [false, true] {
@@ -565,7 +565,7 @@ fn a_gitignore_link_inside_the_project_is_kept_with_what_to_add() {
     let out = room.found(false);
     assert_eq!(out.code, codes::OK, "{}", out.text);
     let row = format!(
-        "· skipped {} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/serve.token and .nika/serve/",
+        "· skipped {} (a link · init never writes through a link, and git does not read a .gitignore that is a link) · replace it with a regular file holding .nika/traces/, .nika/quarantine/, .nika/originals/, .nika/serve.token and .nika/serve/",
         join(&dir, ".gitignore")
     );
     assert!(has_line(&out.text, &row), "{}", out.text);

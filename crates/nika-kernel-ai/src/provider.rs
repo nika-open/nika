@@ -287,6 +287,10 @@ pub struct InferRequest {
     pub stop_sequences: Vec<String>,
     /// Extended thinking token budget.
     pub thinking_budget: Option<u32>,
+    /// Whether the caller asks the model to reason (`true`) or not to (`false`), apart from any
+    /// budget. A wire writes it where its provider documents one switch and leaves every other
+    /// route's bytes as they are; `None` keeps the route's own default.
+    pub thinking: Option<bool>,
     /// An explicit reasoning effort (R4 B16). `None` keeps the route's own default; a level
     /// the route's catalog does not qualify refuses before any request.
     pub reasoning_effort: Option<ReasoningEffort>,
@@ -337,6 +341,7 @@ impl InferRequest {
             response_format: ResponseFormat::default(),
             stop_sequences: Vec::new(),
             thinking_budget: None,
+            thinking: None,
             reasoning_effort: None,
             extra: ProviderExtras::new(),
             memory: None,
@@ -418,7 +423,8 @@ pub enum StopReason {
     ContentFilter,
     /// The provider interrupted the generation on its side (`DeepSeek`
     /// `insufficient_system_resource` · `aborted`, an `OpenRouter` or Mistral `error` finish,
-    /// Anthropic `pause_turn`): the content is incomplete, never a normal end.
+    /// Anthropic `pause_turn` · `schema_enforcement_failed`): the content is incomplete, never a
+    /// normal end.
     Interrupted,
     /// Unknown/provider-specific reason.
     Unknown(String),
@@ -696,14 +702,15 @@ fn context_overflow_line(limit: Option<u64>, details: Option<&ProviderHttpError>
 }
 
 /// What an authentication failure appends: the part of the `NIKA-INFER-001`
-/// lesson about reaching the model and its key, which is its first
-/// paragraph. The paragraph after it teaches the deadline of a buffered
-/// call and says nothing to a refused key.
+/// lesson about pins and aliases, its second paragraph. The first teaches
+/// the refused key, which the failure's own first words already name; the
+/// third teaches the deadline of a buffered call and says nothing to a
+/// refused key.
 fn auth_failure_help() -> &'static str {
     nika_error::codes::spec_contract_help("NIKA-INFER-001")
         .unwrap_or_default()
         .split("\n\n")
-        .next()
+        .nth(1)
         .unwrap_or_default()
         .trim()
 }
@@ -881,6 +888,7 @@ mod tests {
         assert_eq!(req.response_format, ResponseFormat::Text);
         assert!(req.stop_sequences.is_empty());
         assert!(req.thinking_budget.is_none());
+        assert!(req.thinking.is_none());
         assert!(req.memory.is_none());
         assert!(req.cancel.is_none());
         assert!(req.replay_seed.is_none());
@@ -918,39 +926,29 @@ mod tests {
         assert!(!ProviderError::ModelNotFound { model: "x".into() }.is_transient());
     }
 
-    /// An authentication failure ends with the reach and key part of the
-    /// `NIKA-INFER-001` lesson, whole, and with none of its sentences about
-    /// the deadline of a buffered call: a refused key is no timeout.
+    /// An authentication failure ends with the pins and aliases part of the
+    /// `NIKA-INFER-001` lesson, whole: what the key part teaches, its own
+    /// first words say, and a refused key is no timeout, so none of the
+    /// sentences about the deadline of a buffered call follow.
     #[test]
-    fn an_authentication_failure_teaches_reach_and_key_and_no_deadline() {
+    fn an_authentication_failure_ends_with_the_pins_and_no_deadline() {
         let lesson = nika_error::codes::spec_contract_help("NIKA-INFER-001").expect("a lesson");
-        let (reach, deadline) = lesson.split_once("\n\n").expect("two paragraphs");
+        let parts: Vec<&str> = lesson.split("\n\n").map(str::trim).collect();
+        assert_eq!(parts.len(), 3, "the key, the pins, the deadline: {lesson}");
+        let (key, pins, deadline) = (parts[0], parts[1], parts[2]);
         let failed = ProviderError::AuthFailed {
             reason: "bad key".into(),
         }
         .to_string();
-        assert_eq!(
-            failed,
-            format!("authentication failed: bad key — {}", reach.trim())
-        );
+        assert_eq!(failed, format!("authentication failed: bad key — {pins}"));
         let refused = ProviderHttpError::new(401, None, None, None).to_string();
-        assert!(
-            refused.ends_with(&format!(" — {}", reach.trim())),
-            "{refused}"
-        );
-        assert!(
-            failed.starts_with(
-                "authentication failed: bad key — The run could not reach that model. \
-                 Key presence does not prove validity"
-            ),
-            "{failed}"
-        );
+        assert!(refused.ends_with(&format!(" — {pins}")), "{refused}");
         for message in [&failed, &refused] {
             assert!(
                 message.ends_with("uses that seat's key (`XAI_API_KEY`)."),
                 "{message}"
             );
-            for word in ["timeout", "600s", "deadline", deadline.trim()] {
+            for word in ["timeout", "600s", key, deadline] {
                 assert!(!message.contains(word), "`{word}` in: {message}");
             }
         }

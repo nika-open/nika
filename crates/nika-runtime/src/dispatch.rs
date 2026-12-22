@@ -639,9 +639,10 @@ pub(crate) struct DispatchCtx<'a> {
     /// permit witness) — every dispatch-boundary decision records here,
     /// the settle spine emits one `permit_checked` frame per entry.
     pub witness: &'a crate::witness::PermitWitness,
-    /// P3 B5 · the operator's bound `--answer` for THIS task (the
-    /// harness gate's human verdict on a resumed run).
-    pub gate_answer: Option<serde_json::Value>,
+    /// P3 B5 · the operator's `--answer` for THIS task, with the ticket of
+    /// the ask it was given to (the harness gate's human verdict on a
+    /// resumed run).
+    pub gate_answer: Option<nika_verb_agent::GateAnswer>,
     /// The run's immutable opening instant, shared by every retry/fan-out.
     pub run_start: nika_kernel::tool_executor::ToolRunStart,
     /// The attempt loop's seams, `None` off it: the ledger a dropped attempt's
@@ -908,6 +909,7 @@ where
                 let args = action.args.as_ref();
                 return self
                     .dispatch_workflow_call(
+                        ctx.task,
                         w,
                         args,
                         scope,
@@ -1010,16 +1012,6 @@ where
         crate::admit::media_dispatch_hold(tool, args, ctx)
     }
 
-    /// The run root an exec jail binds from and the folders of its write grants are made
-    /// under: the configured sandbox root, else the launch folder.
-    pub(super) fn exec_root(&self) -> std::path::PathBuf {
-        self.config
-            .sandbox_root
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default()
-    }
-
     /// ADR-095 Layer 6 — derive the OS jail from the declared boundary. F-O8
     /// maps absent permits to empty fs + denied net, under `check_exec_permits`.
     /// Since NEP-0009 (LAW-AUTH-0330), an effective path escape refuses before
@@ -1048,7 +1040,13 @@ where
         // The home the door passed, else an absolute `HOME` (issue 1025): the one the write
         // grants were judged against.
         let home = self.operator_home();
-        match nika_exec_runner::sandbox_spec::spec_of_with_home(permits, &root, home.as_deref()) {
+        let lineage = self.called(permits);
+        match nika_exec_runner::sandbox_spec::spec_of_called(
+            permits,
+            &root,
+            home.as_deref(),
+            lineage.as_deref(),
+        ) {
             Ok(mut spec) => {
                 // Every project root the engine keeps a state record for: its state folder stays
                 // out of the jail too (spec 10 §The state folder).
@@ -1081,11 +1079,9 @@ where
                 Err(Box::new(Dispatched::security_err(
                     note,
                     format!(
-                        "fs.{} grant `{}` names another identity: it resolves to `{}`, \
-                         outside the declared boundary — a path grant names an effective \
-                         path identity (NEP-0009) · declare the effective path; the grant \
-                         is refused, never rewritten",
-                        mismatch.access, mismatch.grant, mismatch.resolved
+                        "no program starts · its jail opens the places `permits.fs` grants, and \
+                         one leads elsewhere · {} (fs.path_mismatch)",
+                        mismatch.said
                     ),
                 )))
             }
@@ -1350,7 +1346,7 @@ where
         // same seat honored the same `timeout:`).
         input.timeout = ctx.deadline;
         input.temperature = temp_f32(action.temperature.as_ref());
-        input.schema = task_schema(action.schema.as_ref(), contract);
+        input.schema = crate::contract::task_schema(action.schema.as_ref(), contract);
         // The buffer is the CALLER's (per task-attempt-loop · still
         // per-dispatch-isolated since a wave's tasks each own one):
         // owning it here would put it inside the timeout-cancellable
@@ -1587,11 +1583,10 @@ fn infer_input(
     input.model = render_opt(action.model.as_ref(), scope)?;
     input.temperature = temp_f32(action.temperature.as_ref());
     input.max_tokens = action.max_tokens.as_ref().map(|t| t.value);
-    input.schema = task_schema(action.schema.as_ref(), contract);
-    if action.thinking.as_ref().is_some_and(|t| t.value.enabled) {
-        input.thinking_budget = action.thinking.as_ref().and_then(|t| t.value.budget_tokens);
-    }
-    input.thinking = action.thinking.is_some();
+    input.schema = crate::contract::task_schema(action.schema.as_ref(), contract);
+    let thinking = action.thinking.as_ref().map(|t| &t.value);
+    input.thinking = thinking.map(|t| t.enabled);
+    input.thinking_budget = thinking.filter(|t| t.enabled).and_then(|t| t.budget_tokens);
     // Spec 02 §Classification: the options render here; the verb judges them again.
     input.classify = classify::render(action.classify.as_ref(), scope)?;
     Ok(input)
@@ -1606,17 +1601,6 @@ fn render_opt(
         .map(|f| expr::render(&f.value, scope))
         .transpose()
         .map_err(RuntimeError::from)
-}
-
-/// `returns:` is the `schema:` lane (spec 09 · NIKA-INFER-002). A case file's sample is judged
-/// against the same schema before any task runs (`samples.rs`).
-pub(crate) fn task_schema(
-    schema: Option<&nika_schema::Spanned<Value>>,
-    contract: Option<&crate::contract::TaskContract<'_>>,
-) -> Option<Value> {
-    schema
-        .map(|v| v.value.clone())
-        .or_else(|| contract.map(crate::contract::TaskContract::lowered))
 }
 
 /// Authored `system:` plus one `## Skills` section (spec 02 · source order).
@@ -1825,6 +1809,7 @@ mod infer_deadline_tests {
             ProvidersConfig::new()
                 .with_base_url("ollama", format!("http://127.0.0.1:{stub}"))
                 .with_key("anthropic", Secret::new("sk-ant-test"))
+                .with_key("deepseek", Secret::new("sk-ds-test"))
                 .with_key("openai", Secret::new("sk-test")),
         ));
         let invoke = Arc::new(InvokeVerb::new(Arc::new(MockToolExecutor::new())));
@@ -1914,20 +1899,13 @@ mod infer_empty_answer_tests;
 /// Spec 10 §The state folder: in a workflow that names its state folder, an `infer:` runs through
 /// a model provider's API, or on a seat the engine has established loads no instructions of the
 /// operator's own. No seat is established so, so the run refuses an `infer:` on any seat before
-/// the seat starts. `None` off such a workflow, and off the attempt loop that names it.
+/// the seat starts, as `nika check` says from the same judgement. `None` off such a workflow, and
+/// off the attempt loop that names it.
 #[cfg(feature = "access-harness")]
 fn state_folder_seat_refusal(ctx: &DispatchCtx<'_>, seat: &str, note: &str) -> Option<Dispatched> {
     let (_, wf, _) = ctx.attempt?;
-    nika_check::analyzer::state_folder::names_own_state_folder(wf).then(|| {
-        Dispatched::state_folder_err(
-            note,
-            format!(
-                "the workflow names its state folder, so an infer: runs through a model \
-                 provider's API or on a seat established to load no instructions of the \
-                 operator's own, and the seat `{seat}` is not one"
-            ),
-        )
-    })
+    nika_check::analyzer::state_folder::infer_seat_refusal(wf, seat)
+        .map(|why| Dispatched::state_folder_err(note, why))
 }
 
 #[cfg(feature = "access-harness")]

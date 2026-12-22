@@ -16,22 +16,24 @@
 //!   leaves no room for the visible answer and the provider refuses the
 //!   call at run.
 //! - **the seat can reason** — `thinking: { enabled: true }` on a model
-//!   the catalog KNOWS cannot reason is a dead declaration (the wire
-//!   400s or drops the budget). Refused only when the catalog positively
-//!   knows the exact seat — a provider row or an EXACT pricing pattern
-//!   (the two lanes the run itself trusts · the `catalog_warning`
-//!   precedent). A fuzzy pricing match never counts: it exists to absorb
-//!   dated variants for a cost estimate, not to license a refusal. A
-//!   model the catalog has never heard of keeps the defaults
-//!   (`reasoning = false` = « no evidence it reasons », NOT « it
-//!   cannot »), so without that gate every newly shipped model would
-//!   refuse a legal `thinking:`.
+//!   the catalog RECORDS as unable to reason is a dead declaration (the
+//!   wire 400s or drops the budget). Refused only when the catalog
+//!   positively knows the exact seat — a provider row or an EXACT pricing
+//!   pattern (the two lanes the run itself trusts · the `catalog_warning`
+//!   precedent) — and its rule says that it does not reason. A fuzzy
+//!   pricing match never counts: it exists to absorb dated variants for a
+//!   cost estimate, not to license a refusal. A model whose rule records
+//!   nothing keeps the defaults (`reasoning = false` = « no evidence it
+//!   reasons », NOT « it cannot »): read as « cannot », they refused six
+//!   Gemini 3 models that think by default (#2602). Such a model draws
+//!   the hint on what its route is not sent, never this refusal.
 //! - **the cap leaves room for a thinking seat** — a catalog-known
 //!   reasoning model (Gemini 2.5 Flash thinks by default — no
 //!   `thinking:` block required) under a tiny `max_tokens` burns the
 //!   whole cap on the reasoning trace and the run dies NIKA-INFER-004.
 //!   Raising the cap to [`MIN_REASONING_MAX_TOKENS`] is the repair.
-//!   B21 / B30 / issue 1305.
+//!   B21 / B30 / issue 1305. On Gemini 3 the same cap is a hint
+//!   ([`floor_is_a_hint`] · #2602).
 //! - **the seat fixes its sampling** — a `temperature:` other than the
 //!   default (on an `infer:` or an `agent:` task) on a catalog-known seat
 //!   whose provider refuses it ([`nika_catalog::refuses_sampling`]: the
@@ -42,6 +44,9 @@
 //!   ([`nika_catalog::refuses_thinking_budget`]) is an HTTP 400 at run; the
 //!   repair is `run.reasoning.effort`. A nickname is judged as the model it
 //!   names, and a value is never dropped: the check names it.
+//! - **the route is sent the block** — a part of `thinking:` the route's
+//!   provider takes no field for is a hint ([`thinking_not_sent`] · #2587),
+//!   and no law here reads such a part as if it had an effect.
 //!
 //! A templated seat (`${{ }}`) is judged THROUGH its declared default —
 //! the same [`crate::static_literal_of`] law the MODELS rung applies;
@@ -55,12 +60,19 @@
 //! folds the rows into its `ModelsAudit` beside the resolver's findings.
 
 use nika_schema::Spanned;
-use nika_schema::raw::{RawAction, RawInferAction, RawWorkflow};
+use nika_schema::raw::{RawAction, RawInferAction, RawTask, RawWorkflow};
+
+mod not_sent;
+
+pub use not_sent::thinking_not_sent;
+
+use not_sent::{cannot_reason, off_by_default, switched_off, typed_answer_budget};
 
 /// Smallest `max_tokens` a catalog-known reasoning seat may declare.
 /// Below this the thinking trace eats the cap and the visible answer is
 /// blank (NIKA-INFER-004 at run). 256 is the measured repair for Gemini
-/// 2.5 Flash (issue 1305 · 16 fails, 256 works).
+/// 2.5 Flash (issue 1305 · 16 fails, 256 works). A Gemini 3 seat under it
+/// is hinted, not refused.
 pub const MIN_REASONING_MAX_TOKENS: u32 = 256;
 
 /// The cap under which a catalog-known reasoning seat is HINTED, never
@@ -131,7 +143,7 @@ pub fn thinking_findings(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
             if at == 0 {
                 findings.extend(budget_over_cap(wf, id, action));
             }
-            findings.extend(seat_laws(id, seat, action));
+            findings.extend(seat_laws((wf, &task.value), seat, action));
         }
     }
     findings
@@ -158,8 +170,15 @@ fn budget_over_cap(wf: &RawWorkflow, id: &str, action: &RawInferAction) -> Optio
 }
 
 /// The laws of one statically known `seat` over an `infer:` task: thinking asked of a seat the
-/// catalog knows cannot reason, and a reasoning seat under a cap too small for its think.
-fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<ThinkingFinding> {
+/// catalog records as unable to reason, and a seat that reasons, by its rule or by the switch the
+/// task sends it, under a cap too small for its think, unless the task turns that reasoning off by
+/// a switch its route is sent.
+fn seat_laws(
+    (wf, task): (&RawWorkflow, &RawTask),
+    seat: Option<String>,
+    action: &RawInferAction,
+) -> Vec<ThinkingFinding> {
+    let id = task.id.value.as_str();
     let mut findings = Vec::new();
     let Some(judged) = seat else {
         return findings;
@@ -170,8 +189,8 @@ fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<Thi
     if !catalog_knows(provider, name, &judged) {
         return findings;
     }
-    let reasoning = nika_catalog::model_capabilities(provider, name).reasoning;
-    if action.thinking.as_ref().is_some_and(|t| t.value.enabled) && !reasoning {
+    let asked = action.thinking.as_ref().is_some_and(|t| t.value.enabled);
+    if asked && refused_as_dead(provider, name, &judged) {
         findings.push(ThinkingFinding::new(
             id.to_owned(),
             judged.clone(),
@@ -186,9 +205,13 @@ fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<Thi
     // B21 / issue 1305: a catalog-known reasoning seat (Gemini 2.5 Flash thinks by default)
     // under a tiny cap is NIKA-INFER-004 at run — catch it here, so `nika explain
     // NIKA-INFER-004`'s « check catches this » closer is true.
+    let reasons = nika_catalog::model_capabilities(provider, name).reasoning
+        && !floor_is_a_hint(provider, name);
+    let switched_on = asked && nika_catalog::carries_thinking_switch(provider, name, true);
     if let Some(max) = action.max_tokens.as_ref()
         && max.value < MIN_REASONING_MAX_TOKENS
-        && reasoning
+        && (reasons || switched_on)
+        && !switched_off(wf, task, action, (provider, name))
     {
         findings.push(ThinkingFinding::new(
             id.to_owned(),
@@ -205,11 +228,27 @@ fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<Thi
     findings
 }
 
+/// Whether `thinking: { enabled: true }` on this seat is refused as dead at the wire: a seat the
+/// catalog knows and records as unable to reason. The hint on what is not sent leaves it to that
+/// finding.
+fn refused_as_dead(provider: &str, name: &str, judged: &str) -> bool {
+    catalog_knows(provider, name, judged) && cannot_reason(provider, name)
+}
+
+/// Whether a cap under [`MIN_REASONING_MAX_TOKENS`] is hinted, never refused, on this seat:
+/// Gemini 3 on Google's API. The catalog recorded its reasoning after files had been written for
+/// it (#2602), and those files keep passing.
+fn floor_is_a_hint(provider: &str, name: &str) -> bool {
+    name.starts_with("gemini-3")
+        && nika_catalog::find_provider(provider).is_some_and(|row| row.id == "gemini")
+}
+
 /// The advisory sibling of the floor: a catalog-known reasoning seat
 /// (the envelope's · the task's · a templated seat through its declared
 /// default · a `nika check --model` override, which is swapped into the
 /// envelope before this runs) under a cap that is legal but tight
-/// ([`MIN_REASONING_MAX_TOKENS`] ≤ cap < [`REASONING_COMFORT_MAX_TOKENS`]).
+/// ([`MIN_REASONING_MAX_TOKENS`] ≤ cap < [`REASONING_COMFORT_MAX_TOKENS`],
+/// and every cap under it on Gemini 3, which the floor does not refuse).
 /// Never a refusal — `is_clean` ignores it; the run may well answer at
 /// 1200. It names the seat, the cap and the fix (`max_tokens: 4096` or a
 /// no-think variant) so the author is not told by NIKA-INFER-002 after a
@@ -217,10 +256,12 @@ fn seat_laws(id: &str, seat: Option<String>, action: &RawInferAction) -> Vec<Thi
 ///
 /// Silent when the author bounded the think (`thinking.budget_tokens`
 /// under the cap — the budget-vs-cap law judges that pair) or switched
-/// it off (`thinking: { enabled: false }`), when the cap is already under
-/// the floor (the refusal owns that), and on every seat the catalog does
-/// not positively know (the mock · an unheard-of model · a templated
-/// seat with no literal default).
+/// it off (`thinking: { enabled: false }`), each only where the route is
+/// sent it or the model reasons only when asked (#2587 · a line that is
+/// not sent quiets nothing), when the cap is already under the floor (the
+/// refusal owns that), and on every seat the catalog does not positively
+/// know (the mock · an unheard-of model · a templated seat with no
+/// literal default).
 #[must_use]
 pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
     let mut hints = Vec::new();
@@ -232,14 +273,7 @@ pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
         let Some(max) = action.max_tokens.as_ref() else {
             continue;
         };
-        if !(MIN_REASONING_MAX_TOKENS..REASONING_COMFORT_MAX_TOKENS).contains(&max.value) {
-            continue;
-        }
-        // The author addressed the think: a declared budget (the pair
-        // law judges it) or an explicit off switch.
-        if let Some(thinking) = &action.thinking
-            && (!thinking.value.enabled || thinking.value.budget_tokens.is_some())
-        {
+        if max.value >= REASONING_COMFORT_MAX_TOKENS {
             continue;
         }
         let Some(judged) = judged_seat(wf, action) else {
@@ -248,8 +282,10 @@ pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
         let Some((provider, name)) = judged.split_once('/') else {
             continue;
         };
-        if !catalog_knows(provider, name, &judged)
+        if (max.value < MIN_REASONING_MAX_TOKENS && !floor_is_a_hint(provider, name))
+            || !catalog_knows(provider, name, &judged)
             || !nika_catalog::model_capabilities(provider, name).reasoning
+            || think_is_addressed(wf, &task.value, action, (provider, name))
         {
             continue;
         }
@@ -267,6 +303,26 @@ pub fn reasoning_cap_hints(wf: &RawWorkflow) -> Vec<ThinkingFinding> {
         ));
     }
     hints
+}
+
+/// Whether the author addressed the think of `provider`/`name` with something its route is sent:
+/// a declared budget (the pair law judges it), or an off switch, which also holds on a model that
+/// reasons only when asked and on a typed answer whose route is sent a budget of 0.
+fn think_is_addressed(
+    wf: &RawWorkflow,
+    task: &RawTask,
+    action: &RawInferAction,
+    seat: (&str, &str),
+) -> bool {
+    let Some(thinking) = action.thinking.as_ref().map(|t| &t.value) else {
+        return false;
+    };
+    if thinking.enabled {
+        return thinking.budget_tokens.is_some() && nika_catalog::carries_thinking_budget(seat.0);
+    }
+    switched_off(wf, task, action, seat)
+        || off_by_default(seat.0, seat.1)
+        || typed_answer_budget(task, action, seat) == Some(0)
 }
 
 /// The statically known seat a thinking law judges, if any.
@@ -340,7 +396,7 @@ fn adaptive_budget(
         format!(
             "`thinking.budget_tokens: {budget}` on `{id}` seats `{judged}`, which thinks \
              adaptively: its provider refuses a thinking budget with HTTP 400 at run. Remove \
-             `budget_tokens` (`thinking: {{ enabled: true }}` keeps its thinking) and set \
+             the `thinking:` block, which this model is sent no other part of, and set \
              `run.reasoning.effort` to steer how much it thinks"
         ),
     ))
@@ -454,8 +510,8 @@ mod tests {
     }
 
     /// The reasoning-seat law: `enabled: true` on a model the catalog
-    /// KNOWS cannot reason (gpt-4o-mini is a priced catalog row with
-    /// `reasoning = false`) is a dead declaration — refused at check.
+    /// RECORDS as unable to reason (gpt-4o-mini, by its vendor's own word) is
+    /// a dead declaration — refused at check.
     #[test]
     fn thinking_on_a_known_non_reasoning_seat_is_a_finding() {
         let f = findings_of(&infer_wf(
@@ -630,11 +686,12 @@ mod tests {
             "nika: w\nmodel: openai/gpt-5-mini\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 200 }\n"
                 .to_owned(),
             infer_wf(
-                "\"openai/gpt-5-mini\"",
+                "\"gemini/gemini-2.5-flash\"",
                 "1200",
                 "{ enabled: true, budget_tokens: 800 }",
             ),
-            infer_wf("\"openai/gpt-5-mini\"", "1200", "{ enabled: false }"),
+            infer_wf("\"gemini/gemini-2.5-flash\"", "1200", "{ enabled: false }"),
+            infer_wf("\"deepseek/deepseek-flash\"", "1200", "{ enabled: false }"),
             infer_wf("\"openai/gpt-4o-mini\"", "1200", "{ enabled: false }"),
             "nika: w\nmodel: mock/echo\ntasks:\n  t:\n    infer: { prompt: hi, max_tokens: 1200 }\n"
                 .to_owned(),
@@ -650,6 +707,189 @@ mod tests {
             let h = cap_hints_of(&yaml);
             assert!(h.is_empty(), "no hint here: {h:?}\n{yaml}");
         }
+    }
+
+    /// #2587 · the hint trusted a `thinking:` line on a route that is sent none of it: the
+    /// `openai` route is sent neither the switch nor a budget, so the reasoning runs inside the
+    /// cap whatever the line says, and the tight cap is hinted as if the line were absent.
+    #[test]
+    fn a_thinking_line_the_route_is_not_sent_does_not_quiet_the_cap() {
+        for block in [
+            "{ enabled: false }",
+            "{ enabled: true, budget_tokens: 800 }",
+        ] {
+            let h = cap_hints_of(&infer_wf("\"openai/gpt-6.1-terra\"", "1200", block));
+            assert_eq!(h.len(), 1, "{block}: {h:?}");
+            assert_eq!(h[0].model, "openai/gpt-6.1-terra");
+        }
+    }
+
+    /// A Claude 4 model reasons only when a budget asks: `enabled: false` is already true there,
+    /// sent or not, and quiets the hint, where `enabled: true` leaves it.
+    #[test]
+    fn an_off_line_on_a_model_that_reasons_only_when_asked_quiets_the_cap() {
+        let seat = "anthropic/claude-sonnet-4-5-20250929";
+        let off = cap_hints_of(&infer_wf(seat, "1200", "{ enabled: false }"));
+        assert!(off.is_empty(), "{off:?}");
+        let on = cap_hints_of(&infer_wf(seat, "1200", "{ enabled: true }"));
+        assert_eq!(on.len(), 1, "{on:?}");
+    }
+
+    /// A typed answer under a cap on Gemini 2.5 Flash-Lite is sent a budget of 0: `enabled: false`
+    /// quiets the hint there, and not on the same task with a plain answer, which is sent nothing.
+    #[test]
+    fn an_off_line_on_a_typed_answer_sent_a_zero_budget_quiets_the_cap() {
+        let plain = infer_wf("gemini/gemini-2.5-flash-lite", "1200", "{ enabled: false }");
+        assert_eq!(cap_hints_of(&plain).len(), 1, "{plain}");
+        let typed = format!("{plain}      schema: {{ type: object }}\n");
+        let hints = cap_hints_of(&typed);
+        assert!(hints.is_empty(), "{hints:?}");
+    }
+
+    /// An explicit effort outranks the off switch, so the reasoning still runs inside the cap and
+    /// the floor holds.
+    #[test]
+    fn an_effort_beside_the_off_switch_keeps_the_floor() {
+        let off = infer_wf("deepseek/deepseek-flash", "64", "{ enabled: false }");
+        assert!(findings_of(&off).is_empty(), "the switch alone lifts it");
+        let effort = off.replacen("tasks:", "run:\n  reasoning: { effort: low }\ntasks:", 1);
+        let refused = findings_of(&effort);
+        assert!(
+            refused.iter().any(|f| f.why.contains("NIKA-INFER-004")),
+            "{refused:?}"
+        );
+    }
+
+    /// `DeepSeek` is sent the on switch on every model, so asking one to think is not dead at the
+    /// wire, by a nickname or an older name either. It then thinks inside the cap: the floor holds
+    /// where the refusal did. A route that is not sent the switch keeps the refusal.
+    #[test]
+    fn asking_a_deepseek_model_to_think_is_never_refused_as_dead() {
+        for name in ["deepseek-flash", "flash", "chat", "deepseek-chat"] {
+            let seat = format!("deepseek/{name}");
+            let f = findings_of(&infer_wf(&seat, "8000", "{ enabled: true }"));
+            assert!(f.is_empty(), "{seat}: {f:?}");
+            let tiny = findings_of(&infer_wf(&seat, "64", "{ enabled: true }"));
+            assert_eq!(tiny.len(), 1, "{seat}: {tiny:?}");
+            assert!(tiny[0].why.contains("NIKA-INFER-004"), "{}", tiny[0].why);
+        }
+        let dead = findings_of(&infer_wf("openai/gpt-4o-mini", "8000", "{ enabled: true }"));
+        assert_eq!(dead.len(), 1, "{dead:?}");
+        assert!(dead[0].why.contains("dead"), "{}", dead[0].why);
+    }
+
+    /// The Gemini 3 models that think by default on Google's API.
+    const GEMINI_3: [&str; 6] = [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+    ];
+
+    /// Issue 2602 · `nika check` 0.129.0 refused `enabled: true` on these six models, at 50 tokens
+    /// as at 2000, and passed every other line below. Nothing is refused now, whatever the block
+    /// and the cap: a small cap is hinted at most, with the cap that leaves room.
+    #[test]
+    fn a_gemini_3_model_is_never_refused_for_its_reasoning() {
+        for name in GEMINI_3 {
+            let seat = format!("gemini/{name}");
+            for cap in ["50", "2000"] {
+                let asked = infer_wf(&seat, cap, "{ enabled: true }");
+                let absent = asked.replace("      thinking: { enabled: true }\n", "");
+                assert!(!absent.contains("thinking"), "{absent}");
+                for yaml in [asked, infer_wf(&seat, cap, "{ enabled: false }"), absent] {
+                    let f = findings_of(&yaml);
+                    assert!(f.is_empty(), "a refusal: {f:?}\n{yaml}");
+                    let h = cap_hints_of(&yaml);
+                    assert_eq!(h.len(), 1, "{h:?}\n{yaml}");
+                    assert!(h[0].why.contains("max_tokens: 4096"), "{}", h[0].why);
+                }
+            }
+            let roomy = infer_wf(&seat, "4096", "{ enabled: true }");
+            assert!(cap_hints_of(&roomy).is_empty(), "{seat}");
+        }
+    }
+
+    /// The floor keeps the seats it refused before: only Gemini 3 has the hint in its place.
+    #[test]
+    fn the_floor_still_refuses_every_other_reasoning_seat() {
+        for seat in [
+            "gemini/gemini-2.5-flash",
+            "gemini/gemini-2.5-pro",
+            "gemini/gemini-4-carbon",
+            "openai/gpt-5-mini",
+            "deepseek/deepseek-flash",
+        ] {
+            let yaml = format!(
+                "nika: w\nmodel: {seat}\ntasks:\n  t:\n    infer: {{ prompt: hi, max_tokens: 50 }}\n"
+            );
+            let f = findings_of(&yaml);
+            assert_eq!(f.len(), 1, "{seat}: {f:?}");
+            assert!(f[0].why.contains("NIKA-INFER-004"), "{}", f[0].why);
+            assert!(
+                cap_hints_of(&yaml).is_empty(),
+                "the refusal owns it: {seat}"
+            );
+        }
+    }
+
+    /// Every model the catalog lists, by its wire id and its nickname, asked to think: refused only
+    /// where its rule records that it cannot reason. A model with nothing recorded is told what
+    /// its route is not sent and runs, at a small cap too.
+    #[test]
+    fn only_a_model_recorded_as_unable_to_reason_is_refused_for_it() {
+        let rows = (nika_catalog::all_providers().iter())
+            .flat_map(|row| row.models.iter().map(move |m| (row.id, m)))
+            .flat_map(|(provider, m)| [(provider, m.id), (provider, m.model)]);
+        let (mut dead, mut unrecorded) = (0, 0);
+        for (provider, name) in rows {
+            let seat = format!("{provider}/{name}");
+            let facts = nika_catalog::model_capabilities(provider, name);
+            let switched = nika_catalog::carries_thinking_switch(provider, name, true);
+            let judged = |cap: &str| {
+                findings_of(&infer_wf(&format!("\"{seat}\""), cap, "{ enabled: true }"))
+            };
+            let f = judged("8000");
+            if cannot_reason(provider, name) && catalog_knows(provider, name, &seat) {
+                assert_eq!(f.len(), 1, "{seat}: {f:?}");
+                assert!(f[0].why.contains("cannot reason"), "{}", f[0].why);
+                dead += 1;
+                continue;
+            }
+            assert!(f.is_empty(), "{seat}: {f:?}");
+            if !facts.reasoning && !switched {
+                let tiny = judged("50");
+                assert!(tiny.is_empty(), "{seat}: {tiny:?}");
+                unrecorded += 1;
+            }
+        }
+        assert!(dead >= 1 && unrecorded > 20, "{dead} · {unrecorded}");
+    }
+
+    /// The floor is for a think inside the cap: a seat whose reasoning the task turns off, on a
+    /// route that carries the switch, answers under a small cap.
+    #[test]
+    fn a_seat_the_task_switches_off_may_have_a_small_cap() {
+        for model in ["deepseek/deepseek-flash", "gemini/gemini-2.5-flash"] {
+            let off = findings_of(&infer_wf(model, "64", "{ enabled: false }"));
+            assert!(off.is_empty(), "{model}: {off:?}");
+            let on = findings_of(&infer_wf(model, "64", "{ enabled: true }"));
+            assert!(
+                on.iter().any(|f| f.why.contains("NIKA-INFER-004")),
+                "{model}: {on:?}"
+            );
+        }
+        let unsent = findings_of(&infer_wf(
+            "openai/gpt-6.1-terra",
+            "64",
+            "{ enabled: false }",
+        ));
+        assert!(
+            unsent.iter().any(|f| f.why.contains("NIKA-INFER-004")),
+            "no switch is sent on this route: {unsent:?}"
+        );
     }
 
     /// Neighbours the floor must not eat: a non-reasoning catalog seat,
@@ -772,8 +1012,14 @@ mod tests {
             budget[0].why.contains("`thinking.budget_tokens: 4000`")
                 && budget[0].why.contains("thinks adaptively")
                 && budget[0].why.contains("HTTP 400")
+                && budget[0].why.contains("Remove the `thinking:` block")
                 && budget[0].why.contains("run.reasoning.effort"),
             "{}",
+            budget[0].why
+        );
+        assert!(
+            !budget[0].why.contains("enabled: true"),
+            "a line that is not sent is no repair: {}",
             budget[0].why
         );
         for (model, thinking) in [

@@ -1,0 +1,2 @@
+pub mod nika_cli_guard
+pub fn nika_cli_guard::run(stdin: bool, command: core::option::Option<&str>, cwd: core::option::Option<&str>, human: bool, theme: nika_display::theme::Theme) -> nika_cli_host::output::VerbOutput

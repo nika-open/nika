@@ -19,9 +19,11 @@
 //!
 //! Spec contract unchanged: "article body only · Markdown string".
 
+use dom_smoothie::{ParsePolicy, Readability};
 use nika_types::extract::ExtractMode;
 
 use crate::ExtractError;
+use crate::metadata::{MAX_BASE, whole_addresses};
 
 /// Only the universally-dead subtrees — the rule cascade / readability
 /// already removed nav/sidebars/ads; stripping more would eat content.
@@ -66,6 +68,7 @@ pub(crate) fn article(body: &str, base: Option<&str>) -> Result<serde_json::Valu
     // server really sent.
     let primary_text = primary.as_ref().ok().and_then(serde_json::Value::as_str);
     if let Some(inner) = crate::html::noscript_source(body)
+        && crate::html::admitted(&inner, ExtractMode::Article).is_ok()
         && let Ok(rescued) = cascade(&inner, base, page_type)
         && !is_thin(&rescued)
         && rescue_may_replace(
@@ -99,7 +102,7 @@ fn furniture_veto(body: &str, value: serde_json::Value) -> serde_json::Value {
     if pick_words.is_empty() {
         return value;
     }
-    let doc = scraper::Html::parse_document(body);
+    let doc = crate::html::document(body);
     let mut chrome_words: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     if let Ok(sel) = scraper::Selector::parse("title") {
         for el in doc.select(&sel) {
@@ -186,9 +189,10 @@ fn cascade(
     page_type: crate::page_type::PageType,
 ) -> Result<serde_json::Value, ExtractError> {
     // Stage 1 — the rule cascade (page-type aware). The precise primary.
-    let stage1 = crate::zones::rule_content(body, page_type).and_then(|zone_html| {
-        crate::html::convert_markdown(&zone_html, ExtractMode::Article, ARTICLE_SKIP_TAGS).ok()
-    });
+    // A refusal of its Markdown is the answer: no later stage says why the page is not read.
+    let stage1 = crate::zones::rule_content(body, page_type)
+        .map(|zone_html| markdown(&zone_html, body))
+        .transpose()?;
     if let Some(md) = &stage1
         && !is_thin(md)
     {
@@ -198,8 +202,14 @@ fn cascade(
         });
     }
 
-    // Stage 2 — readability scoring (markup-poor pages).
-    match readability(body, base, page_type) {
+    // Stage 2 — readability scoring (markup-poor pages). A page too costly to score is refused
+    // rather than read without it, and a refusal of its Markdown is the answer too.
+    let (page, policy) = scorable(body, base)?;
+    let stage2 = match readable(&page, policy, base, page_type) {
+        Ok(content) => Ok(markdown(&content, body)?),
+        Err(starved) => Err(starved),
+    };
+    match stage2 {
         Ok(value) if !is_thin(&value) => match value.as_str() {
             Some(md) => Ok(override_check(body, md.to_owned())),
             None => Ok(value),
@@ -259,16 +269,20 @@ fn override_check(body: &str, pick: String) -> serde_json::Value {
     serde_json::Value::String(pick)
 }
 
-/// Stage 1: `dom_smoothie` readability → Markdown.
-fn readability(
-    body: &str,
-    base: Option<&str>,
-    page_type: crate::page_type::PageType,
-) -> Result<serde_json::Value, ExtractError> {
-    let html = |reason: String| ExtractError::Html {
-        mode: ExtractMode::Article,
-        reason,
-    };
+/// The Markdown of the markup a stage kept of the page `body`, whose size caps it.
+fn markdown(html: &str, body: &str) -> Result<serde_json::Value, ExtractError> {
+    crate::html::convert_markdown(html, body.len(), ExtractMode::Article, ARTICLE_SKIP_TAGS)
+}
+
+/// Characters of a title that readability compares with each heading of the page.
+const MAX_TITLE: usize = 1_000;
+
+/// The page readability reads, or the refusal of one that costs or gives out of proportion.
+///
+/// Readability reads a page up to four times, each more loosely, until it finds an article. Where
+/// its finest cleaning would cost out of proportion, the page is read once, by the last of the
+/// four, which does without: the article keeps the small blocks that the others take away.
+fn scorable(body: &str, base: Option<&str>) -> Result<(String, Option<ParsePolicy>), ExtractError> {
     // The input is chrome-cleaned first (F006): readability strips class
     // attributes from its winning fragment, so `prune_fragment` after the
     // fact cannot see the reference machinery — it must never enter the
@@ -276,16 +290,60 @@ fn readability(
     // measured net loss — 2026-09-07 — the surgical chrome set is not that:
     // it only removes blocks that fool the scoring with real sentences.)
     let cleaned = crate::zones::clean_document(body);
-    let mut readability = dom_smoothie::Readability::new(cleaned.as_ref(), base, None)
-        .map_err(|e| html(format!("readability init: {e:?}")))?;
-    let parsed = readability
-        .parse()
-        .map_err(|e| html(format!("readability parse: {e:?}")))?;
+    let (tree, in_proportion) = crate::html::scorable(&cleaned)?;
+    whole_addresses(&tree, base, &cleaned)?;
+    Ok((cleaned, (!in_proportion).then_some(ParsePolicy::Raw)))
+}
+
+/// The page with a title of a bounded length, when its own is longer: the reader compares it with
+/// the text of each heading.
+fn cut_title(readability: &mut Readability) {
+    let title = readability
+        .get_article_metadata(readability.parse_json_ld())
+        .title;
+    let Some((end, _)) = title.char_indices().nth(MAX_TITLE) else {
+        return;
+    };
+    // The one title it is left with.
+    readability.config.disable_json_ld = true;
+    readability.doc.select("meta").remove();
+    let head = readability.doc.select("head");
+    head.append_html("<meta property=\"dc:title\">");
+    (head.select("meta")).set_attr("content", &title[..end]);
+}
+
+/// Stage 2: the markup `dom_smoothie` readability keeps of a [`scorable`] page.
+fn readable(
+    page: &str,
+    policy: Option<ParsePolicy>,
+    base: Option<&str>,
+    page_type: crate::page_type::PageType,
+) -> Result<String, ExtractError> {
+    // Nothing ends readability once it started.
+    crate::stop::checked((), ExtractMode::Article)?;
+    let html = |reason: String| ExtractError::Html {
+        mode: ExtractMode::Article,
+        reason,
+    };
+    let base = base.filter(|base| base.len() <= MAX_BASE);
+    let mut readability =
+        Readability::new(page, base, None).map_err(|e| html(format!("readability init: {e:?}")))?;
+    if (readability.doc.base_uri()).is_some_and(|declared| declared.len() > MAX_BASE) {
+        readability.doc.select("base").remove();
+    }
+    cut_title(&mut readability);
+    let parsed = match policy {
+        Some(policy) => readability.parse_with_policy(policy),
+        None => readability.parse(),
+    }
+    .map_err(|e| html(format!("readability parse: {e:?}")))?;
     // The winning fragment keeps whatever chrome readability's own scoring
     // let through (a `class="byline"` row outranks no candidate, it just
     // rides along): prune the discard zones out of the FRAGMENT.
-    let content = crate::zones::prune_fragment(parsed.content.as_ref(), page_type);
-    crate::html::convert_markdown(&content, ExtractMode::Article, ARTICLE_SKIP_TAGS)
+    Ok(crate::zones::prune_fragment(
+        parsed.content.as_ref(),
+        page_type,
+    ))
 }
 
 fn is_thin(value: &serde_json::Value) -> bool {
@@ -298,6 +356,41 @@ fn is_thin(value: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    /// Stage 2 as the cascade runs it.
+    fn readability(
+        body: &str,
+        base: Option<&str>,
+        page_type: crate::page_type::PageType,
+    ) -> Result<Value, ExtractError> {
+        let (page, policy) = scorable(body, base)?;
+        markdown(&readable(&page, policy, base, page_type)?, body)
+    }
+
+    /// Readability never starts for a caller that left: nothing ends it once it did.
+    #[test]
+    fn an_article_nobody_waits_for_is_not_scored() {
+        let read = || readable("<p>x", None, None, crate::page_type::PageType::Article);
+        let left = crate::stop::while_wanted(|| true, read);
+        assert!(left.is_err_and(|refusal| refusal.to_string().contains("stopped")));
+        assert!(!read().is_err_and(|refusal| refusal.to_string().contains("stopped")));
+    }
+
+    /// The finest cleaning takes the share bar of an article away. It is left out for a page it
+    /// would cost too much alone, and the article is still found there.
+    #[test]
+    fn only_a_costly_page_is_read_loosely() {
+        let prose = "<p>Words of a paragraph, with commas, and more of them, still.</p>".repeat(20);
+        let bar = "<div><a href=/a>Tweet it</a> <a href=/b>Share it</a> <a href=/c>Print</a></div>";
+        let page = format!("<article>{prose}{bar}{prose}</article>");
+        let costly = format!("{page}{}{}", "<div>".repeat(300), "<b>x</b> ".repeat(2_000));
+        for (body, kept) in [(&page, false), (&costly, true)] {
+            let read = readability(body, None, crate::page_type::PageType::Article);
+            let read = read.expect("an article").to_string();
+            assert_eq!(read.matches("Words of a paragraph").count(), 40);
+            assert_eq!(read.contains("Tweet it"), kept, "{read}");
+        }
+    }
 
     /// `THIN_THRESHOLD` is the canonical 250-char floor — make the boundary
     /// arithmetic explicit so a silent constant drift fails loudly here.

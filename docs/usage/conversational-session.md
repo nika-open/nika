@@ -306,6 +306,13 @@ clause by clause.
   otherwise the `ceiling:` in the project's `nika.yaml`, otherwise USD 0.25.
   It bounds the run's metered spend as the runtime estimates it. It does not
   cover authoring and it is not an invoice.
+- When the workflow may cost more at its declared limits than the Session's own
+  USD 0.25, the run is not started: the Session says both amounts and asks which
+  ceiling this run takes. The amount is that of the cheapest path: a costly step
+  behind a condition is not counted. A run given values on its line
+  (`run digest.nika topic=tides`), which may choose its model, is not asked: its
+  launch judges it under USD 0.25 and says why when it refuses. A ceiling you or
+  your project set is never raised.
 - Paid media counts against the ceiling. Images and speech the catalog prices
   (OpenAI `gpt-image-2`, the five Gemini image models it lists, OpenAI `tts-1`
   and `tts-1-hd`, and the ElevenLabs models it maps to a price) are floored
@@ -381,8 +388,9 @@ files.
 
 Traces, these records and history can contain data the workflow read and the
 words of your requests. The Session does not edit `.gitignore`: add
-`.nika/traces/`, `.nika/*.ndjson` and `.nika/session-state.json` before you
-commit, unless you intend to publish them. After a run, the Session reminds
+`.nika/traces/`, `.nika/quarantine/`, `.nika/*.ndjson` and
+`.nika/session-state.json` before you commit, unless you intend to publish
+them. After a run, the Session reminds
 you when traces are not ignored; `nika compile` and `nika init` add the
 `.nika/traces/` line themselves.
 
@@ -478,24 +486,33 @@ startup file as your key. The walkthroughs above need none of them.
 
 **Knowledge releases.** By default, the Session admits the knowledge release
 embedded in its binary against the build's trusted identity and pins it when it
-opens; in 0.129.0 that is still the r3.5 Foundry release that 0.123.0 embedded
-(`knowledge-0.123.0-r3.5-foundry-20261016`). `/status` names that identity and
-its embedded origin. The release holds workflow blocks, patterns grouped in packs
+opens: `knowledge-0.129.0-r3.6-foundry-20261222`, the release that 0.129.0 embedded
+(`knowledge-0.123.0-r3.5-foundry-20261016`) with four jobs added. A record pinned
+to that earlier release still reopens it. `/status` names that identity and its
+embedded origin. The release holds workflow blocks, patterns grouped in packs
 and families, examples and skills for recurring jobs; it holds no repair
 principles. The informative words of an intention recall rows from it, and a
 recalled family brings its packs' patterns and blocks. A row that shares only a
 common word such as « the » is not recalled, and an intention with no match adds
-none. A recalled row is presented whole when the pack fits one authoring
-request. Past that capacity (1 MiB, less an eighth kept for the rounds that
-follow), the rows that come last in their kind's order are shown by their first
-line, each saying so, and the record keeps the whole entry's size and digest.
-With a decision model selected, each recalled reference is first put to it
-against the whole request: one it finds unrelated never reaches the author, and
-one it cannot judge stays shown as a hypothesis. Without a decision model, the
-recall is shown unqualified and the record says so. The record distinguishes
-composed references from those presented in an authoring instruction; neither
-proves a better result. Deterministic authoring does not present knowledge to a
-model.
+none. The author reads the blocks, examples and skills closest to the intention
+whole and every other recalled row as one line (its id and what it is for; a
+pattern's line holds its whole rule), so nothing recalled is out of sight. The
+contracts of the everyday builtins are read whole, with those a row read whole or
+the file being edited uses, and every other builtin has its line. The record of a
+call says which form each row was sent in and why, and keeps the whole entry's
+size and digest; `/details` says how many entries the call read whole, how many as
+one line, and their bytes.
+When a workflow is created with a decision model selected, each recalled
+reference is first put to it against the whole request instead: one it finds
+unrelated never reaches the author, one it finds applicable is read whole, and
+one it cannot judge stays shown whole as a hypothesis. An edit is not put to the
+decision model: its closest rows are chosen by the words of the change and of the
+request it revises, never by the file. Past what one authoring request carries
+(1 MiB, less an eighth kept for the rounds that follow), the rows that come last
+in their kind's order are shown by their first line, each saying so. The record
+distinguishes composed references from those presented in an authoring
+instruction; neither proves a better result. Deterministic authoring does not
+present knowledge to a model.
 
 `NIKA_KNOWLEDGE=off` disables knowledge. With authoring strategy `off` and no
 source named, the choice is unread and composes nothing; naming a source under
@@ -530,8 +547,11 @@ confirmation. The current room retains up to 64 KiB per file and explicitly mark
 observations; a partial result, or an output the run did not write, does not prove a whole
 output. The decision model when selected, otherwise the authoring model, receives this
 evidence once it doubts the workflow. Records retain paths, sizes and digests rather than
-duplicating the texts. This preparation does not start the workflow's live Run; its
-`.nika` execution rules remain separate.
+duplicating the texts. A trial may request the public pages the workflow reads, except
+one whose step stands after a person's answer or after another workflow, one whose content
+nothing uses, and an address that carries a key: it lists those steps as not run. This
+preparation does not start the workflow's live Run; its `.nika` execution rules remain
+separate.
 
 Jev does not search the knowledge release itself: it judges the references the
 recall found, as described under Knowledge releases. It does not write workflows

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-unit-members.sh — a member of an architectural unit is a dependency of that unit alone.
 #
-# A size-cap member split (ADR-127 · ADR-160) draws one architectural unit in
+# A size-cap member split (ADR-127 · ADR-160 · ADR-162) draws one architectural unit in
 # several workspace members: the operator crate re-exports each member's public
 # items at their historical paths, and every other crate reaches them through
 # the operator crate. Layering (check-layering.sh) admits any lateral or
@@ -25,6 +25,7 @@ cd "$ROOT" || exit 2
 MEMBERS=(
   "nika-runtime-laws|nika-runtime nika-runtime-guard"
   "nika-runtime-guard|nika-runtime"
+  "nika-cli-guard|nika-cli"
 )
 
 # The name a manifest's `[package]` section gives, never a `[[bin]]` or another table's.
@@ -61,7 +62,7 @@ for row in "${MEMBERS[@]}"; do
     [ "$crate" = "$member" ] && continue
     case "$allowed" in *" $crate "*) continue ;; esac
     if names_member "$manifest" "$member" >/dev/null; then
-      echo "FAIL  $manifest (${crate:-no [package]}) names $member, a member of the runtime unit only${allowed% } may name"
+      echo "FAIL  $manifest (${crate:-no [package]}) names $member, a unit member only${allowed% } may name"
       fail=1
     fi
   done <<<"$manifests"
@@ -83,6 +84,6 @@ for row in "${MEMBERS[@]}"; do
 done
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  every member of the runtime unit is named only by its allowed dependents"
+  echo "OK  every unit member of the table is named only by its allowed dependents"
 fi
 exit "$fail"

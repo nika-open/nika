@@ -852,7 +852,8 @@ outputs:
 
 #[test]
 fn declared_output_types_fit_lenient_floats_strict_cross_type() {
-    use nika_types::types::{fits, parse_type};
+    use nika_schema::types::fits;
+    use nika_types::types::parse_type;
     use serde_json::json;
     // The one type core owns the judgment (R3b): a whole float inhabits
     // `integer` (the lenient half), a genuine cross-type mismatch refuses.

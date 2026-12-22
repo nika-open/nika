@@ -41,13 +41,11 @@ pub mod memory;
 pub mod otel;
 pub mod quarantine;
 pub mod recover;
-pub mod reproduce;
 pub mod resume;
 pub mod retention;
 pub mod seal;
 pub mod sign;
 pub mod spill;
-pub mod stats;
 pub mod store;
 
 mod protocol;

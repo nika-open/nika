@@ -241,8 +241,13 @@ pub enum EventKind {
     /// under the quarantine dir (`missed` counts a move that failed and
     /// left the file in place), the person's files stayed in place with
     /// their originals kept beside it, and the manifest naming each path
-    /// is bound by its digest. Lands BEFORE the seal, so an unsigned run's
-    /// journal still records it and a signed run's seal covers it.
+    /// is bound by its digest. Files the frame names itself, as JSON lists:
+    /// those child workflows left in place (`child_files`, and
+    /// `earlier_children` for the calls a resume served), and those a resumed
+    /// run replaced or removed, however it ended, although it did not
+    /// recognise their bytes (`changed_since_read`). Lands BEFORE the seal, so
+    /// an unsigned run's journal still records it and a signed run's seal
+    /// covers it.
     QuarantineRecorded,
     // ── additive · standing consent (spec 10 §The two judges that remain) ──
     /// A gate's affirmative decision was taken from a standing consent record

@@ -12,7 +12,7 @@
 // cannot be deferred to a `VerbOutput`.
 #![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -20,10 +20,12 @@ pub(super) use nika_cli_host::run_protocol::{
     emit_diagnostic, envelope_message, error_envelope_line, outputs_json_line, outputs_note,
     paused_envelope_line, resume_carry, resume_hint_line,
 };
-use nika_runtime::{AnswerUnused, RunOutcome};
+use nika_runtime::{AnswerUnused, RunOutcome, TaskErrorRecord, TaskStatus, TerminalCause};
 
+use super::card_notes;
 use super::trace_home::Recorded;
 use crate::Theme;
+use crate::display::render;
 use crate::verbs::exit;
 use nika_dap::resume;
 
@@ -74,52 +76,58 @@ fn unused_answer_line(task: &str, why: AnswerUnused, paused: bool) -> String {
 
 /// The TTY final-frame epilogue: the post-run waterfall (real durations ·
 /// real overlap · pure fold of the run's own event stream) then the
-/// shareable verdict card, its outputs previewed (#2414), or named only
-/// under `--no-outputs` (`previews` false) — closed by the explore hint.
-/// SEAM (stated, not faked): a live run
-/// writes no trace file today, so the hint teaches the two-step that
-/// works NOW (record with `--json`, then browse); when auto-trace
-/// recording ships, this collapses to the recorded path.
+/// shareable verdict card with the caller's `notes`, closed by the explore
+/// line when the run has one.
 pub(super) fn print_flow_epilogue(
     view: &crate::RunView,
-    outputs: &BTreeMap<String, Value>,
     theme: Theme,
-    file: &str,
-    (recorded, previews): (Recorded<'_>, bool),
+    notes: &[String],
+    explore: Option<&str>,
 ) {
     for line in crate::display::flow::waterfall(view, &theme) {
         println!("{line}");
     }
-    let mut notes = fruit_notes(view, recorded, super::example::try_rehearsal_slug(file));
-    if previews {
-        // The door names `nika trace outputs` only where that verb finds this run's trace.
-        notes.extend(output_previews(outputs, recorded == Recorded::Here));
-    } else {
-        notes.extend(outputs_note(outputs));
-    }
-    for line in crate::display::flow::verdict_card(view, &theme, &notes) {
+    for line in crate::display::flow::verdict_card(view, &theme, notes) {
         println!("{line}");
     }
-    if let Some(hint) = explore_hint_line(theme, file) {
+    if let Some(hint) = explore {
         println!("  {hint}");
     }
 }
 
 /// The explore teaching line BOTH faces close with (#1244 · the pipe
-/// withheld the one line that teaches the machine surfaces). The
-/// workflow path is CLICKABLE on link-capable terminals (OSC-8 ·
-/// file:// — the ndjson names are the suggested two-step, not files
-/// that exist yet). `None` in a `nika try` rehearsal (C12 · UX-3): its
-/// room is discarded when the verb returns, so a command naming the
-/// staged file could never run; the try verb closes with its own line.
-pub(super) fn explore_hint_line(theme: Theme, file: &str) -> Option<String> {
+/// withheld the one line that teaches the machine surfaces): the command
+/// that opens the `trace` this run just wrote (#2548), so the reader never
+/// runs the workflow again to look at it. A run that kept no trace keeps
+/// the two-step that records one. The path is CLICKABLE on link-capable
+/// terminals (OSC-8 · file://). `None` in a `nika try` rehearsal (C12 ·
+/// UX-3): its room is discarded when the verb returns, so a command naming
+/// the staged file could never run; the try verb closes with its own line.
+pub(super) fn explore_hint_line(
+    theme: Theme,
+    file: &str,
+    trace: Option<&std::path::Path>,
+) -> Option<String> {
     if super::example::try_rehearsal_slug(file).is_some() {
         return None;
     }
-    let file_cell = crate::verbs::linked_path(theme, file);
-    let record =
-        format!("nika run {file_cell} --json > run.ndjson · nika trace outputs run.ndjson");
-    Some(crate::display::vocab::hint(theme, "explore", &record))
+    let command = if let Some(trace) = trace {
+        let trace = path_word(theme, &trace.to_string_lossy());
+        format!("nika trace outputs {trace}")
+    } else {
+        let file = path_word(theme, file);
+        format!("nika run {file} --json > run.ndjson · nika trace outputs run.ndjson")
+    };
+    Some(crate::display::vocab::hint(theme, "explore", &command))
+}
+
+/// `path` as one word a shell reads back: a link where the terminal has them, quoted (and then
+/// plain) where a bare word would split.
+fn path_word(theme: Theme, path: &str) -> String {
+    match nika_cli_host::output::sh_word(path) {
+        std::borrow::Cow::Borrowed(word) => crate::verbs::linked_path(theme, word),
+        std::borrow::Cow::Owned(quoted) => quoted,
+    }
 }
 
 /// The FRUIT block (A-2 · user gauntlet 2026-07-31 · "the run wrote
@@ -130,21 +138,24 @@ pub(super) fn explore_hint_line(theme: Theme, file: &str) -> Option<String> {
 /// its size cell, never the line: the fruit is the run's claim, the
 /// size is today's disk.
 ///
+/// `stood`: the paths the run wrote over a file that was already there
+/// ([`card_notes::written_over`]); a rehearsal names those as replaced.
+///
 /// A trace kept in another project is named by its folder, and the zero-arg
 /// trace verbs are taught from there: from here they read this folder's.
 pub(super) fn fruit_notes<'a>(
     view: &crate::RunView,
     recorded: impl Into<Recorded<'a>>,
     try_slug: Option<&str>,
+    stood: &BTreeSet<String>,
 ) -> Vec<String> {
-    use crate::display::{fruit, shape};
+    use crate::display::fruit;
     let recorded = recorded.into();
     let mut notes = Vec::new();
-    let (files, uncounted) = fruit::written(view);
     if let Some(slug) = try_slug {
         // C12 · UX-3: the try sandbox discards the room. Naming a path
         // that will not exist after the verb returns is the lie.
-        if !files.is_empty() {
+        if !fruit::written_files(view).is_empty() {
             notes.push("rehearsal · file not kept".to_owned());
         }
         // The room's stem folds a nested slug's `/` (`snippets-weekly-radar`);
@@ -152,23 +163,11 @@ pub(super) fn fruit_notes<'a>(
         let slug = super::example::try_command_slug(slug).unwrap_or_else(|| slug.to_owned());
         notes.push(super::example::try_own_file_line(&slug));
     } else {
-        for f in files.iter().take(3) {
-            let size = std::fs::metadata(&f.path)
-                .ok()
-                .and_then(|m| usize::try_from(m.len()).ok());
-            // Stat the real path, print the escaped one (#2050).
-            let shown = f.printed_path();
-            notes.push(match size {
-                Some(n) => format!("{} {shown} ({})", f.verb, shape::fmt_bytes(n)),
-                None => format!("{} {shown}", f.verb),
-            });
-        }
-        let more = u64::try_from(files.len().saturating_sub(3))
-            .unwrap_or(u64::MAX)
-            .saturating_add(uncounted);
-        if more > 0 {
-            notes.push(format!("… +{more} more files"));
-        }
+        let size = |path: &str| {
+            let size = std::fs::metadata(path).ok()?.len();
+            usize::try_from(size).ok()
+        };
+        notes.extend(fruit::file_notes(view, size, stood));
         if recorded != Recorded::No {
             // The trace is the one engine file this run is known to have
             // written when the frame prints. Nothing else under `.nika/`
@@ -190,39 +189,9 @@ pub(super) fn fruit_notes<'a>(
             }
         }
     }
-    // The model's last word — the answer SEEN, not narrated (bounded by
-    // the shape law: head only, never a data dump; ADR-099 §1 already
-    // guarantees no secret can reach the stream this reads).
-    if let Some((_task, text)) = fruit::last_said(view)
-        && let Some(quote) = shape::summarize(text, SAID_CELLS)
-    {
-        notes.push(format!("said {quote}"));
-        // The word was CUT — teach the zero-arg door to the whole answer
-        // (gauntlet wave 2 · Marta: the card truncated the said and
-        // pointed at a raw .ndjson path; `nika trace <path>` is not a
-        // command, and `trace outputs` surfaced only after a two-screen
-        // help detour). Zero-arg on purpose: it auto-selects the
-        // workspace's latest trace — nothing to copy. ONLY where the run
-        // actually recorded one: `examples run` stages to a temp file
-        // with its journal deliberately off, and the taught door failed
-        // exit 3 in the exact context where it was taught (Elliot ·
-        // wave 3 — the same law, one recursion deeper).
-        let cut = shape::summarize(text, usize::MAX)
-            .is_some_and(|full| full.chars().count() > SAID_CELLS);
-        match recorded {
-            Recorded::Here if cut => notes.push("see it whole: nika trace outputs".to_owned()),
-            Recorded::In(_) if cut => {
-                notes.push("from that project, see it whole: nika trace outputs".to_owned());
-            }
-            _ => {}
-        }
-    }
+    notes.extend(card_notes::answer(view, recorded));
     notes
 }
-
-/// Widest the `said` quote grows (display cells) — fits the verdict
-/// card's inner width beside its `said ` label.
-const SAID_CELLS: usize = 46;
 
 /// Most `outputs:` keys the human close previews (#2414); the others are
 /// counted.
@@ -232,39 +201,58 @@ const OUTPUT_ROWS: usize = 5;
 /// width, so the card never cuts the size a cut value keeps.
 const OUTPUT_ROW_CELLS: usize = 52;
 
-/// Widest a key grows in its column before it is cut.
+/// Widest a key grows in its column before its middle is cut.
 const OUTPUT_KEY_CELLS: usize = 16;
+
+/// Widest a line grows under the row of the output it explains, inside [`OUTPUT_ROW_CELLS`].
+const OUTPUT_WHY_CELLS: usize = 48;
+
+/// Longest reference a missing output names whole; past it, its two ends.
+const REFERENCE_CELLS: usize = 5 * OUTPUT_WHY_CELLS;
+
+/// Most rows given to what a value does have.
+const HAS_ROWS: usize = 3;
 
 /// The workflow's answer on the human close (#2414): `outputs:`, then one row
 /// per key, sorted, its value previewed by [`output_preview`]. Past
 /// [`OUTPUT_ROWS`] keys the rest are counted, with the door to them all when
-/// the run recorded a trace. Empty when the run resolved no output. No secret
-/// reaches these rows: a tainted value reaching `outputs:` is refused
+/// the run recorded a trace. An output with no value of its own says why
+/// (`gaps`). Empty when the run resolved no output and none is missing. No
+/// secret reaches these rows: a tainted value reaching `outputs:` is refused
 /// (NIKA-SEC-007).
 pub(super) fn output_previews(
     outputs: &BTreeMap<String, Value>,
+    gaps: &OutputGaps,
     trace_recorded: bool,
 ) -> Vec<String> {
-    use crate::display::render::{clip_escaped, escape_controls};
-    if outputs.is_empty() {
+    // An output its skipped task left out of the result has its row beside the null ones.
+    let keys: BTreeSet<&String> = outputs.keys().chain(gaps.unmade.keys()).collect();
+    if keys.is_empty() && gaps.unresolved.is_empty() {
         return Vec::new();
     }
-    let shown: Vec<(String, &Value)> = (outputs.iter().take(OUTPUT_ROWS))
-        .map(|(key, value)| {
-            let key = escape_controls(key);
-            (clip_escaped(&key, OUTPUT_KEY_CELLS).to_owned(), value)
-        })
-        .collect();
-    let width = (shown.iter())
-        .map(|(key, _)| key.chars().count())
+    let missing = gaps.unresolved.keys().take(OUTPUT_ROWS);
+    let width = (keys.iter().copied().take(OUTPUT_ROWS).chain(missing))
+        .map(|key| output_label(key).chars().count())
         .max()
         .unwrap_or(0);
     let cells = OUTPUT_ROW_CELLS.saturating_sub(width + 4);
     let mut notes = vec!["outputs:".to_owned()];
-    for (key, value) in &shown {
-        notes.push(format!("  {key:<width$}  {}", output_preview(value, cells)));
+    for key in keys.iter().copied().take(OUTPUT_ROWS) {
+        match (gaps.unmade.get(key), outputs.get(key)) {
+            (Some((task, why)), _) => {
+                let task = render::middle_cut(task, card_notes::NAME_CELLS);
+                let why = [format!("task {task} {why}")];
+                notes.extend(gap_rows((key, width), "none", &why));
+            }
+            (None, Some(value)) => notes.push(format!(
+                "  {:<width$}  {}",
+                output_label(key),
+                output_preview(value, cells)
+            )),
+            (None, None) => {}
+        }
     }
-    let more = outputs.len().saturating_sub(OUTPUT_ROWS);
+    let more = keys.len().saturating_sub(OUTPUT_ROWS);
     if more > 0 {
         let door = if trace_recorded {
             " · nika trace outputs"
@@ -273,7 +261,163 @@ pub(super) fn output_previews(
         };
         notes.push(format!("  … +{more} more{door}"));
     }
+    notes.extend(gaps.unresolved_rows(width));
     notes
+}
+
+/// The rows of an output that has no value: its name with what it is (`state`), then why, line by
+/// line. Beside the name when every line fits there; else under it, each line whole, so that a
+/// long name hides neither the state nor the reference to correct.
+fn gap_rows((key, width): (&str, usize), state: &str, why: &[String]) -> Vec<String> {
+    let label = output_label(key);
+    let cells = OUTPUT_ROW_CELLS.saturating_sub(width + 4);
+    let mut beside: Vec<String> = why.to_vec();
+    if let Some(first) = beside.first_mut() {
+        *first = format!("{state} · {first}");
+    }
+    if beside.iter().all(|line| line.chars().count() <= cells) {
+        return (beside.iter().enumerate())
+            .map(|(at, line)| {
+                let label = if at == 0 { label.as_str() } else { "" };
+                format!("  {label:<width$}  {line}")
+            })
+            .collect();
+    }
+    let under = (why.iter())
+        .flat_map(|line| render::wrapped(line, OUTPUT_WHY_CELLS))
+        .map(|line| format!("    {line}"));
+    std::iter::once(format!("  {label:<width$}  {state}"))
+        .chain(under)
+        .collect()
+}
+
+/// The declared outputs a run left with no value of its own, and why.
+#[derive(Debug, Default)]
+pub(super) struct OutputGaps {
+    /// A task the output reads was skipped or cancelled (#2256): that task, and what became of it.
+    unmade: BTreeMap<String, (String, &'static str)>,
+    /// Every task settled well and the reference names what is not there (#2557).
+    unresolved: BTreeMap<String, TaskErrorRecord>,
+}
+
+impl OutputGaps {
+    /// The gaps of `outcome`: a null output whose task was skipped, which a reader cannot tell
+    /// from a task that answered null, and on a run that succeeded an output left out of the
+    /// result. `scoped`: under `--task` the outputs are the tasks' own results, keyed by task.
+    pub(super) fn of(
+        wf: &nika_schema::raw::RawWorkflow,
+        outcome: &RunOutcome,
+        scoped: bool,
+    ) -> Self {
+        let unmade = |task: &str| {
+            let record = outcome.records.get(task)?;
+            // The card reads a skip that spread to this task as a skip, and its record says
+            // cancelled: it never started, whichever word names it.
+            let why = match (record.status, record.cause) {
+                (TaskStatus::Skipped, _) => "was skipped",
+                (TaskStatus::Cancelled, TerminalCause::Upstream) => "did not run",
+                (TaskStatus::Cancelled, _) => "was cancelled",
+                _ => return None,
+            };
+            Some((task.to_owned(), why))
+        };
+        if scoped {
+            let unmade = (outcome.outputs.iter())
+                .filter(|(_, value)| value.is_null())
+                .filter_map(|(task, _)| Some((task.clone(), unmade(task)?)))
+                .collect();
+            return Self {
+                unmade,
+                ..Self::default()
+            };
+        }
+        let mut gaps = Self::default();
+        for (name, decl) in &wf.outputs {
+            let (key, unresolved) = (&name.value, outcome.unresolved_outputs.get(&name.value));
+            let null = outcome.outputs.get(key).is_some_and(Value::is_null);
+            if !null && unresolved.is_none() {
+                continue;
+            }
+            // A reference that does not resolve is that of a task it reads. A null may be the
+            // answer of any of them, so a skipped one is named only when none of them answered.
+            let reference = (unresolved.and_then(reference_of)).filter(|r| !r.contains("${{"));
+            let reads = reference.map_or_else(
+                || reads_of(&decl.value().value),
+                |reference| reads_of(&format!("${{{{ {reference} }}}}")),
+            );
+            let whys: Vec<_> = reads.iter().map(|task| unmade(task)).collect();
+            let named = unresolved.is_some() || whys.iter().all(Option::is_some);
+            if let Some(why) = whys.into_iter().flatten().next().filter(|_| named) {
+                gaps.unmade.insert(key.clone(), why);
+            } else if let Some(why) = unresolved {
+                gaps.unresolved.insert(key.clone(), why.clone());
+            }
+        }
+        gaps
+    }
+
+    /// `--output json` · one stderr line per output whose task was skipped or cancelled. The
+    /// object on stdout keeps its shape.
+    pub(super) fn say_unmade(&self) {
+        use crate::display::render::escape_controls;
+        for (key, (task, why)) in &self.unmade {
+            let (key, task) = (escape_controls(key), escape_controls(task));
+            eprintln!("nika run: output `{key}` has no value: its task `{task}` {why}");
+        }
+    }
+
+    /// One stderr line per output that did not resolve, for a close whose card lists none.
+    pub(super) fn say_unresolved(&self) {
+        use crate::display::render::escape_controls;
+        for (key, why) in &self.unresolved {
+            let (key, message) = (escape_controls(key), escape_controls(&why.message));
+            eprintln!("nika run: output `{key}` is missing: {message}");
+        }
+    }
+
+    /// The card's rows for the outputs that did not resolve, at most [`OUTPUT_ROWS`]: the
+    /// reference, then what the value it stops in does have.
+    fn unresolved_rows(&self, width: usize) -> Vec<String> {
+        use crate::display::render::{clip_escaped, escape_controls};
+        let mut rows = Vec::new();
+        for (key, why) in self.unresolved.iter().take(OUTPUT_ROWS) {
+            // The message is one sentence in two halves; the card gives each its row.
+            let has = (why.message.split_once(": ")).map_or(why.message.as_str(), |(_, has)| has);
+            let whole = escape_controls(has);
+            let mut has = clip_escaped(&whole, HAS_ROWS * OUTPUT_WHY_CELLS - 1).to_owned();
+            if has.len() < whole.len() {
+                has.push('…');
+            }
+            let mut said: Vec<String> = (reference_of(why).iter())
+                .map(|reference| render::middle_cut(reference, REFERENCE_CELLS))
+                .collect();
+            said.push(has);
+            rows.extend(gap_rows((key, width), "missing", &said));
+        }
+        let more = self.unresolved.len().saturating_sub(OUTPUT_ROWS);
+        if more > 0 {
+            rows.push(format!("  … +{more} more missing"));
+        }
+        rows
+    }
+}
+
+/// The reference that did not resolve, as the run names it.
+fn reference_of(why: &TaskErrorRecord) -> Option<&str> {
+    why.details.as_ref()?.get("reference")?.as_str()
+}
+
+/// The tasks `template` reads.
+fn reads_of(template: &str) -> Vec<String> {
+    let mut reads = Vec::new();
+    let template = Value::String(template.to_owned());
+    nika_check::analyzer::edges::task_refs_in_value(&template, &mut reads);
+    reads.into_iter().map(|(task, _)| task).collect()
+}
+
+/// An output's name in its column, escaped, a long one cut in its middle.
+fn output_label(key: &str) -> String {
+    render::middle_cut(key, OUTPUT_KEY_CELLS)
 }
 
 /// One output value in at most `cells` characters: a string quoted, its line
@@ -283,7 +427,7 @@ pub(super) fn output_previews(
 /// act on is written as its code point (#2050), and a cut keeps an escape
 /// whole or drops it (#2058).
 fn output_preview(value: &Value, cells: usize) -> String {
-    use crate::display::{render, shape};
+    use crate::display::shape;
     let (text, bytes, quoted) = match value {
         Value::String(s) => (
             format!(
@@ -386,11 +530,13 @@ pub(super) fn env_refusal(message: &str, output_json: bool) -> u8 {
 pub(super) fn say_typed_refusal(code: &str, message: &str, machine: bool) {
     eprintln!("nika run: {message}");
     if machine {
-        println!(
-            "{}",
-            serde_json::json!({"error": {"code": code, "message": message}})
-        );
+        println!("{}", typed_envelope_line(code, message));
     }
+}
+
+/// The one JSON line of a refusal with its typed code.
+pub(super) fn typed_envelope_line(code: &str, message: &str) -> String {
+    serde_json::json!({"error": {"code": code, "message": message}}).to_string()
 }
 
 /// [`say_typed_refusal`] with the steps that clear it beside the code (#2424), in the shape
@@ -575,7 +721,7 @@ fn escape_hidden_json(line: String) -> String {
 mod tests {
     use super::outputs_json_line;
     use serde_json::{Value, json};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     /// The words for an `--answer` the run did not use, by reason (#1959).
     #[test]
@@ -623,7 +769,7 @@ mod tests {
             &nika_cli_display_demo_bare(nika_event::EventKind::TaskCompleted, 2_000)
                 .with_field(field("task", "draw")),
         );
-        let notes = super::fruit_notes(&view, false, None);
+        let notes = super::fruit_notes(&view, false, None, &BTreeSet::new());
         assert_eq!(
             notes,
             [
@@ -672,14 +818,35 @@ mod tests {
         assert_eq!(
             super::explore_hint_line(
                 plain,
-                "/tmp/nika-rehearsal-x/nika-try-01-hello/01-hello.nika"
+                "/tmp/nika-rehearsal-x/nika-try-01-hello/01-hello.nika",
+                None
             ),
             None
         );
-        let hint = super::explore_hint_line(plain, "hello.nika").expect("a workspace run explores");
+        let hint =
+            super::explore_hint_line(plain, "hello.nika", None).expect("a workspace run explores");
         assert_eq!(
             hint,
             "explore: nika run hello.nika --json > run.ndjson · nika trace outputs run.ndjson"
+        );
+    }
+
+    /// #2548 · a run that wrote its trace is explored by that trace, in one command that works
+    /// when pasted: the two-step ran the workflow a second time to read what was already there.
+    #[test]
+    fn the_explore_line_opens_the_trace_the_run_wrote() {
+        let plain = crate::Theme::new(false, false, false);
+        let line = |trace: &str| {
+            super::explore_hint_line(plain, "hello.nika", Some(std::path::Path::new(trace)))
+                .expect("a workspace run explores")
+        };
+        assert_eq!(
+            line(".nika/traces/2026-12-21-a1.ndjson"),
+            "explore: nika trace outputs .nika/traces/2026-12-21-a1.ndjson"
+        );
+        assert_eq!(
+            line("/work/my project/.nika/traces/a.ndjson"),
+            "explore: nika trace outputs '/work/my project/.nika/traces/a.ndjson'"
         );
     }
 
@@ -689,14 +856,14 @@ mod tests {
     #[test]
     fn a_cut_said_teaches_the_trace_outputs_door() {
         let long = format!("\"{}\"", "a long answer ".repeat(12));
-        let notes = super::fruit_notes(&said_view(&long), true, None);
+        let notes = super::fruit_notes(&said_view(&long), true, None, &BTreeSet::new());
         assert!(
             notes
                 .iter()
                 .any(|n| n == "see it whole: nika trace outputs"),
             "{notes:?}"
         );
-        let notes = super::fruit_notes(&said_view("\"short.\""), true, None);
+        let notes = super::fruit_notes(&said_view("\"short.\""), true, None, &BTreeSet::new());
         assert!(
             notes.iter().all(|n| !n.contains("see it whole")),
             "a short answer keeps the card quiet: {notes:?}"
@@ -706,7 +873,7 @@ mod tests {
         // journal deliberately off, and the taught zero-arg door failed
         // exit 3 in the exact context where it was taught.
         let long = format!("\"{}\"", "a long answer ".repeat(12));
-        let notes = super::fruit_notes(&said_view(&long), false, None);
+        let notes = super::fruit_notes(&said_view(&long), false, None, &BTreeSet::new());
         assert!(
             notes.iter().all(|n| !n.contains("see it whole")),
             "no recorded trace = no taught door: {notes:?}"
@@ -730,7 +897,7 @@ mod tests {
                 .with_field(field("task", "persist"))
                 .with_field(field("output", "\"out/\\u001b[2Jx.md\"")),
         );
-        let notes = super::fruit_notes(&view, false, None);
+        let notes = super::fruit_notes(&view, false, None, &BTreeSet::new());
         assert!(
             notes.iter().any(|n| n == "wrote out/\\u{1b}[2Jx.md"),
             "{notes:?}"
@@ -743,12 +910,12 @@ mod tests {
 
     #[test]
     fn a_recorded_run_lists_engine_traces_on_the_writes_card() {
-        let notes = super::fruit_notes(&said_view("\"ok.\""), true, None);
+        let notes = super::fruit_notes(&said_view("\"ok.\""), true, None, &BTreeSet::new());
         assert!(
             notes.iter().any(|n| n == "wrote .nika/traces"),
             "B12: {notes:?}"
         );
-        let notes = super::fruit_notes(&said_view("\"ok.\""), false, None);
+        let notes = super::fruit_notes(&said_view("\"ok.\""), false, None, &BTreeSet::new());
         assert!(
             notes.iter().all(|n| n != "wrote .nika/traces"),
             "a try/no-journal run does not claim a trace: {notes:?}"
@@ -765,7 +932,7 @@ mod tests {
         for event in crate::demo::success() {
             view.apply(&event);
         }
-        let notes = super::fruit_notes(&view, true, None);
+        let notes = super::fruit_notes(&view, true, None, &BTreeSet::new());
         let at = |note: &str| notes.iter().position(|n| n == note);
         let (wrote, verify) = (at("wrote .nika/traces"), at("verify it: nika trace verify"));
         assert!(
@@ -773,13 +940,13 @@ mod tests {
             "a recorded run lists its trace, then the door that judges it: {notes:?}"
         );
         assert!(
-            super::fruit_notes(&view, false, None)
+            super::fruit_notes(&view, false, None, &BTreeSet::new())
                 .iter()
                 .all(|n| !n.contains("trace verify")),
             "no recorded trace = no taught door"
         );
         assert!(
-            super::fruit_notes(&view, false, Some("competitor-radar"))
+            super::fruit_notes(&view, false, Some("competitor-radar"), &BTreeSet::new())
                 .iter()
                 .all(|n| !n.contains("trace verify")),
             "a try room keeps no trace to verify"
@@ -812,7 +979,12 @@ mod tests {
     /// (`rehearsal · snippets-weekly-radar`), a slug `nika try` refuses.
     #[test]
     fn a_nested_try_card_names_the_slug_try_takes() {
-        let notes = super::fruit_notes(&said_view("\"ok.\""), false, Some("snippets-weekly-radar"));
+        let notes = super::fruit_notes(
+            &said_view("\"ok.\""),
+            false,
+            Some("snippets-weekly-radar"),
+            &BTreeSet::new(),
+        );
         assert!(
             notes.iter().any(|n| n
                 == "rehearsal · snippets/weekly-radar. read its source: nika try snippets/weekly-radar --source · explore authoring skeletons: nika compile --list"),
@@ -822,7 +994,12 @@ mod tests {
 
     #[test]
     fn a_try_rehearsal_card_does_not_name_a_discarded_path() {
-        let notes = super::fruit_notes(&said_view("\"ok.\""), false, Some("competitor-radar"));
+        let notes = super::fruit_notes(
+            &said_view("\"ok.\""),
+            false,
+            Some("competitor-radar"),
+            &BTreeSet::new(),
+        );
         assert!(
             notes
                 .iter()
@@ -852,7 +1029,7 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(
-            super::output_previews(&outputs, true),
+            super::output_previews(&outputs, &super::OutputGaps::default(), true),
             [
                 "outputs:",
                 "  best   {\"path\":\"out/3.png\",\"score\":0.92}",
@@ -861,7 +1038,10 @@ mod tests {
                 "  title  \"Sunset over the bay\"",
             ]
         );
-        assert!(super::output_previews(&BTreeMap::new(), true).is_empty());
+        assert!(
+            super::output_previews(&BTreeMap::new(), &super::OutputGaps::default(), true)
+                .is_empty()
+        );
     }
 
     /// #2414 · a long value is cut and keeps its size; a character a terminal
@@ -874,7 +1054,7 @@ mod tests {
         outputs.insert("k0".to_owned(), json!("x".repeat(600)));
         outputs.insert("k1".to_owned(), json!({ "rows": vec![1; 400] }));
         outputs.insert("k2".to_owned(), json!("bell\u{7} \u{202e}rtl"));
-        let rows = super::output_previews(&outputs, true);
+        let rows = super::output_previews(&outputs, &super::OutputGaps::default(), true);
         assert_eq!(rows.len(), 7, "{rows:?}");
         assert!(rows[1].starts_with("  k0  \"xxx") && rows[1].ends_with("…\" (600B)"));
         assert!(rows[2].starts_with("  k1  {\"rows\":[1,1") && rows[2].ends_with("… (810B)"));
@@ -882,7 +1062,7 @@ mod tests {
         assert_eq!(rows[6], "  … +2 more · nika trace outputs");
         assert!(rows.iter().all(|row| row.chars().count() <= 52), "{rows:?}");
         assert!(!rows.concat().chars().any(char::is_control), "{rows:?}");
-        let unrecorded = super::output_previews(&outputs, false);
+        let unrecorded = super::output_previews(&outputs, &super::OutputGaps::default(), false);
         assert_eq!(unrecorded[6], "  … +2 more");
     }
 
@@ -1425,5 +1605,25 @@ mod tests {
         let bare = super::paused_envelope_line(&pause, "");
         let json: serde_json::Value = serde_json::from_str(&bare).expect("one JSON document");
         assert_eq!(json["paused"]["resume_carry"], serde_json::json!(""));
+    }
+
+    /// A question put again, over a file that changed, says both; a first ask over the same file
+    /// carries neither key.
+    #[test]
+    fn paused_envelope_says_why_it_asks_again_and_that_the_file_changed() {
+        let mut pause =
+            nika_runtime::WorkflowPause::new("gate".into(), "confirm".into(), None, vec![]);
+        let read = |pause: &nika_runtime::WorkflowPause| -> serde_json::Value {
+            let line = super::paused_envelope_line(pause, "");
+            serde_json::from_str(&line).expect("one JSON document")
+        };
+        let first = read(&pause);
+        assert!(first["paused"].get("asked_again").is_none(), "{first}");
+        assert!(first["paused"].get("workflow_changed").is_none(), "{first}");
+        pause.asked_again = Some("the answer was not used".to_owned());
+        pause.workflow_changed = true;
+        let again = read(&pause);
+        assert_eq!(again["paused"]["asked_again"], "the answer was not used");
+        assert_eq!(again["paused"]["workflow_changed"], true);
     }
 }

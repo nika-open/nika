@@ -6,17 +6,17 @@
 //! the language in one page and the canonical fragments a candidate is built from — and the
 //! rest arrives just in time: the contracts of the callables the request may reach (taken from
 //! the embedded stdlib page, one whole section per builtin) and the references recall returns (a
-//! canonical skeleton's lean source, a pattern family's row), never the whole shelf. Every
-//! piece carries an id and a digest so the receipt can say what the seat actually read.
+//! canonical skeleton's lean source, a pattern family's row). Of a knowledge pack, the rows close
+//! to the request arrive whole and every other recalled row as one line, unless a decision seat
+//! judged them. Every piece carries an id and a digest so the receipt can say what the seat
+//! actually read, in which form and why.
 
 use serde_json::{Value, json};
 
 pub(super) use nika_compile::surface::sha256;
 /// The references a seat reads and the Foundry fold, owned with the seats (ADR-146 descent).
 pub(super) use nika_compile_seats::foundry::{folded, qualified_with, reused, traced};
-pub(super) use nika_compile_seats::shelf::{
-    Reference, builtins_for, callables, references, rendered,
-};
+pub(super) use nika_compile_seats::shelf::{Reference, contracts, references, rendered};
 
 /// The identity every native call is stamped with: the engine, the embedded language pack,
 /// the spec pin and the digests of the card and of the engine's output conventions.
@@ -139,6 +139,7 @@ pub(super) fn stamp_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nika_compile_seats::shelf::callables;
 
     #[test]
     fn the_card_is_versioned_and_the_callables_are_cut_from_the_embedded_page() {
@@ -344,5 +345,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The builtins an author reads whole for `request` beside a pack that states a line for each.
+    fn whole_contracts(request: super::super::CompileRequest) -> Vec<String> {
+        let lines: serde_json::Map<String, Value> = (["read", "fetch", "notify", "chart"].iter())
+            .map(|name| {
+                let line = json!({"line": format!("nika:{name} — what it does")});
+                (format!("callable:nika:{name}"), line)
+            })
+            .collect();
+        let pack = nika_compile::AuthoringKnowledge {
+            selection: json!({"one_line": {"rows": {}, "builtins": lines}}),
+            ..nika_compile::AuthoringKnowledge::default()
+        };
+        let (intent, request) = (
+            "Trie les lignes par équipe, une ligne par équipe",
+            request.with_authoring_knowledge(pack),
+        );
+        let context = plan_context(intent, &crate::lexicon::read(intent), &request);
+        (context.references.iter())
+            .filter(|row| row["kind"] == "callable")
+            .filter_map(|row| Some(row["id"].as_str()?.to_owned()))
+            .collect()
+    }
+
+    /// The words of a request never cut a contract: the everyday ones go whole beside a pack that
+    /// states their lines, the network's included, and so does what the edited file uses.
+    #[test]
+    fn a_request_that_never_says_the_web_keeps_the_network_contracts() {
+        let base = "nika: a\ntasks:\n  draw:\n    invoke: { tool: \"nika:chart\", args: {} }\n";
+        let created = whole_contracts(super::super::CompileRequest::create("a"));
+        let edited = whole_contracts(super::super::CompileRequest::edit(base, "b"));
+        for whole in [&created, &edited] {
+            for id in ["nika:read", "nika:fetch", "nika:notify"] {
+                assert!(whole.iter().any(|name| name == id), "{id}: {whole:?}");
+            }
+        }
+        assert!(!created.iter().any(|name| name == "nika:chart"));
+        assert!(edited.iter().any(|name| name == "nika:chart"), "{edited:?}");
     }
 }

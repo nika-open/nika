@@ -33,10 +33,12 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use futures_core::Stream;
 use nika_kernel::ai::provider::{InferEvent, ProviderError, ProviderHttpError};
+use nika_kernel::ai::text::without_key;
 use nika_kernel::genai::GenAiSystem;
 use nika_kernel::http::HttpError;
 use nika_kernel::secret::Secret;
 
+use crate::registry::ResolvedProvider;
 use crate::sse::SseParser;
 
 /// The total deadline of a BUFFERED provider call whose task declares no `timeout:`, local or
@@ -171,6 +173,46 @@ pub(crate) async fn stream_status_error(
     )
 }
 
+/// Non-2xx on a buffered call: the typed error of the provider's answer, the key `rp` sent
+/// withheld from its words and named by its variable ([`naming_the_key`]).
+pub(crate) fn answered_error<H>(
+    rp: &ResolvedProvider<H>,
+    resp: &nika_kernel::http::HttpResponse,
+) -> ProviderError {
+    let error = status_error(
+        resp.status,
+        &resp.body,
+        resp.headers.get("retry-after").map(String::as_str),
+        rp.key.as_ref(),
+    );
+    naming_the_key(rp, error)
+}
+
+/// A 401 or a 403 to a call that sent a key says which one was refused (#2568): the variable of
+/// the ladder that supplies it, by presence only (the composition root injects the first one set,
+/// [`crate::profile::Profile::env_candidates`]), and whether `nika doctor --ping` can judge it.
+/// Any other error, and a call that sent no key, pass unchanged.
+pub(crate) fn naming_the_key<H>(rp: &ResolvedProvider<H>, error: ProviderError) -> ProviderError {
+    match (error, &rp.key) {
+        (ProviderError::HttpResponse { details }, Some(_))
+            if matches!(details.status(), 401 | 403) =>
+        {
+            let from = rp
+                .profile
+                .env_candidates()
+                .into_iter()
+                .find(|name| crate::probe::env_present(name));
+            // Doctor checks the keyed providers; a local server's optional key it does not.
+            let checkable = rp.profile.requires_key
+                && crate::key_check::has_free_check(rp.profile.id, &rp.base_url);
+            ProviderError::HttpResponse {
+                details: details.with_key_sent(from.as_deref(), checkable),
+            }
+        }
+        (error, _) => error,
+    }
+}
+
 /// Non-2xx status + body → sanitized metadata. Do not retain raw bodies,
 /// request identifiers, credentials, or arbitrary identifier-shaped strings:
 /// the provider's own message reaches the person only as the kernel reduces it,
@@ -222,10 +264,10 @@ pub(crate) fn status_error(
         .or_else(|| top("error"))
         .or_else(|| top("message"))
         .or_else(|| top("detail"));
-    let withheld = key.map(Secret::expose);
-    let details = match message {
-        Some(message) => details.with_message(message, withheld.as_slice()),
-        None => details,
+    let details = match (message, key) {
+        (Some(said), Some(key)) => details.with_message(&without_key(said, key.expose()), &[]),
+        (Some(said), None) => details.with_message(said, &[]),
+        (None, _) => details,
     };
     // A documented overflow code is a typed overflow; the route's window, when
     // known, is filled in by the caller that knows the route.
@@ -506,8 +548,8 @@ mod tests {
             let shown = error.to_string();
             assert!(shown.contains("the provider said: \"refused\""), "{shown}");
         }
-        let auth = status_error(401, b"{}", None, None);
-        assert!(auth.to_string().contains("does not probe present keys"));
+        let auth = status_error(401, b"{}", None, None).to_string();
+        assert!(auth.starts_with("authentication failed (HTTP 401)"));
     }
 
     /// HTTP 402 is a billing refusal by status: the credit class, no retry,

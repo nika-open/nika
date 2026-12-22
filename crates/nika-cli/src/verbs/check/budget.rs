@@ -70,11 +70,30 @@ pub(super) fn from_cwd() -> Result<Ambient, ProjectError> {
 
 /// [`from_cwd`] for `workflow`, which also names the project file its own folder sits under when
 /// that is not the one a run from here takes (#2339).
+///
+/// # Errors
+/// The project file that governs here, or the first one above the workflow or the working
+/// directory that does not read or parse: `nika run` refuses the workflow under either.
 pub(super) fn for_workflow(workflow: &str) -> Result<Ambient, ProjectError> {
     let mut ambient = from_cwd()?;
+    refuse_unread_above(workflow)?;
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     ambient.elsewhere = crate::verbs::run::ceiling::elsewhere(&cwd, workflow);
     Ok(ambient)
+}
+
+/// Refuse the first project file the run of `workflow` cannot read. The run walks up from the
+/// workflow's folder and from the working directory and reads every project file on the way
+/// (ADR-157), so one that is not this folder's, or that sits above a valid one, stops it too.
+fn refuse_unread_above(workflow: &str) -> Result<(), ProjectError> {
+    let base = crate::verbs::workflow_base(workflow);
+    let stores = nika_cli_host::oracle::withheld_stores(base);
+    let Some((file, _)) = stores.unread() else {
+        return Ok(());
+    };
+    // Read again as discovery reads it: the refusal then carries its path, its line and its fix.
+    let folder = file.parent().unwrap_or(Path::new(""));
+    nika_vocab::project::discover_for_folder(folder).map(|_| ())
 }
 
 /// `path` written from `start`: `nika.yaml` in it, `../nika.yaml` one folder up. The governing file

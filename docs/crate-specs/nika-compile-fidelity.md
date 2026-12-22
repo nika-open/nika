@@ -129,8 +129,9 @@ blocking human gate of Check's trifecta and of ADR-099's pause rider. A `default
 consent gate for `human_confirm`, and stays one there, yet unattended it answers « no » by
 policy and the run exits 0 without asking (AUTH-01/02/06, 2026-09-24: « Demande-moi
 explicitement avant de l'envoyer »). The refusal teaches the repair: omit the default; an
-unattended « no » is the invocation's `--answer <id>=false`. A prompt no stated approval
-needs keeps its default.
+unattended « no » is the invocation's `--answer <id>=false`. A prompt no stated approval needs
+keeps its default, and one that says « no » with nobody there still holds a send or a removal
+(`final_gate::held`): nothing goes without a yes.
 
 ## 3. Contracts kept
 
@@ -148,6 +149,17 @@ needs keeps its default.
   at this crate's size cap (2026-10-08). An address taken from another, or a longer, origin or
   path is still `INVENTED LITERAL`: a host label, a port, a child segment, a suffix, a path
   character continuing or preceding the stated token (quoted or not), or another spelling.
+- Added 2026-12-22 (#2595): Law 2 reads a jq string that interpolates (`"./out/day-\(.day).md"`)
+  on what it states before its first `\(`, as it reads the same text joined with `+`. A path that
+  names nothing there, an address whose host does not end there, or a token that goes on into
+  another path or address is judged whole, so refused.
+- Added 2026-12-22, the candidate's own state folder (spec 10 « The state folder »). A path
+  `nika_cap::own_state_entry` places under `./.nika/state/<name>/`, `<name>` being the
+  document's `nika:` key, is the workflow's memory and what `nika check` proposes for it
+  (NIKA-SEC-009): Law 2 does not read it as invented, a selection of it is admitted in any role
+  (`offered` and `retained` stay the host's to state), and the sketch door realizes it. It
+  witnesses no file the request asks for (Law 22b). Any other path under `.nika/state` is judged
+  as before, and what the folder admits stays the check's (NIKA-AUTH-013).
 - Added 2026-10-09, the selections an author states rather than copies (`fidelity::resolution`):
   a public source the request names (`named`), sources chosen within a delegation
   (`delegated`), a routine new output the request asks for without naming it (`derived`), a
@@ -212,6 +224,40 @@ needs keeps its default.
   candidate that drafts and writes nothing is refused by name (`UNWRITTEN DESTINATION`), at the
   native and sketch doors as at the assembler's emission. Law 1 witnesses stated paths only,
   and Law 22 leaves writes to their paths, so such a write was judged by neither.
+- Added 2026-12-22, `nika:remove_file` in the effect laws (`fidelity::removal`, private). It
+  carries a stated `delete` of files of this machine and nothing else (Law 22): the request's
+  words place the delete nowhere else and name a local path, the files of a stated path, or what
+  the request found in a stated folder. A delete placed elsewhere, or that no word places, still
+  owes a call that leaves the machine. `fidelity::local_deletes` names those deletes for the
+  strict HOT contract, which no deterministic rule can write.
+- Added 2026-12-22, what waits for a person's yes (`fidelity::consent`). `ungated_removals` names
+  the tasks that remove something (`nika:remove_file`, a fetch by `DELETE`, a command or an `mcp:`
+  tool whose words delete, an agent that holds such a tool) and run on no confirm prompt's yes
+  (`final_gate::held`). `ungated_sends` names the sends that do not either: a fetch beyond `GET`,
+  `HEAD` and `OPTIONS`, a `nika:notify`, an `mcp:` tool that is not known to only read, an agent
+  that holds one of the last two. An `mcp:` tool only reads when its name opens with a verb that
+  reads (`get`, `list`, `search`, `find`, `read`…), after the server's own name if it repeats it,
+  and joins no other verb; an unknown name costs a question. What a command, a child workflow or
+  an agent that holds `nika:fetch` sends is not named, nor what a child workflow or an overwrite
+  destroys. What these two name is refused where the approval laws (3 and 3b) read an approval in
+  the request, else the core asks about it, whatever the words. So a gate before a send or a
+  removal is never an invented one (Law 21), nor is one before what runs after it. `unheeded` names the acts among them that a prompt of the file does not hold:
+  no task reads its answer, or the act runs after a confirm prompt without waiting for its yes
+  (Law 3d, `APPROVAL ORDER`, for the author to repair). Law 3c keeps what the words say with
+  certainty: a request that plainly forbids every removal (« never delete anything », « il ne faut
+  rien supprimer ») refuses each task that could make one (`PROHIBITED EFFECT`). A ban with a kind,
+  a place, a condition or an approval beside it is not plain, and leaves the question.
+- Added 2026-12-22, one file per item in a stated folder (`fidelity::per_item`, private · Law
+  22b). « One text file per guest in ./out/welcome » names its destination: a `nika:write` under
+  a `for_each:` whose path reads the item and lies inside that folder (or, computed whole, is
+  held there by `permits.fs.write`) carries it, and so do several writes of distinct files in
+  that folder, for items the request lists; one file for the list or another folder does not.
+  That holds where the words leave no doubt: they say « file », or name what is written (a note, a
+  letter, a report) for an item of what the request reads. Elsewhere (« one summary per run », « an
+  average price per guest », « un tableau trié par nom ») one file in the folder carries the write
+  as well as several, and the HOT contract keeps its question.
+  `fidelity::files_per_item` names those writes for the strict HOT contract. What a `for_each:`
+  task writes from `${{ item }}` is read as data of the collection it loops over.
 - Added after the move, Law 1's route witness (`fidelity::role`, private). A rooted literal
   the reader states only as a destination (`hot::stated_destinations`, sentence by sentence)
   is also realized, at a destination occurrence, by a sending `nika:fetch` (any method but
@@ -459,10 +505,15 @@ lends its literal parser and obligation-ledger projection; it retains public
 CompileRequest/CompileOutcome types, mandatory typed questions, Check, judgment
 and diagnostic orchestration. Record format, hashes, answers and scope stay unchanged.
 
-`literal::answered::grant_host` projects an exact answered HTTP(S) endpoint into
-the candidate's declared permit document only when a fetch URL or notify target
-reads that literal. The core still chooses and proves the answer, emits the changed
-bytes and checks them. This pure document update grants no live execution authority.
+`literal::answered::grant_host` projects the exact host of an answered HTTP(S) endpoint
+into the candidate's declared permit document, and returns it, only when a fetch URL or
+notify target reads that literal whole, or when a fetch URL starts with it. The second form
+asks more of the answer: a public host (`resolution::public_address`) in ASCII, and a text
+after the constant that opens a path, a query or a fragment unless the answer already did.
+Neither form grants a wildcard, credentials or a host the fetch floor refuses; an exact
+loopback literal read whole stays granted, as before. The core still chooses and proves
+the answer, emits the changed bytes and checks them. This pure document update grants no
+live execution authority.
 
 `sketch::record::same_caller` compares the core-projected caller facts and initial
 answers without granting authority; a new clarification or changed money remains

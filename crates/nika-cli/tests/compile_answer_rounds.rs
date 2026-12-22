@@ -330,7 +330,13 @@ fn skeletons_and_edits_record_nothing_and_a_missing_parent_is_created() {
         serde_json::json!([{
             "path": "deep/nested/.gitignore",
             "change": "created",
-            "entries": [".nika/traces/", ".nika/serve.token", ".nika/serve/"],
+            "entries": [
+                ".nika/traces/",
+                ".nika/quarantine/",
+                ".nika/originals/",
+                ".nika/serve.token",
+                ".nika/serve/",
+            ],
         }]),
         "{doc}"
     );

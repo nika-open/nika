@@ -248,20 +248,12 @@ fn named_tools(action: &RawAction) -> Vec<&str> {
 }
 
 /// What the tools one task can call were declared to do: the union over
-/// the `mcp:` ids and globs it names.
+/// the `mcp:` ids its grants admit (a `!` line takes back the ids it denies).
 pub(crate) fn of_grants<'a>(
     roles: &McpRoleMap,
     grants: impl IntoIterator<Item = &'a str>,
 ) -> McpToolRoles {
-    let mut out = McpToolRoles::default();
-    for grant in grants {
-        for (id, declared) in roles {
-            if nika_cap::glob_matches(grant, id) {
-                out = out.union(*declared);
-            }
-        }
-    }
-    out
+    of_whitelist(roles, &nika_cap::ToolWhitelist::of_grants(grants))
 }
 
 /// What the tools an `agent:` can call were declared to do: the union over

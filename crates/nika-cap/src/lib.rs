@@ -30,6 +30,8 @@ mod fetch_redirects;
 mod fetch_response;
 mod file_plumbing;
 mod fit;
+mod grammar;
+mod grant_path;
 mod harness_gate;
 mod hash;
 mod http_client;
@@ -37,6 +39,7 @@ mod integrity;
 mod jq_bound;
 mod jq_error;
 mod jq_helper;
+mod path_refusal;
 mod permits;
 mod seat_boundary;
 mod shape;
@@ -71,10 +74,11 @@ pub use env::{
 // function set the compiler receives rather than a sentence in a document.
 // NOT a permit route: `env` above governs a CHILD PROCESS, never an expression.
 pub use expr::{
-    JQ_CAPABILITY_POLICY, JQ_CLOCK_DEFS, JQ_RUN_START_VAR, JQ_STD_SHADOW_PROBES, JQ_STD_SHADOWS,
-    JqCapability, JqCapabilityRule, JqClock, JqDisposition, JqSymbolKind, WITHHELD_JQ_NATIVES,
-    WithheldNative, install_jq_definition, install_jq_native, is_withheld_jq_native,
-    jq_capability_rule, withheld_jq_native, withheld_jq_policy_reason, withheld_jq_reason,
+    JQ_CAPABILITY_POLICY, JQ_CLOCK_DEFS, JQ_ENGINE_NATIVES, JQ_RUN_START_VAR, JQ_STD_SHADOW_PROBES,
+    JQ_STD_SHADOWS, JqCapability, JqCapabilityRule, JqClock, JqDisposition, JqSymbolKind,
+    WITHHELD_JQ_NATIVES, WithheldNative, install_jq_definition, install_jq_native,
+    is_withheld_jq_native, jq_capability_rule, withheld_jq_native, withheld_jq_policy_reason,
+    withheld_jq_reason,
 };
 pub use file_plumbing::{
     FILE_PLUMBING_PROGRAMS, file_plumbing_computed_operand, file_plumbing_computed_shell,
@@ -98,9 +102,17 @@ pub use fetch_redirects::{
     FETCH_REDIRECTS_FIELDS, FetchRedirects, MAX_FETCH_REDIRECTS, fetch_redirects,
 };
 pub use fetch_response::{FETCH_RESPONSE_FIELDS, fetch_response_headers, fetch_response_statuses};
+pub use grammar::{is_event_type, parse_go_duration, split_pattern_root};
+// Where a file grant and a path really lead, a link on the way included, and the one sentence a
+// file refusal says: read by the two enforcement arms and the check.
+pub use grant_path::{
+    FileGrants, Landing, Lineage, NamedPlace, PathLink, Standing, grant_spelling, landing,
+    links_on, named_place, system_alias_expanded,
+};
 pub use harness_gate::{HarnessAskFacts, HarnessGate, judge_harness_ask};
 pub use hash::{HashAlgorithm, HashContentEncoding, HashEncoding, base64_decode};
 pub use http_client::HTTP_CLIENT_PROGRAMS;
+pub use path_refusal::{PathRefusal, Remedy, undecided_path};
 pub(crate) use seat_boundary::{admits_every_host, names_a_page_host};
 pub use seat_boundary::{seat_alternatives, seat_preamble};
 pub use sink::code_bearing_path_class;
@@ -112,14 +124,15 @@ pub use integrity::{
     Integrity, invoke_tool_is_ingress, tool_grant_admits_ingress, tool_grant_may_reach_mcp,
     whitelist_admits_ingress,
 };
-pub use permits::{ExecPermit, FsPermits, NetPermits, Permits, glob_matches};
+pub use permits::{ExecPermit, FsPermits, NetPermits, Permits, ToolGrant, glob_matches};
 // W4 « the authority » (spec 10) — the effect vocabulary. The `policy:`
 // block and its judge died with the 9-key envelope (2026-08-13); the
 // three words below outlived it because the trifecta, the consent law,
 // the approval tickets and the certificate all read them without ever
 // reading a declaration.
 pub use effect_vocab::{CertEffects, EffectClass, HUMAN_GATE_TOOL};
-pub use shape::{builtin_invoke_refusal, builtin_shape_findings};
+pub use shape::{CHART_KEYS, builtin_invoke_refusal, builtin_shape_findings};
+pub use subsume::resolved_glob_contains;
 pub use system_voice::{
     SYSTEM_VOICE_ESPEAK, SYSTEM_VOICE_SAY, starts_system_voice, system_voice_program,
 };

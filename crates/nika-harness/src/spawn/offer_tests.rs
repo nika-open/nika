@@ -6,13 +6,14 @@
 //! group is ended when the offer returns or its deadline passes.
 use super::*;
 use crate::{EffortOffer, ModelOffer, ServiceTierOffer};
+use nika_error::traits::NikaErrorCode as _;
 use std::time::Duration;
 
 /// A scripted adapter. It forks a `sleep` grandchild (an npm wrapper forks the real adapter)
 /// and writes that pid to `grandchild.pid`, appends every method it receives and the session
 /// root it was given to `seen.log`, answers `initialize` after `delay` seconds, `session/new`
-/// and one model selection, then reads its input until EOF.
-fn adapter(dir: &std::path::Path, delay: &str) -> SpawnedHarness {
+/// after `session_delay` and one model selection, then reads its input until EOF.
+fn adapter(dir: &std::path::Path, delay: &str, session_delay: &str) -> SpawnedHarness {
     let script = dir.join("adapter.py");
     std::fs::write(
         &script,
@@ -40,6 +41,7 @@ for line in sys.stdin:
         time.sleep({delay})
         answer(req, {{"protocolVersion": 1, "agentInfo": {{"name": "scripted-acp", "version": "0.16.2"}}}})
     elif method == "session/new":
+        time.sleep({session_delay})
         answer(req, {{"sessionId": "s-spawned", "configOptions": config("gpt-5.4", ["low", "medium"])}})
     elif method == "session/set_config_option":
         answer(req, {{"configOptions": config(req["params"]["value"], ["low", "medium", "high"])}})
@@ -61,6 +63,16 @@ fn seen(dir: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("seen.log"))
         .map(|log| log.lines().map(str::to_owned).collect())
         .unwrap_or_default()
+}
+
+/// The reason of a reading that started an adapter and had no answer in time: NIKA-1804, which
+/// a retry replays.
+fn transient(error: &HarnessError) -> &str {
+    assert_eq!(error.nika_code().to_string(), "NIKA-1804", "{error:?}");
+    let HarnessError::Session { reason } = error else {
+        panic!("slow, not absent: {error:?}")
+    };
+    reason
 }
 
 /// Whether the adapter's grandchild is gone, asked for up to two seconds.
@@ -87,7 +99,7 @@ async fn grandchild_ended(dir: &std::path::Path) -> bool {
 #[tokio::test]
 async fn an_offer_is_read_from_a_spawned_adapter_that_receives_no_prompt_and_is_ended() {
     let dir = tempfile::tempdir().expect("dir");
-    let offer = adapter(dir.path(), "0")
+    let offer = adapter(dir.path(), "0", "0")
         .offer(Some("openai/gpt-5.5"), Duration::from_secs(20))
         .await
         .expect("an offer");
@@ -136,19 +148,20 @@ async fn an_offer_is_read_from_a_spawned_adapter_that_receives_no_prompt_and_is_
     );
 }
 
-/// An adapter that does not answer in time is unavailable, as it is for a run, and its whole
-/// process group is ended at the deadline: nothing lingers after a failed reading.
+/// An adapter that started and does not answer the handshake in time is slow, as it is for a
+/// run, and transient (#2486). Its whole process group is ended at the deadline: nothing lingers
+/// after a failed reading.
 #[tokio::test]
-async fn a_silent_adapter_is_unavailable_at_the_deadline_and_its_group_is_ended() {
+async fn a_silent_adapter_is_transient_at_the_deadline_and_its_group_is_ended() {
     let dir = tempfile::tempdir().expect("dir");
     let started = std::time::Instant::now();
-    let refused = adapter(dir.path(), "30")
+    let refused = adapter(dir.path(), "30", "0")
         .offer(None, Duration::from_millis(600))
         .await
         .expect_err("no offer from a silent adapter");
-    assert!(
-        matches!(refused, HarnessError::Unavailable { .. }),
-        "{refused:?}"
+    assert_eq!(
+        transient(&refused),
+        "adapter `scripted-acp`: the session did not report its offer in 0.6s; it was ended"
     );
     assert!(
         started.elapsed() < Duration::from_secs(10),
@@ -164,4 +177,79 @@ async fn a_silent_adapter_is_unavailable_at_the_deadline_and_its_group_is_ended(
         ["initialize"],
         "the handshake and nothing else"
     );
+}
+
+/// An adapter that answered the handshake and is slow to open its session is a loaded machine
+/// too, never the absent adapter that asks for an install or a sign-in. Its process group is
+/// ended at the deadline all the same.
+#[tokio::test]
+async fn an_adapter_that_answered_the_handshake_and_is_slow_to_report_is_transient() {
+    let dir = tempfile::tempdir().expect("dir");
+    let refused = adapter(dir.path(), "0", "60")
+        .offer(None, Duration::from_secs(5))
+        .await
+        .expect_err("no offer within the deadline");
+    assert_eq!(
+        seen(dir.path()).first().map(String::as_str),
+        Some("initialize")
+    );
+    assert!(
+        seen(dir.path()).contains(&"session/new".to_owned()),
+        "the handshake was answered: {:?}",
+        seen(dir.path())
+    );
+    assert_eq!(
+        transient(&refused),
+        "adapter `scripted-acp`: the session did not report its offer in 5s; it was ended"
+    );
+    assert!(
+        grandchild_ended(dir.path()).await,
+        "the process group outlived the deadline"
+    );
+}
+
+/// The rule holds from the first process the reading starts: a `--version` that never answers is
+/// as transient as a slow handshake.
+#[tokio::test(start_paused = true)]
+async fn a_version_that_never_answers_is_transient() {
+    let row = HarnessAdapter::new("sleepy", "/bin/sh")
+        .expect("id")
+        .with_version_args(vec!["-c".to_owned(), "exec sleep 600".to_owned()])
+        .with_version_pin(crate::probe::VersionPin::new((0, 16), 0));
+    let refused = SpawnedHarness::new(row)
+        .offer(None, Duration::from_secs(5))
+        .await
+        .expect_err("no version, no session");
+    assert_eq!(
+        transient(&refused),
+        "adapter `sleepy`: the session did not report its offer in 5s; it was ended"
+    );
+}
+
+/// What no wait heals stays unavailable (NIKA-1803): a program that cannot be started, one that
+/// ends before it answers, one outside its pin.
+#[tokio::test]
+async fn an_adapter_that_cannot_start_ends_or_is_outside_its_pin_is_unavailable() {
+    let dir = tempfile::tempdir().expect("dir");
+    let absent = HarnessAdapter::new("ghost", "/nonexistent/nika-ghost-2026").expect("id");
+    let ended = HarnessAdapter::new("ended", "/bin/sh")
+        .expect("id")
+        .with_args(vec!["-c".to_owned(), "read line; exit 0".to_owned()])
+        .with_handshake_probe()
+        .with_version_pin(crate::probe::VersionPin::new((0, 16), 0));
+    let outside = (adapter(dir.path(), "0", "0").adapter)
+        .with_version_pin(crate::probe::VersionPin::new((9, 9), 9));
+    for row in [absent, ended, outside] {
+        let id = row.id.clone();
+        let refused = SpawnedHarness::new(row)
+            .offer(None, Duration::from_secs(20))
+            .await
+            .expect_err("no session");
+        assert_eq!(
+            refused.nika_code().to_string(),
+            "NIKA-1803",
+            "{id}: {refused:?}"
+        );
+        assert!(!refused.is_transient(), "{id}: {refused:?}");
+    }
 }

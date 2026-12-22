@@ -81,8 +81,8 @@ pub(super) fn try_command_slug(stem: &str) -> Option<String> {
 }
 
 /// #1633 · the paused card under `nika try`. The room and its run are
-/// discarded when the verb returns, so the card's `nika run --answer …
-/// FILE` names a file nobody can reach; `nika try <slug> --answer …`
+/// discarded when the verb returns, so the card's `nika run FILE --resume
+/// TRACE …` names files nobody can reach; `nika try <slug> --answer …`
 /// pre-seeds the gate on a fresh rehearsal, the form that finishes it
 /// (`nika try --help` · `--answer` without `--resume`). `carry` is the
 /// rehearsal's own flags ([`try_carry`]): a door that dropped them would
@@ -100,11 +100,11 @@ pub(super) fn try_answer_door(
     };
     let doors = [
         (
-            format!("nika run --answer {task}=true FILE"),
+            format!("nika run FILE --resume TRACE --answer {task}=true"),
             format!("nika try {slug}{carry} --answer {task}=true"),
         ),
         (
-            format!("nika run --answer {task}=\"your answer\" FILE"),
+            format!("nika run FILE --resume TRACE --answer {task}=\"your answer\""),
             format!("nika try {slug}{carry} --answer {task}=\"your answer\""),
         ),
     ];

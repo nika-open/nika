@@ -2314,7 +2314,7 @@ impl<T> tracing::instrument::Instrument for nika_onboard::project_file::TraceIgn
 impl<T> tracing::instrument::WithSubscriber for nika_onboard::project_file::TraceIgnore
 impl<T> typenum::type_operators::Same for nika_onboard::project_file::TraceIgnore
 pub type nika_onboard::project_file::TraceIgnore::Output = T
-pub const nika_onboard::project_file::TRACE_IGNORE_ENTRIES: [&str; 3]
+pub const nika_onboard::project_file::TRACE_IGNORE_ENTRIES: [&str; 5]
 pub fn nika_onboard::project_file::ensure(dir: &str, force: bool) -> (alloc::string::String, nika_onboard::project_file::Outcome)
 pub fn nika_onboard::project_file::protect_traces(dir: &std::path::Path) -> core::io::error::Result<nika_onboard::project_file::TraceIgnore>
 pub fn nika_onboard::project_file::report(path: &str, outcome: &nika_onboard::project_file::Outcome) -> (char, alloc::string::String)

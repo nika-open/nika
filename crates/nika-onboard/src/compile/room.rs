@@ -12,8 +12,12 @@
 //! stopped where it stands; every operation it started is joined before the outputs are read
 //! back, and the room is deleted and verified gone. A value the run builds over what the room
 //! holds fails its task where it is built, and the report is that bound's. A candidate the room
-//! cannot run safely is not run, and the report says why.
+//! cannot run safely is not run, and the report says why. When only some of its steps need a
+//! denied effect, the steps that depend on none of them run in the same room, under the same
+//! bounds and denials: a failure of its own there is reported as the candidate's, any other end
+//! leaves it not run.
 
+mod part;
 mod record;
 mod screen;
 mod world;
@@ -418,45 +422,60 @@ struct Ready {
 }
 
 impl Job {
-    /// Screen the candidate, then rehearse it on an executor of this worker's own.
+    /// Screen the candidate, then rehearse it, or the part of it that needs no denied effect, on
+    /// an executor of this worker's own.
     fn run(self) -> RehearsalReport {
         let lent = (self.jq.is_some(), self.captures.as_deref());
-        let screened = match screen::screen_with(&self.candidate, &self.inputs, lent) {
+        let (screened, part) = match screen::screen_with(&self.candidate, &self.inputs, lent) {
+            Ok((screened, Some(part))) if screened.tasks.is_empty() => {
+                return part.unrun(self.candidate_sha256, "nothing is left to rehearse", false);
+            }
             Ok(screened) => screened,
             Err(refused) => return record::refused(self.candidate_sha256, refused),
         };
+        let kept = part.is_some().then_some(screened.tasks.as_slice());
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
-        match executor {
+        let (report, run) = match executor {
             // Boxed: the rehearsal's future holds a whole engine run, so the worker's frame
             // carries a pointer to it rather than the future itself.
-            Ok(executor) => executor.block_on(Box::pin(self.rehearse(&screened))),
-            Err(error) => record::refused(
-                self.candidate_sha256,
-                Refused::new(
-                    Refusal::NotBuilt,
-                    format!("the rehearsal executor could not start: {error}"),
-                ),
-            ),
+            Ok(executor) => executor.block_on(Box::pin(self.rehearse(&screened, kept))),
+            Err(error) => {
+                let why = format!("the rehearsal executor could not start: {error}");
+                (self.unbuilt(why), None)
+            }
+        };
+        match part {
+            Some(part) => part.settled(report, run.as_ref(), (&self.inputs, &self.targets)),
+            None => report,
         }
     }
 
-    /// Make the room, prepare it, run the candidate there, read it back, close and remove it.
-    async fn rehearse(self, screened: &Screened) -> RehearsalReport {
+    /// The report of a room that could not be made.
+    fn unbuilt(&self, why: String) -> RehearsalReport {
+        let refused = Refused::new(Refusal::NotBuilt, why);
+        record::refused(self.candidate_sha256.clone(), refused)
+    }
+
+    /// Make the room, prepare it, run the candidate there (the tasks `kept` names, when it is a
+    /// part), read it back, close and remove it: the report, and the records of a run that settled.
+    async fn rehearse(
+        &self,
+        screened: &Screened,
+        kept: Option<&[String]>,
+    ) -> (RehearsalReport, Option<RunOutcome>) {
         let (scratch, room_dir, admit_dir) = match Scratch::create(&self.scratch_parent) {
             Ok(made) => made,
             Err(error) => {
                 let why = format!("no room could be made under the scratch parent: {error}");
-                return record::refused(
-                    self.candidate_sha256,
-                    Refused::new(Refusal::NotBuilt, why),
-                );
+                return (self.unbuilt(why), None);
             }
         };
         let ledger = EffectLedger::new(RoomLimits::new(world::ROOM_BYTES, world::ROOM_FILES));
         let room = Arc::new(RootedFs::new(room_dir, Arc::clone(&ledger)));
-        let prepared = self.prepare(&room, &admit_dir, &scratch, screened).await;
+        let admission = (&admit_dir, &scratch, kept);
+        let prepared = self.prepare(&room, admission, screened).await;
         drop(admit_dir);
         let mut drained = world::next_phase(&ledger).await.is_ok();
         let ready = match prepared {
@@ -467,7 +486,7 @@ impl Job {
                     drained &= world::next_phase(&ledger).await.is_ok();
                 }
                 let record = self.close(scratch, room, &ledger, copies, Vec::new(), drained);
-                return record.withdrawn(refused);
+                return (record.withdrawn(refused), None);
             }
         };
         let started = Instant::now();
@@ -519,7 +538,7 @@ impl Job {
             );
             stopped(&mut report, reason, elapsed_ms);
         }
-        report
+        (report, ran.settled.and_then(Result::ok))
     }
 
     /// Copy the observed world into the room, then admit the candidate from its bytes alone over
@@ -527,8 +546,7 @@ impl Job {
     async fn prepare(
         &self,
         room: &RootedFs,
-        admit_dir: &OwnedDir,
-        scratch: &Scratch,
+        admission: (&OwnedDir, &Scratch, Option<&[String]>),
         screened: &Screened,
     ) -> Result<Ready, (Refused, Vec<CopyReceipt>)> {
         let originals = world::originals(&self.project)
@@ -550,7 +568,7 @@ impl Job {
         let _ = world::next_phase(originals.ledger()).await;
         drop(originals);
         let copies = result.map_err(|refused| (refused, Vec::new()))?;
-        match self.admit(admit_dir, scratch) {
+        match self.admit(admission) {
             Ok((admitted_digest, driver, plan)) => Ok(Ready {
                 copies,
                 admitted_digest,
@@ -561,12 +579,12 @@ impl Job {
         }
     }
 
-    /// Admit the candidate's own bytes through the One Door, bind the driver to them, and
-    /// resolve the plan a rehearsal runs under.
+    /// Admit the candidate's own bytes, all of them, through the One Door, bind the driver to
+    /// them, narrow it to the tasks `kept` names when a part is rehearsed, and resolve the plan
+    /// it runs under.
     fn admit(
         &self,
-        admit_dir: &OwnedDir,
-        scratch: &Scratch,
+        (admit_dir, scratch, kept): (&OwnedDir, &Scratch, Option<&[String]>),
     ) -> Result<(String, ServiceExecutionDriver, ExecutionAccessPlan), Refused> {
         let refused = |why: String| Refused::new(Refusal::Admission, why);
         let service = ExecutionService::default();
@@ -590,6 +608,10 @@ impl Job {
                 "the admission door admitted other bytes than the candidate's".to_owned(),
             ));
         }
+        let driver = match kept {
+            Some(kept) => driver.with_part(kept),
+            None => driver,
+        };
         let plan = (self.captures.as_ref())
             .map_or_else(|| driver.rehearsal_plan(None), |_| driver.replay_plan(None))
             .map_err(|refusal| Refused::new(Refusal::Plan, refusal.to_string()))?;

@@ -8,4 +8,4 @@
 
 **Limits.** open-ended work with an unknown number of steps is an `agent:` loop (`max_turns`, `max_tokens_total`, `nika:done`) instead.
 
-**Evidence.** `nika check --json --native-strict` clean on nika 0.128.0. Rehearsal: passes: with bar 8 the mock scores 0 and both rounds run (6 calls); with a bar the first draft reaches, revise_1 onward is skipped (2 calls). Measured: no live run yet.
+**Evidence.** `nika check --json --native-strict` clean. Rehearsal: passes: with bar 8 the mock scores 0 and both rounds run (6 calls); with a bar the first draft reaches, revise_1 onward is skipped (2 calls). Measured: no live run yet.

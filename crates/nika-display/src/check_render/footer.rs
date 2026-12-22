@@ -11,6 +11,7 @@ use nika_schema::raw::RawWorkflow;
 use super::{
     RepairTarget, Role, Theme, audited_line, findings_line, render_report_hints, required_inputs,
 };
+use crate::render::escape_controls;
 
 /// Advisory hints + the one-line verdict (the report's last words).
 /// `verdict` is the caller's ONE verdict (see [`super::render`]) — this
@@ -42,7 +43,7 @@ pub(super) fn hints_and_verdict(
             t.paint(Role::Accent, "↳"),
             t.paint(Role::Strong, "HINT"),
             nika_dap::drift::DRIFT_CODE,
-            crate::render::escape_controls(advice)
+            escape_controls(advice)
         );
     }
     // The stranger's first trap (V-arc F1): statically-resolvable
@@ -60,6 +61,7 @@ pub(super) fn hints_and_verdict(
             " {} {}     [inputs] `{task}` reads `{path}` which does not exist here — create it (or point its var elsewhere) · the run would fail at that wave",
             t.paint(Role::Accent, "↳"),
             t.paint(Role::Strong, "HINT"),
+            path = escape_controls(&path),
         );
     }
     let inputs = required_inputs(wf);
@@ -68,7 +70,7 @@ pub(super) fn hints_and_verdict(
         distinct_identities.insert("inputs");
         let pass = inputs
             .iter()
-            .map(|n| format!("--var {n}=…"))
+            .map(|n| format!("--var {}=…", escape_controls(n)))
             .collect::<Vec<_>>()
             .join(" ");
         let advice = format!("required input(s) with no default · pass at run time: {pass}");

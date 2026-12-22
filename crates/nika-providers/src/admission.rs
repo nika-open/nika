@@ -177,6 +177,24 @@ const TARIFF_BELOW_CHARGE: &str = "the catalogue tariff is below the provider's 
 pub(crate) fn settles_at_reported_charge(tariff: &InferenceTariff) -> bool {
     matches!(tariff.billing_provider, "openrouter" | "xai")
 }
+/// The tariff that prices a reply naming `answered` on the route `tariff` reserved: the one of the
+/// model its provider's page says answers this retired name (#1737), its own when it serves the
+/// name, or, for a retired name that still answers as itself, the dearer of the two for `usage`.
+/// `None` when the name contradicts the route.
+fn answering_tariff(
+    tariff: &InferenceTariff,
+    endpoint: &str,
+    answered: Option<&str>,
+    usage: &TokenUsage,
+) -> Option<InferenceTariff> {
+    let (provider, model) = (tariff.provider.to_owned(), tariff.model.to_owned());
+    let route = crate::retry::BillingRoute::new(provider, model, endpoint.to_owned())?;
+    if answered.is_some_and(|model| tariff.serves(model)) {
+        let dearer = route.dearer_replacement(usage);
+        return dearer.map_or(Some(*tariff), |other| other.tariff());
+    }
+    route.redirected(answered)?.tariff()
+}
 fn add(a: Cost, b: Cost) -> Result<Cost, ProviderError> {
     a.nano_usd
         .checked_add(b.nano_usd)
@@ -503,27 +521,30 @@ impl PricedAttempt {
                 "attempt must be sent exactly once before settlement",
             ));
         }
+        let mut s = self.account.lock()?;
+        let answering = answering_tariff(
+            &self.tariff,
+            &s.attempts[self.id].endpoint,
+            response.gen_ai.response_model.as_deref(),
+            &response.usage,
+        );
         let u = &response.usage;
-        let estimate = crate::retry::cache_writes(u).and_then(|written| {
-            self.tariff.price_written(
+        let price = |tariff: InferenceTariff| {
+            tariff.price_written(
                 u.input_tokens,
                 u.output_tokens,
                 u.cache_read_tokens.unwrap_or(0),
-                written,
+                crate::retry::cache_writes(u)?,
             )
-        });
+        };
+        let estimate = answering.and_then(price);
         // A biller that reports its own account charge settles at that charge,
         // even above the reservation: the person's real bill is never lost. The
         // catalog price of the same usage stays beside it as `reported_estimate`.
         let reported = settles_at_reported_charge(&self.tariff);
         let charge = if reported { response.cost } else { estimate };
         let complete = response.usage_completeness == UsageCompleteness::Complete
-            && response
-                .gen_ai
-                .response_model
-                .as_deref()
-                .is_some_and(|model| self.tariff.serves(model))
-            && u.input_tokens <= self.tariff.context_tokens
+            && answering.is_some_and(|tariff| u.input_tokens <= tariff.context_tokens)
             // The output the reservation covers: the requested bound, or the route's whole
             // generation when no request parameter bounds its reasoning (xAI).
             && self
@@ -533,7 +554,6 @@ impl PricedAttempt {
             && charge.is_some_and(|c| {
                 c.nano_usd >= 0 && (reported || c.nano_usd <= self.quote.nano_usd)
             });
-        let mut s = self.account.lock()?;
         s.attempts[self.id].usage = Some(u.clone());
         s.attempts[self.id]
             .response_model
@@ -541,7 +561,12 @@ impl PricedAttempt {
         s.attempts[self.id]
             .request_id
             .clone_from(&response.request_id);
-        s.attempts[self.id].reported_estimate = estimate;
+        // An attempt that stays held keeps the price of the model it reserved.
+        s.attempts[self.id].reported_estimate = if complete {
+            estimate
+        } else {
+            price(self.tariff)
+        };
         if !complete {
             s.status = AdmissionState::Uncertain;
             // Keep partial facts, but never convert them into a discount.
@@ -626,6 +651,10 @@ mod xai_wire_tests;
 #[cfg(test)]
 #[path = "admission/gemini_wire_tests.rs"]
 mod gemini_wire_tests;
+
+#[cfg(test)]
+#[path = "admission/redirected_tests.rs"]
+mod redirected_tests;
 
 impl InferenceReceipt {
     /// The exact observation (`@1`), naming every endpoint whole, NEVER

@@ -999,8 +999,11 @@ fn the_root_gated_recipes_pause_unanswered_and_write_nothing() {
                     Some(4),
                     "{slug}: an unanswered gate pauses\n{said}"
                 );
+                // The card prints the whole question under this line, more than a tail holds.
                 assert!(
-                    said.contains("awaiting an answer for `approve`"),
+                    [&outcome.out, &outcome.err]
+                        .iter()
+                        .any(|text| text.contains("awaiting an answer for `approve`")),
                     "{slug}: the pause names its gate\n{said}"
                 );
                 assert!(!out.exists(), "{slug}: the paused run wrote {out:?}");

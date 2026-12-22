@@ -11,8 +11,9 @@ use nika_schema::raw::RawWorkflow;
 
 /// The teardown facts with the F-P14 debt attended FIRST (NEP-0017):
 /// on the failure lane the quarantine effect RUNS (the moves happen
-/// before the seal) and its fold rides; everywhere else `attend` is a
-/// no-op `None` and the key stays OUT (absent is honest). The one-call
+/// before the seal) and its fold rides; everywhere else `attend` folds
+/// only the bytes a resumed run replaced without having seen them, and
+/// with none the key stays OUT (absent is honest). The one-call
 /// composition keeps the three surface lanes under the fn-length
 /// ratchet. `origins` is the leg's write-origins ledger: only a file the
 /// run created moves, and the leg's staged originals are released once
@@ -24,10 +25,11 @@ pub(super) fn attended_facts(
     journal: Option<&std::path::Path>,
     origins: &nika_runtime::WriteOrigins,
 ) -> nika_dap::seal::SealTeardown {
-    let quarantine =
-        nika_dap::quarantine::attend(wf, outcome, journal, &|path: &str| origins.origin(path));
-    nika_dap::quarantine::discard_staging(origins.staging());
-    for line in quarantine_lines(quarantine.as_ref(), wf, outcome) {
+    let quarantine = nika_dap::quarantine::attend(wf, outcome, journal, origins);
+    for line in quarantine_lines(quarantine.as_ref(), wf, outcome, journal) {
+        eprintln!("{line}");
+    }
+    if let Some(line) = quarantine.as_ref().and_then(unignored_copies) {
         eprintln!("{line}");
     }
     teardown_fold(
@@ -42,13 +44,18 @@ pub(super) fn attended_facts(
 /// What the failed run's teardown did with the files it wrote, said on
 /// stderr: the run's summary printed before the moves, and a person must
 /// know where their file and its original are. A run that failed as
-/// designed (only its asserts refused) or that kept its report says so in
-/// one line: `failed as designed: <message> · kept: <files> · quarantined:
-/// <files> in <dir>`. Empty when the teardown had nothing to say.
+/// designed (only its asserts refused), that kept its report or whose child
+/// workflows wrote files says so in one line: `failed as designed: <message>
+/// · kept: <files> · quarantined: <files> in <dir>`, at most
+/// [`FILES_NAMED`] of its child workflows' files among them: `journal`
+/// names them all. However it ended, a resumed run names the files it replaced
+/// or removed without recognising what they held ([`unrecognised`]). Empty when
+/// the teardown had nothing to say.
 fn quarantine_lines(
     fold: Option<&serde_json::Value>,
     wf: &RawWorkflow,
     outcome: &RunOutcome,
+    journal: Option<&std::path::Path>,
 ) -> Vec<String> {
     let designed = nika_dap::quarantine::designed_refusal(wf, outcome);
     // A failure-route writer's file stays only where the teardown did not attend its path: one
@@ -71,6 +78,8 @@ fn quarantine_lines(
             kept.push(path);
         }
     }
+    let own = kept.len();
+    kept.extend((fold.map(|fold| childrens(fold, journal))).unwrap_or_default());
     let dir = fold
         .and_then(|fold| fold["dir"].as_str())
         .unwrap_or_default();
@@ -82,7 +91,7 @@ fn quarantine_lines(
     let mut lines = Vec::new();
     if !kept.is_empty() || (designed.is_some() && fold.is_some()) {
         lines.push(end_line(designed.as_deref(), &kept, &moved, dir));
-        if designed.is_some() && kept.is_empty() && !moved.is_empty() {
+        if designed.is_some() && own == 0 && !moved.is_empty() {
             lines.push(
                 "nika run: a `nika:write` marked `keep_on_failure: true` stays in place when \
                  the run fails: mark the file that explains the refusal"
@@ -114,18 +123,81 @@ fn quarantine_lines(
     let originals = (fold.and_then(|fold| fold["kept"].as_array()).into_iter()).flatten();
     for entry in originals {
         let path = entry["path"].as_str().unwrap_or_default();
-        let report = entry["reason"].as_str() == Some(nika_dap::quarantine::KEPT_REPORT);
+        let reason = entry["reason"].as_str().unwrap_or_default();
+        // A report and a child's file, which the end line named already.
+        let named = [
+            nika_dap::quarantine::KEPT_REPORT,
+            nika_dap::quarantine::CHILD_FILE,
+        ];
         match (entry["original"].as_str(), entry["original_error"].as_str()) {
+            // Named below, at most a few.
+            _ if reason == nika_dap::quarantine::CHANGED_SINCE_READ => {}
             (Some(original), _) => lines.push(format!(
                 "nika run: {path} stays in place; its original is at {original}"
             )),
             (None, Some(reason)) => lines.push(format!(
                 "nika run: {path} stays in place; its original was not kept: {reason}"
             )),
-            // A report the end line named already.
-            (None, None) if report => {}
+            (None, None) if named.contains(&reason) => {}
             (None, None) => lines.push(format!("nika run: {path} stays in place")),
         }
+    }
+    lines.extend(
+        fold.into_iter()
+            .flat_map(|fold| unrecognised(fold, journal)),
+    );
+    lines
+}
+
+/// The files a resumed run replaced or removed although they held something no
+/// leg of it recorded, each with its copy: a person's version, or what a
+/// program the run launched, an earlier child workflow or a task that did not
+/// end made of them, which it cannot tell apart. Then those of which no copy
+/// could be made, each with why. The first [`FILES_NAMED`] of both kinds by
+/// name, the rest by where their copies stand and where `journal` lists them.
+fn unrecognised(fold: &serde_json::Value, journal: Option<&std::path::Path>) -> Vec<String> {
+    let (mut copies, mut lost) = (Vec::new(), Vec::new());
+    for entry in (fold["kept"].as_array().into_iter().flatten())
+        .filter(|entry| entry["reason"].as_str() == Some(nika_dap::quarantine::CHANGED_SINCE_READ))
+    {
+        let path = nika_display::render::escape_controls(entry["path"].as_str().unwrap_or("?"));
+        if let Some(original) = entry["original"].as_str() {
+            copies.push((path, original));
+        } else {
+            lost.push((path, entry["original_error"].as_str().unwrap_or("unknown")));
+        }
+    }
+    let listed = journal.map_or_else(String::new, |journal| {
+        format!(", listed by `changed_since_read` in {}", journal.display())
+    });
+    let mut lines: Vec<String> = (copies.iter().take(FILES_NAMED))
+        .map(|(path, original)| {
+            format!(
+                "nika run: `{path}` held something this run did not recognise: a copy of it is \
+                 kept at {}",
+                nika_display::render::escape_controls(original)
+            )
+        })
+        .collect();
+    if let Some((_, original)) = copies.get(FILES_NAMED) {
+        let more = copies.len() - FILES_NAMED;
+        let folder = original.rsplit_once('/').map_or(".", |(folder, _)| folder);
+        lines.push(format!(
+            "nika run: and {more} more, whose copies are in {}{listed}",
+            nika_display::render::escape_controls(folder)
+        ));
+    }
+    lines.extend(lost.iter().take(FILES_NAMED).map(|(path, why)| {
+        format!(
+            "nika run: `{path}` was written over and no copy of what stood there could be made: {}",
+            nika_display::render::escape_controls(why)
+        )
+    }));
+    if lost.len() > FILES_NAMED {
+        let more = lost.len() - FILES_NAMED;
+        lines.push(format!(
+            "nika run: and {more} more written over with no copy{listed}"
+        ));
     }
     lines
 }
@@ -149,6 +221,59 @@ fn reported(fold: &serde_json::Value) -> impl Iterator<Item = &str> {
         .flatten()
         .filter(|entry| entry["reason"].as_str() == Some(nika_dap::quarantine::KEPT_REPORT))
         .filter_map(|entry| entry["path"].as_str())
+}
+
+/// How many files of one kind the end of a run names, before it counts them.
+const FILES_NAMED: usize = 5;
+
+/// What a fold says stays in place of the run's child workflows, as the end
+/// line names it: the calls a resumed run served from its journal, whose
+/// earlier leg wrote files this run cannot name, then the files they wrote,
+/// the first [`FILES_NAMED`] by name and the rest by where `journal`
+/// lists them all.
+fn childrens(fold: &serde_json::Value, journal: Option<&std::path::Path>) -> Vec<String> {
+    let mut named: Vec<String> = (fold["earlier_children"].as_array().into_iter().flatten())
+        .filter_map(serde_json::Value::as_str)
+        .map(|task| format!("anything the child workflow of `{task}` wrote in an earlier leg"))
+        .collect();
+    let written: Vec<&str> = (fold["kept"].as_array().into_iter().flatten())
+        .filter(|entry| entry["reason"].as_str() == Some(nika_dap::quarantine::CHILD_FILE))
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    named.extend(written.iter().take(FILES_NAMED).map(|path| {
+        let path = nika_display::render::escape_controls(path);
+        format!("{path} (written by a child workflow)")
+    }));
+    let more = written.len().saturating_sub(FILES_NAMED);
+    if more > 0
+        && let Some(last) = named.last_mut()
+    {
+        last.push_str(&journal.map_or_else(
+            || format!(" and {more} more, which no journal of this run lists"),
+            |journal| format!(" and {more} more: `child_files` in {}", journal.display()),
+        ));
+    }
+    named
+}
+
+/// What a person must add to their ignore rules when this run kept a copy of a
+/// file's bytes in a repository whose git would take it: the file may be one
+/// they keep out of it. `None` when git ignores the copy, or cannot say.
+fn unignored_copies(fold: &serde_json::Value) -> Option<String> {
+    let copy = (fold["kept"].as_array()?.iter()).find_map(|entry| entry["original"].as_str())?;
+    if nika_cli_host::ignored_by_git(std::path::Path::new("."), copy)? {
+        return None;
+    }
+    let folder = [
+        nika_dap::store::QUARANTINE_DIR,
+        nika_dap::store::ORIGINALS_DIR,
+    ]
+    .into_iter()
+    .find(|folder| copy.starts_with(folder))?;
+    Some(format!(
+        "nika run: git does not ignore {folder}/: add that line to .gitignore to keep these \
+         copies out of your commits"
+    ))
 }
 
 /// `nika run: failed as designed: <message> · kept: <files> · quarantined:
@@ -509,11 +634,9 @@ mod tests {
         let meta = std::fs::symlink_metadata(tmp.path().join("one.txt")).expect("written");
         let identity = nika_kernel::fs::FileIdentity::new(meta.dev(), meta.ino(), meta.nlink());
         let created = nika_runtime::CreatedFile::new(identity, meta.len());
-        let origin_of = |path: &str| {
-            (path == "one.txt").then_some(nika_runtime::WriteOrigin::Created {
-                file: Some(created),
-            })
-        };
+        let origins =
+            nika_runtime::WriteOrigins::new(std::path::Path::new(".nika/originals").join("run"));
+        origins.adopt("one.txt", Some(created));
         let mut written = TaskRecord::unran(TaskStatus::Success, TerminalCause::Normal);
         written.output = serde_json::json!("one.txt");
         let error = SettlementError::new("NIKA-1713", "NIKA-1713 · `nika.yaml` was created", None);
@@ -523,7 +646,7 @@ mod tests {
         let outcome = RunOutcome::new(false, records, BTreeMap::new()).with_settlement(refused);
         let journal = std::path::Path::new("2026-12-05T08-00-00Z-ab12.ndjson");
         let fold =
-            nika_dap::quarantine::attend_at(tmp.path(), &wf, &outcome, Some(journal), &origin_of)
+            nika_dap::quarantine::attend_at(tmp.path(), &wf, &outcome, Some(journal), &origins)
                 .expect("the refused run's writes are attended");
         let dir = ".nika/quarantine/2026-12-05T08-00-00Z-ab12";
         assert_eq!(fold["dir"], serde_json::json!(dir));
@@ -588,6 +711,7 @@ mod tests {
             Some(&fold),
             &parsed(REFUSING),
             &refused_with("too many bad rows"),
+            None,
         );
         assert_eq!(
             lines,
@@ -598,11 +722,171 @@ mod tests {
         );
     }
 
+    /// #2501 · the files child workflows left stay, and the end line names them, those of an
+    /// earlier leg by their call; the mark is still taught, since the run kept no file of its own.
+    #[test]
+    fn the_end_line_names_what_child_workflows_left() {
+        let fold = serde_json::json!({
+            "dir": QDIR,
+            "outputs": [moved_clean()],
+            "kept": [
+                { "path": "out/child.txt", "action": "kept_in_place", "reason": "child_workflow" },
+            ],
+            "earlier_children": ["fetch"],
+        });
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"), None);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            lines[0],
+            format!(
+                "nika run: failed as designed: m · kept: anything the child workflow of `fetch` \
+                 wrote in an earlier leg, out/child.txt (written by a child workflow) · \
+                 quarantined: out/clean.csv in {QDIR}"
+            )
+        );
+        assert!(lines[1].contains("`keep_on_failure: true`"), "{lines:?}");
+    }
+
+    /// Past five of its children's files, the end line says how many more there are and where the
+    /// journal lists them; five are named alone, and a name is escaped for the terminal.
+    #[test]
+    fn the_end_line_names_at_most_five_of_the_childrens_files() {
+        let journal = std::path::Path::new(".nika/traces/leg.ndjson");
+        for (count, journal, end) in [
+            (5, Some(journal), ""),
+            (
+                8,
+                Some(journal),
+                " and 3 more: `child_files` in .nika/traces/leg.ndjson",
+            ),
+            (8, None, " and 3 more, which no journal of this run lists"),
+        ] {
+            let kept: Vec<serde_json::Value> = (1..=count)
+                .map(|n| {
+                    serde_json::json!({
+                        "path": format!("{n}\u{1b}.txt"), "action": "kept_in_place",
+                        "reason": "child_workflow",
+                    })
+                })
+                .collect();
+            let fold = serde_json::json!({ "dir": QDIR, "outputs": [], "kept": kept });
+            let lines =
+                quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"), journal);
+            let named: Vec<String> = (1..=5)
+                .map(|n| format!("{n}\\u{{1b}}.txt (written by a child workflow)"))
+                .collect();
+            assert_eq!(
+                lines,
+                [format!(
+                    "nika run: failed as designed: m · kept: {}{end} · quarantined: nothing",
+                    named.join(", ")
+                )]
+            );
+        }
+    }
+
+    /// A run that did not fail says only where a person's versions are kept: five files by
+    /// name, then how many more there are, their folder and where the journal lists them.
+    #[test]
+    fn a_completed_run_names_at_most_five_versions_it_kept() {
+        use nika_event::settlement::{RunCause, RunSettlement, RunState};
+        let journal = std::path::Path::new(".nika/traces/leg.ndjson");
+        for (count, journal, rest) in [
+            (1, Some(journal), None),
+            (5, Some(journal), None),
+            (
+                1000,
+                Some(journal),
+                Some(", listed by `changed_since_read` in .nika/traces/leg.ndjson"),
+            ),
+            (1000, None, Some("")),
+        ] {
+            let kept: Vec<serde_json::Value> = (1..=count)
+                .map(|n| {
+                    serde_json::json!({
+                        "path": format!("{n}.md"), "action": "kept_in_place",
+                        "original": format!("{QDIR}/originals/{n}.md"),
+                        "reason": "changed_since_read",
+                    })
+                })
+                .collect();
+            let fold = serde_json::json!({ "dir": QDIR, "outputs": [], "kept": kept });
+            let outcome = RunOutcome::new(true, BTreeMap::new(), BTreeMap::new())
+                .with_settlement(RunSettlement::new(RunState::Succeeded, RunCause::Normal));
+            let mut expected: Vec<String> = (1..=count.min(5))
+                .map(|n| {
+                    format!(
+                        "nika run: `{n}.md` held something this run did not recognise: a copy of \
+                         it is kept at {QDIR}/originals/{n}.md"
+                    )
+                })
+                .collect();
+            expected.extend(rest.map(|listed| {
+                format!("nika run: and 995 more, whose copies are in {QDIR}/originals{listed}")
+            }));
+            assert_eq!(
+                quarantine_lines(Some(&fold), &parsed(REFUSING), &outcome, journal),
+                expected
+            );
+        }
+    }
+
+    /// What was written over with no copy of it is said however the run ended, with the cause,
+    /// and no line calls it in place: five files by name, then how many more there are.
+    #[test]
+    fn a_file_written_over_with_no_copy_is_said() {
+        use nika_event::settlement::{RunCause, RunSettlement, RunState};
+        let journal = std::path::Path::new(".nika/traces/leg.ndjson");
+        for (count, more) in [(1, None), (5, None), (7, Some(2))] {
+            let kept: Vec<serde_json::Value> = (1..=count)
+                .map(|n| {
+                    serde_json::json!({
+                        "path": format!("{n}.md"), "action": "kept_in_place",
+                        "original_error": "no room\u{1b}", "reason": "changed_since_read",
+                    })
+                })
+                .collect();
+            let fold = serde_json::json!({ "dir": QDIR, "outputs": [], "kept": kept });
+            for (state, cause) in [
+                (RunState::Succeeded, RunCause::Normal),
+                (RunState::Failed, RunCause::TaskFailed),
+            ] {
+                let ok = state == RunState::Succeeded;
+                let outcome = RunOutcome::new(ok, BTreeMap::new(), BTreeMap::new())
+                    .with_settlement(RunSettlement::new(state, cause));
+                let mut expected: Vec<String> = (1..=count.min(5))
+                    .map(|n| {
+                        format!(
+                            "nika run: `{n}.md` was written over and no copy of what stood there \
+                             could be made: no room\\u{{1b}}"
+                        )
+                    })
+                    .collect();
+                expected.extend(more.map(|more| {
+                    format!(
+                        "nika run: and {more} more written over with no copy, listed by \
+                         `changed_since_read` in .nika/traces/leg.ndjson"
+                    )
+                }));
+                assert_eq!(
+                    quarantine_lines(Some(&fold), &parsed(REFUSING), &outcome, Some(journal)),
+                    expected,
+                    "{state:?}"
+                );
+            }
+        }
+    }
+
     /// Nothing kept: the line says so and teaches the mark once.
     #[test]
     fn a_designed_refusal_that_kept_nothing_teaches_the_mark() {
         let fold = serde_json::json!({ "dir": QDIR, "outputs": [moved_clean()] });
-        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m\u{1b}[2J"));
+        let lines = quarantine_lines(
+            Some(&fold),
+            &parsed(REFUSING),
+            &refused_with("m\u{1b}[2J"),
+            None,
+        );
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(
             lines[0],
@@ -627,7 +911,7 @@ mod tests {
                 "why": "a later write replaced the bytes its marked write left",
             }],
         });
-        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"));
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"), None);
         assert_eq!(
             lines[0],
             format!(
@@ -658,7 +942,7 @@ mod tests {
             explain.output = serde_json::json!("out/clean.csv");
         }
         let fold = serde_json::json!({ "dir": QDIR, "outputs": [moved_clean()] });
-        let lines = quarantine_lines(Some(&fold), &wf, &outcome);
+        let lines = quarantine_lines(Some(&fold), &wf, &outcome, None);
         assert_eq!(
             lines[0],
             format!(
@@ -682,7 +966,7 @@ mod tests {
                 "reason": "not_the_report",
             }],
         });
-        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"));
+        let lines = quarantine_lines(Some(&fold), &parsed(REFUSING), &refused_with("m"), None);
         assert_eq!(
             lines.last().map(String::as_str),
             Some(
@@ -706,7 +990,7 @@ mod tests {
             ));
         }
         assert_eq!(
-            quarantine_lines(Some(&fold), &parsed(REFUSING), &outcome),
+            quarantine_lines(Some(&fold), &parsed(REFUSING), &outcome, None),
             [format!(
                 "nika run: the failed run's own files moved to {QDIR}: out/clean.csv"
             )]

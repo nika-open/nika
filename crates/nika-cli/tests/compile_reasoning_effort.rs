@@ -735,6 +735,40 @@ fn serve(
     cmd
 }
 
+/// [`serve`] started on a port of its own choosing, and the address its listening line names: no
+/// port is probed and released first, so no other socket can take it before the server binds.
+#[cfg(unix)]
+fn listening(
+    room: &Path,
+    recorder: &Recorder,
+    flags: &[&str],
+    ambient: Option<&str>,
+) -> (std::process::Child, String) {
+    let said = room.join("serve.output");
+    let output = std::fs::File::create(&said).expect("serve output");
+    let mut child = serve(room, "127.0.0.1:0", recorder, flags, ambient)
+        .stdout(output.try_clone().expect("serve output"))
+        .stderr(output)
+        .spawn()
+        .expect("serve");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let text = std::fs::read_to_string(&said).unwrap_or_default();
+        // The address is whole once the text that follows it on the line is there.
+        let address = (text.split_once("listening http://")).and_then(|(_, l)| l.split_once(' '));
+        if let Some((address, _)) = address {
+            return (child, address.to_owned());
+        }
+        let exited = child.try_wait().expect("wait");
+        if exited.is_some() || std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("serve never listened ({exited:?}): {text}");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// The one-line HTTP exchange: status and body.
 #[cfg(unix)]
 fn http(address: &str, request: &str) -> (u16, String) {
@@ -846,15 +880,8 @@ fn serve_asks_the_flag_over_the_environment_on_every_round() {
         (Some("high"), Some("max"), Some("high")),
     ] {
         let recorder = Recorder::start();
-        let probe = TcpListener::bind("127.0.0.1:0").expect("free port");
-        let address = probe.local_addr().expect("address").to_string();
-        drop(probe);
         let flags = with_word(&[], flag);
-        let mut child = serve(room.path(), &address, &recorder, &flags, ambient)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("serve");
+        let (mut child, address) = listening(room.path(), &recorder, &flags, ambient);
         healthy(&address, &mut child);
         let (status, body) = http(&address, &post);
         assert_eq!(status, 200, "{body}");

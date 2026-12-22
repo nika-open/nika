@@ -54,11 +54,20 @@ const ROWS: &[(&str, &str)] = &[
         "reasoning-cap",
         "a catalog-known reasoning seat (the envelope's, the task's, or a \
          `--model` override) under a legal but tight `max_tokens` (256 ≤ cap < \
-         4096) — the thinking trace is billed inside the cap, so a long think \
+         4096, and any cap under 4096 on Gemini 3) — the thinking trace is billed inside the cap, so a long think \
          truncates the visible answer: a `schema:` task fails NIKA-INFER-002, a \
          plain one is cut or blank (NIKA-INFER-004). Set `max_tokens: 4096` \
          (what `nika compile` emits for such a seat) or seat a no-think variant. \
          Advisory (`is_clean` ignores it)",
+    ),
+    (
+        "thinking-not-sent",
+        "a part of an `infer:` task's `thinking:` its route is not sent: the \
+         switch where Nika carries none, a `budget_tokens` where Nika sends no \
+         number of reasoning tokens, any of it on an agent application. The \
+         model reasons as its provider sets it, inside `max_tokens`: give the \
+         cap room for the reasoning and the answer, or run the task on a route \
+         that takes it. Advisory: the file runs",
     ),
     (
         "dead-spend",
@@ -338,8 +347,9 @@ const ROWS: &[(&str, &str)] = &[
          `README.md`, in a file with an `infer:` or `agent:` task or a child \
          workflow call, includes a \
          README in the same directory — the infer classifies the table of \
-         contents as a record. `exclude: \"**/README.md\"`. A paid-run hint: \
-         `is_clean` stays green, `paid_ready` does not",
+         contents as a record. `exclude: \"**/README.md\"`. Where the check reads \
+         the project's folder, it says so only when a README is there. A \
+         paid-run hint: `is_clean` stays green, `paid_ready` does not",
     ),
     (
         "jq-as-map",
@@ -397,6 +407,15 @@ const ROWS: &[(&str, &str)] = &[
         "a value that LOOKS like a reference and is not one — the mustache \
          island `{{ x }}` and the shell sigil `$name` pass through as literal \
          text; the one reference form is `${{ … }}`",
+    ),
+    (
+        "unread-binding",
+        "a value bound under `with:` that the task never reads: it reaches no \
+         prompt, argument or guard, and the run says nothing. Read it as \
+         `${{ with.<name> }}` where the task needs it, or leave it when the \
+         binding is there to make the task wait: it holds an order that an \
+         `after:` entry does not say exactly. Advisory (`is_clean` ignores it, \
+         `--native-strict` too)",
     ),
     (
         "documentation-host",
@@ -479,7 +498,7 @@ const ROWS: &[(&str, &str)] = &[
         "branch-steering",
         "a task's `when:` reads, through a `with:` binding, the output of a \
          task that carries untrusted content (a fetch, an exec, an MCP result, \
-         or a model answer that saw one), while `permits:` grants private read, \
+         or a model answer that saw one), or the text its error quotes, while `permits:` grants private read, \
          untrusted ingress and external egress, and the task or one downstream \
          of it is an egress task. NIKA-SEC-009 judges content that reaches a \
          task's arguments, and a guard is not an argument: that law is silent \

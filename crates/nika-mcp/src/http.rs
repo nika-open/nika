@@ -125,19 +125,18 @@ impl HttpServer {
     /// Bind `bind:port` without serving yet.
     ///
     /// # Errors
-    /// Returns [`McpError::Transport`] if the listener cannot bind.
+    /// Returns [`McpError::Http`] if the listener cannot bind.
     pub fn bind(bind: &str, port: u16) -> Result<Self, McpError> {
-        Ok(Self {
-            listener: TcpListener::bind((bind, port))?,
-        })
+        let listener = TcpListener::bind((bind, port)).map_err(McpError::Http)?;
+        Ok(Self { listener })
     }
 
     /// The resolved local address (a `--port 0` request becomes real here).
     ///
     /// # Errors
-    /// Returns [`McpError::Transport`] if the OS cannot report the address.
+    /// Returns [`McpError::Http`] if the OS cannot report the address.
     pub fn addr(&self) -> Result<std::net::SocketAddr, McpError> {
-        Ok(self.listener.local_addr()?)
+        self.listener.local_addr().map_err(McpError::Http)
     }
 
     /// Refuse a public bind with no bearer token (#822 · #890): a
@@ -149,7 +148,7 @@ impl HttpServer {
     /// spelling.
     ///
     /// # Errors
-    /// [`McpError::Transport`] when the bound address is non-loopback and
+    /// [`McpError::Http`] when the bound address is non-loopback and
     /// no token is held (the refusal names both fixes), or when the OS
     /// cannot report the listener's address.
     pub fn guard_bind_auth(&self, token: Option<&str>) -> Result<(), McpError> {
@@ -157,7 +156,7 @@ impl HttpServer {
         if bind_auth_ok(addr.ip(), token) {
             return Ok(());
         }
-        Err(McpError::Transport(std::io::Error::new(
+        Err(McpError::Http(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             format!(
                 "refusing to serve {addr} without auth — a non-loopback bind reaches the \

@@ -17,6 +17,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ToolWhitelist;
+
 /// The declared capability boundary (spec `01-envelope.md` §permits).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -30,7 +32,7 @@ pub struct Permits {
     /// `exec:` — shell reach (`false` · `true` · a program allowlist).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<ExecPermit>,
-    /// `tools:` — the `nika:`/`mcp:` tool surface (id globs).
+    /// `tools:` — the `nika:`/`mcp:` tool surface (an ordered list of id globs, a `!` line denies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
     /// `env:` — engine environment names passed through to child processes
@@ -69,34 +71,49 @@ impl Permits {
         }
     }
 
-    /// Whether the tool id `tool` matches the declared `tools:` globs.
+    /// Whether the declared `tools:` list grants the tool id `tool`.
     ///
-    /// Glob semantics follow the agent-whitelist rules (spec `02-verbs.md`
-    /// §tool whitelist glob semantics), read by [`glob_matches`]: a `*`
-    /// anywhere stops at `/` and at the namespace colon (`mcp:browser/*` ·
-    /// `mcp:*/read` · `nika:*`), and a `**` crosses both (`nika:**` · `**`).
+    /// The list is read as an agent's `tools:` is (spec `02-verbs.md` §Tool
+    /// whitelist · [`ToolWhitelist::of_grants`]): a `*` anywhere stops at `/`
+    /// and at the namespace colon (`mcp:browser/*` · `mcp:*/read` · `nika:*`),
+    /// a `**` crosses both (`nika:**` · `**`), a `!` line denies, and the last
+    /// line that matches decides. A list of `!` lines alone grants nothing.
     #[must_use]
     pub fn allows_tool(&self, tool: &str) -> bool {
-        match &self.tools {
-            None => false,
-            Some(globs) => globs.iter().any(|g| glob_matches(g, tool)),
-        }
+        self.tool_list().admits(tool)
     }
 
-    /// Whether the declared `tools:` globs admit every tool id that the agent
-    /// whitelist entry `pattern` may admit. Both read with the one tool
-    /// matcher, so the entry fits when one grant contains it: `nika:*` covers
-    /// `nika:read`, `nika:r*` and `nika:*`, and `mcp:*/*` covers
-    /// `mcp:files/*` and `mcp:*/read`; never `nika:**`, `nika:connectome/*`
-    /// nor `mcp:files/**`.
+    /// Whether the declared `tools:` list grants every tool id that the agent
+    /// whitelist entry `pattern`, read alone, may admit: one grant contains
+    /// it, and no later `!` line takes back a tool of it that no later grant
+    /// gives again. `nika:*` covers `nika:read`, `nika:r*` and `nika:*`, and
+    /// `mcp:*/*` covers `mcp:files/*` and `mcp:*/read`; never `nika:**`,
+    /// `nika:connectome/*` nor `mcp:files/**`.
     #[must_use]
     pub fn covers_tool_pattern(&self, pattern: &str) -> bool {
-        let Some(globs) = &self.tools else {
-            return false;
-        };
-        globs
-            .iter()
-            .any(|g| crate::subsume::tool_glob_contains(g, pattern))
+        self.tool_grants(&[pattern]) == [ToolGrant::Granted]
+    }
+
+    /// What the declared `tools:` list says of each entry of `asked`, an
+    /// agent's `tools:` list or one tool id alone. A tool a later `!` entry of
+    /// `asked` denies is not asked for, so `["nika:*", "!nika:write"]` fits the
+    /// grants `["nika:*", "!nika:write"]` and `["nika:*"]` does not.
+    #[must_use]
+    pub fn tool_grants<S: AsRef<str>>(&self, asked: &[S]) -> Vec<ToolGrant<'_>> {
+        let (granted, asked) = (self.tool_list(), ToolWhitelist::new(asked));
+        let lines = self.tools.as_deref().unwrap_or_default();
+        (granted.grants_each(&asked).into_iter())
+            .map(|held| match held {
+                Ok(()) => ToolGrant::Granted,
+                Err(line) => (line.and_then(|at| lines.get(at)))
+                    .map_or(ToolGrant::Outside, |line| ToolGrant::Denied(line)),
+            })
+            .collect()
+    }
+
+    /// The declared `tools:` list, compiled: an omitted one is the empty list.
+    fn tool_list(&self) -> ToolWhitelist {
+        ToolWhitelist::of_grants(self.tools.iter().flatten())
     }
 
     /// Whether the engine variable `name` is declared for child passthrough.
@@ -118,6 +135,20 @@ impl Permits {
     pub fn env_passthrough(&self) -> &[String] {
         self.env.as_deref().unwrap_or_default()
     }
+}
+
+/// What the `tools:` list of a boundary says of an entry a workflow asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ToolGrant<'a> {
+    /// It grants every tool the entry asks for; a `!` entry asks for none.
+    Granted,
+    /// This `!` line of it denies a tool the entry asks for: for one tool id,
+    /// the line that decides it. A pure builtin, which needs no grant, is
+    /// denied all the same (spec `01-envelope.md` §permits).
+    Denied(&'a str),
+    /// No line grants the entry whole, and none denies it.
+    Outside,
 }
 
 /// `fs:` — declared filesystem reach.
@@ -209,8 +240,8 @@ impl<'de> Deserialize<'de> for ExecPermit {
     }
 }
 
-/// Glob match for tool ids, the `permits.tools` reading of spec `02-verbs.md` §tool whitelist
-/// glob semantics. Public since v0.105.x (NEP-0002 v2.0's whitelist classification needs the ONE
+/// Glob match for tool ids: one line of `permits.tools`, in the reading of spec `02-verbs.md`
+/// §tool whitelist glob semantics. Public since v0.105.x (NEP-0002 v2.0's whitelist classification needs the ONE
 /// matcher — a second spelling of the same rule would drift).
 ///
 /// - A `*`, wherever it sits in the entry, matches any characters except `/` and the namespace
@@ -220,13 +251,10 @@ impl<'de> Deserialize<'de> for ExecPermit {
 ///   `nika:connectome/recall`.
 /// - Every other character, a `.` included, matches itself.
 /// - A bare `*` admits every tool id, as a bare `**` does.
+/// - A `!` line admits nothing: one line is not a list, whose order [`Permits::allows_tool`] reads.
 #[must_use]
 pub fn glob_matches(glob: &str, value: &str) -> bool {
-    // A bare `*` is kept as the "every tool" grant until nika-open/nika-spec#463 decides.
-    if glob == "*" {
-        return true;
-    }
-    crate::tool_whitelist::pattern_admits(glob, value)
+    ToolWhitelist::of_grants([glob]).admits(value)
 }
 
 #[cfg(test)]

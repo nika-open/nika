@@ -25,8 +25,10 @@
 //!
 //! A request that gets no answer fails with a [`JqNoAnswer`], and its helper is reaped. A
 //! request cancelled while a helper runs it closes that helper's process group at once, and the
-//! helper is reaped. The pool adds no heap, CPU or time bound: a helper evaluates what the
-//! in-process evaluator would.
+//! helper is reaped. So does the end of the time a request nothing can cancel is given
+//! ([`JqCancel::within`]), which then fails as [`JqNoAnswer::TimedOut`]: no caller is left to
+//! abandon it, and a program that never ends would hold its thread for good. The pool adds no
+//! heap or CPU bound, and no time bound to a request its caller may cancel.
 //!
 //! Each helper leads a process group of its own, owned from its spawn until it is released just
 //! before its reap, so a forced end ([`crate::terminate_owned_groups`]) covers it too: the crate's
@@ -468,16 +470,30 @@ impl JqIsolation for JqPool {
                 self.give_back(helper);
                 return Err(JqNoAnswer::CancelledWaiting);
             }
+            let Ok(limit) = cancel
+                .within()
+                .map(|within| Deadline::start(group, within))
+                .transpose()
+            else {
+                // Nothing would end this evaluation: it does not run.
+                cancel.release();
+                return Err(JqNoAnswer::NotStarted);
+            };
             self.shared.busy.fetch_add(1, Ordering::SeqCst);
             let exchanged = helper.exchange(request);
+            let in_time = limit.is_none_or(Deadline::met);
             cancel.release();
             self.shared.busy.fetch_sub(1, Ordering::SeqCst);
             match exchanged {
-                // A helper the cancellation reached is never used again.
-                Ok(answer) if cancel.is_cancelled() => return Ok(answer),
+                // A helper the cancellation or the time bound reached is never used again.
+                Ok(answer) if cancel.is_cancelled() || !in_time => return Ok(answer),
                 Ok(answer) => {
                     self.give_back(helper);
                     return Ok(answer);
+                }
+                Err(_) if !in_time => {
+                    let seconds = cancel.within().unwrap_or_default().as_secs();
+                    return Err(JqNoAnswer::TimedOut { seconds });
                 }
                 // A waiting helper that exited before it read the request never ran it: a new one
                 // does.
@@ -630,15 +646,15 @@ impl Helper {
     }
 }
 
-/// A new helper's deadline for its ready line: past it, its group is closed, unless the line
-/// came first.
+/// A helper's deadline, for its ready line or for the answer of a request nothing can cancel:
+/// past it, its group is closed, unless the line or the answer came first.
 struct Deadline {
     phase: Arc<AtomicU8>,
     /// Dropped once the wait is over, which lets the thread that keeps the deadline return.
     _over: mpsc::Sender<()>,
 }
 
-/// The phases of a [`Deadline`]: still waiting, the line came in time, or it came too late.
+/// The phases of a [`Deadline`]: still waiting, what it waits for came in time, or too late.
 const WAITING: u8 = 0;
 const MET: u8 = 1;
 const PASSED: u8 = 2;
@@ -650,7 +666,7 @@ impl Deadline {
         let (over, waiting) = mpsc::channel::<()>();
         let keeper = Arc::clone(&phase);
         std::thread::Builder::new()
-            .name("nika-jq-ready".to_owned())
+            .name("nika-jq-limit".to_owned())
             .spawn(move || {
                 let passed = matches!(waiting.recv_timeout(within), Err(RecvTimeoutError::Timeout))
                     && keeper
@@ -664,8 +680,8 @@ impl Deadline {
         Ok(Self { phase, _over: over })
     }
 
-    /// Whether the ready line came before the deadline passed; from now on it never closes the
-    /// group.
+    /// Whether what the deadline waits for came before it passed; from now on it never closes
+    /// the group.
     fn met(self) -> bool {
         self.phase
             .compare_exchange(WAITING, MET, Ordering::SeqCst, Ordering::SeqCst)

@@ -122,6 +122,14 @@ pub fn parse_skill(text: &str) -> Result<SkillDoc, SkillDefect> {
     if !closed {
         return Err(SkillDefect::UnterminatedFrontmatter);
     }
+    // The frontmatter passes the same source bounds as a workflow before
+    // the loader allocates and recurses: a refusal names its line in the
+    // frontmatter, as the loader's own errors do.
+    nika_vocab::source_bounds::check(&yaml).map_err(|breach| {
+        SkillDefect::FrontmatterNotAMapping {
+            reason: breach.to_string(),
+        }
+    })?;
     let node =
         marked_yaml::parse_yaml(0, &yaml).map_err(|e| SkillDefect::FrontmatterNotAMapping {
             reason: e.to_string(),
@@ -451,6 +459,33 @@ mod tests {
             matches!(err, SkillDefect::FrontmatterNotAMapping { .. }),
             "{err:?}"
         );
+    }
+
+    /// A frontmatter past the source bounds is refused by the bound, named,
+    /// before the loader recurses: one line opening many levels, and many
+    /// lines each under the line bounds whose levels add up.
+    #[test]
+    fn a_frontmatter_past_the_source_bounds_is_refused_by_the_bound() {
+        use nika_vocab::source_bounds::{MAX_COMPACT_BLOCK_RUN, MAX_DOCUMENT_DEPTH};
+        let run = format!(
+            "---\nname: deep\ndescription: d\nx:\n{}x\n---\nbody",
+            "- ".repeat(MAX_COMPACT_BLOCK_RUN + 1)
+        );
+        let mut nested = String::from("---\nname: deep\ndescription: d\n");
+        for i in 0..=MAX_DOCUMENT_DEPTH {
+            nested.push_str(&" ".repeat(i));
+            nested.push_str("k:\n");
+        }
+        nested.push_str("---\nbody");
+        for (text, opening) in [(run, "line 4 opens"), (nested, "line 259 nests")] {
+            match parse_skill(&text) {
+                Err(SkillDefect::FrontmatterNotAMapping { reason }) => assert!(
+                    reason.starts_with(opening) && reason.contains("stack-safety bound"),
+                    "{opening}: {reason}"
+                ),
+                other => panic!("{opening}: expected the bound's refusal, got {other:?}"),
+            }
+        }
     }
 
     #[test]

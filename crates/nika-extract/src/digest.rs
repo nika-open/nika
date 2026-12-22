@@ -18,7 +18,7 @@
 //! (a hostile page cannot balloon the crawl output).
 //!
 //! One admission, every DOM path: the digest passes the SAME depth guard
-//! the author-facing HTML modes pass ([`html::guard_depth`]) BEFORE any
+//! the author-facing HTML modes pass (`html::guard_depth`) BEFORE any
 //! parser sees the body. It used to go straight to `Html::parse_document`
 //! (measured 2026-09-06 · the V9 telemetry review · T9-F07): the one
 //! path a crawl takes was the one path with no guard, so a depth bomb
@@ -82,8 +82,7 @@ pub fn page_digest_discovering(
     body: &str,
     base: Option<&str>,
 ) -> Result<(serde_json::Value, Vec<String>), ExtractError> {
-    html::guard_depth(body, ExtractMode::Text)?;
-    let document = Html::parse_document(body);
+    let document = html::admitted(body, ExtractMode::Text)?;
 
     let title = TITLE
         .as_ref()
@@ -110,16 +109,11 @@ pub fn page_digest_discovering(
         })
         .unwrap_or_default();
 
-    let discovered: Vec<String> = match metadata::links(body, base) {
-        serde_json::Value::Array(all) => all
-            .into_iter()
-            .filter_map(|v| match v {
-                serde_json::Value::String(s) => Some(s),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let room = metadata::Room::of(body);
+    let discovered = room.judge(
+        metadata::links_of(&document, base, &room),
+        ExtractMode::Text,
+    )?;
     let links: Vec<&str> = discovered
         .iter()
         .map(String::as_str)
@@ -130,7 +124,7 @@ pub fn page_digest_discovering(
 
     let colors = scan_hex_colors(body);
 
-    let text = match html::text(body) {
+    let text = match html::text(&document) {
         serde_json::Value::String(t) => truncate_chars(&t, MAX_TEXT_CHARS),
         _ => String::new(),
     };
@@ -144,18 +138,19 @@ pub fn page_digest_discovering(
         "colors": colors,
         "text": text,
     });
-    Ok((digest, discovered))
+    crate::stop::checked((digest, discovered), ExtractMode::Text)
 }
 
 /// `img[src|data-src]` + `og:image`, absolutized against `base`,
 /// first-seen dedup, capped.
 fn collect_images(document: &Html, base: Option<&str>) -> Vec<String> {
+    let base = metadata::as_base(base);
     let mut seen = Vec::new();
     let mut push = |raw: &str| {
-        if seen.len() >= MAX_IMAGES {
+        if seen.len() >= MAX_IMAGES || crate::stop::asked() {
             return;
         }
-        if let Some(resolved) = absolutize(raw, base)
+        if let Some(resolved) = absolutize(raw, base.as_ref())
             && !seen.contains(&resolved)
         {
             seen.push(resolved);
@@ -185,7 +180,7 @@ fn collect_images(document: &Html, base: Option<&str>) -> Vec<String> {
 /// Resolve a reference to an absolute http(s) URL — the `links`-mode
 /// contract: no base → absolute inputs only; non-http(s) schemes are
 /// dropped (mailto · javascript · data).
-fn absolutize(raw: &str, base: Option<&str>) -> Option<String> {
+fn absolutize(raw: &str, base: Option<&url::Url>) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -193,7 +188,7 @@ fn absolutize(raw: &str, base: Option<&str>) -> Option<String> {
     let resolved = if let Ok(absolute) = url::Url::parse(trimmed) {
         absolute
     } else {
-        url::Url::parse(base?).ok()?.join(trimmed).ok()?
+        base?.join(trimmed).ok()?
     };
     matches!(resolved.scheme(), "http" | "https").then(|| resolved.to_string())
 }

@@ -135,3 +135,26 @@ fn legacy_send_backend_and_its_base_blanket_refuse_without_any_io() -> std::io::
     assert_eq!(fs.0.snapshot(), [1, 1, 1]);
     Ok(())
 }
+
+/// A backend that holds no folder refuses both folder writes without any I/O: the one that does
+/// not wait for the disk never falls back to a write by path.
+#[test]
+fn a_backend_that_holds_no_folder_refuses_the_folder_writes_without_any_io() -> std::io::Result<()>
+{
+    let fs = LegacySendFs::default();
+    let folder = Path::new("not-created/nested");
+    let refused = complete_now(send_future(FsWriteDyn::write_in_folder_unsynced(
+        &fs, folder, "1.json", b"x",
+    )))
+    .map_err(std::io::Error::other)?;
+    assert!(matches!(refused, Err(FsError::Io { .. })), "{refused:?}");
+
+    let base = LegacyBaseFs::default();
+    let refused = complete_now(FsWrite::write_in_folder_unsynced(
+        &base, folder, "1.json", b"x",
+    ))
+    .map_err(std::io::Error::other)?;
+    assert!(matches!(refused, Err(FsError::Io { .. })), "{refused:?}");
+    assert_eq!([fs.0.snapshot(), base.0.snapshot()], [[0, 0, 0]; 2]);
+    Ok(())
+}

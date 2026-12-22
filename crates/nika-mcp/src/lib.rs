@@ -74,14 +74,19 @@ pub use http::HttpServer;
 use std::io::{BufRead, Read, Write};
 
 /// MCP transport failures — the stdio pipe broke (a disconnected client, a
-/// closed pipe). Protocol-level errors travel IN-BAND as JSON-RPC error
-/// replies; only a dead transport surfaces here.
+/// closed pipe), or the HTTP server cannot serve its address. Protocol-level
+/// errors travel IN-BAND as JSON-RPC error replies; only a dead transport
+/// surfaces here.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum McpError {
     /// The stdio transport (stdin/stdout pipe) failed.
     #[error("MCP stdio transport failed: {0}")]
     Transport(#[from] std::io::Error),
+    /// The HTTP transport ([`HttpServer`]) cannot serve: the address cannot
+    /// be bound or read, or it is public and no bearer token is held.
+    #[error("MCP HTTP transport failed: {0}")]
+    Http(#[source] std::io::Error),
 }
 
 /// Serve MCP over stdio until EOF (the client disconnects · a clean shutdown).

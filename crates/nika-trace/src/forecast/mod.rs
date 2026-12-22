@@ -5,12 +5,13 @@
 //! history: duration/cost/risk priors BEFORE a run, computed
 //! deterministically from `.nika/traces/` (stats, never a model call,
 //! never the network — Rule 1). The honesty ladder is a TYPE
-//! ([`nika_dap::stats::Prior`]): never-run says so · one run is « last run » ·
+//! ([`stats::Prior`]): never-run says so · one run is « last run » ·
 //! 2-4 runs earn a range · bands are earned at n ≥ 5. Every skip is
 //! counted; a suggestion never outweighs a proof.
 
 pub mod gather;
 pub mod render;
+pub mod stats;
 
 use std::collections::BTreeMap;
 
@@ -18,7 +19,7 @@ use crate::display::state::TaskState;
 use crate::trace::store::TraceState;
 
 use gather::{Gathered, RunSample, TaskSample};
-use nika_dap::stats::Prior;
+use stats::Prior;
 
 /// `explain <file>` includes the section unprompted once the window
 /// holds this many runs (under it, the recorder glance suffices);

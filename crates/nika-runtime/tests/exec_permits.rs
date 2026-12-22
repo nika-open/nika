@@ -161,8 +161,9 @@ tasks:
     assert_eq!(rec.status, TaskStatus::Failure);
     let err = rec.error.as_ref().expect("a refusal record");
     assert_eq!(err.code, "NIKA-SEC-004", "the path-identity escape code");
+    let leads = std::fs::canonicalize(&outside).expect("the outside tree");
     assert!(
-        err.message.contains("effective path identity") || err.message.contains("resolves to"),
+        (err.message).contains(&format!("which leads to `{}`", leads.display())),
         "the refusal names the resolved target (never rewritten): {}",
         err.message
     );
@@ -326,18 +327,36 @@ async fn a_folder_made_before_a_refusal_is_said() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `build` is a link to a cache folder, a parent the grant rules accept:
-/// nothing is made for `build/out/**`, the task runs, and the folder is said
-/// as not made.
+/// `build` is a link to a cache folder: nothing is made for `build/out/**` written
+/// whole, the task runs, and the folder is said as not made. Written from the
+/// project, the grant names a place in it, so it starts no program, and the
+/// refusal gives the entry that does.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_link_above_a_write_grant_folder_makes_nothing_and_the_task_runs() {
     let root = run_root("linked-parent");
     let cache = run_root("linked-parent-cache");
     std::os::unix::fs::symlink(&cache, root.join("build")).expect("the link");
-    let yaml = "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: [\"build/out/**\"]\ntasks:\n  t:\n    exec: { command: [\"echo\", \"x\"] }\n";
+    let yaml = |grant: &str| {
+        format!(
+            "nika: made\npermits:\n  exec: [\"echo\"]\n  fs:\n    write: \
+             [{grant:?}]\ntasks:\n  t:\n    exec: {{ command: [\"echo\", \"x\"] }}\n"
+        )
+    };
+    let (refused, _) = run_rooted(&yaml("build/out/**"), MockShell::new(), &root).await;
+    let refusal = (refused.records["t"].error.as_ref()).expect("a refusal record");
+    assert_eq!(refusal.code, "NIKA-SEC-004", "{}", refusal.message);
+    let place = std::fs::canonicalize(&cache).expect("the cache folder");
+    let place = format!("{}/out/**", place.display());
+    assert!(
+        refusal.message.contains("the link `./build`")
+            && (refusal.message).contains(&format!("replace `\"build/out/**\"` by `\"{place}\"`")),
+        "{}",
+        refusal.message
+    );
+    let whole = format!("{}/build/out/**", root.display());
     let shell = MockShell::new().enqueue_ok("x");
-    let (outcome, events) = run_rooted(yaml, shell.clone(), &root).await;
+    let (outcome, events) = run_rooted(&yaml(&whole), shell.clone(), &root).await;
     assert!(outcome.ok, "the task runs");
     assert_eq!(shell.executed_commands().len(), 1);
     let folder = root.join("build/out").display().to_string();
@@ -349,6 +368,10 @@ async fn a_link_above_a_write_grant_folder_makes_nothing_and_the_task_runs() {
         std::fs::symlink_metadata(cache.join("out")).is_err(),
         "nothing is made through the link"
     );
+    let shell = MockShell::new().enqueue_ok("x");
+    let (outcome, _) = run_rooted(&yaml(&place), shell.clone(), &root).await;
+    assert!(outcome.ok, "the entry the refusal gives");
+    assert_eq!(shell.executed_commands().len(), 1);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&cache);
 }
@@ -377,4 +400,124 @@ async fn an_unread_run_root_makes_nothing_says_so_and_the_task_runs() {
     );
     assert!(std::fs::symlink_metadata(root.join("out")).is_err());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A project under a run root of its own, with `away/` beside it and a link `data` that leads to
+/// `leads` once the folder `out` is made. The project holds no `out`.
+#[cfg(unix)]
+fn linked_project(tag: &str, leads: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let base = run_root(tag);
+    let project = base.join("project");
+    for folder in ["project/kept", "away"] {
+        std::fs::create_dir_all(base.join(folder)).expect("the folders");
+    }
+    let link = std::os::unix::fs::symlink(format!("out/../{leads}"), project.join("data"));
+    link.expect("the link");
+    (base, project)
+}
+
+/// A program that reads the globs `read` and writes the globs `write`.
+#[cfg(unix)]
+fn one_program(command: &[&str], read: &[&str], write: &[&str]) -> String {
+    format!(
+        "nika: made\npermits:\n  exec: [{:?}]\n  fs: {{ read: {read:?}, write: {write:?} \
+         }}\ntasks:\n  t:\n    exec: {{ command: {command:?} }}\n",
+        command[0]
+    )
+}
+
+/// The reason of the frame that admits one grant of a program.
+#[cfg(unix)]
+const ADMITTED: &str = "the effective path identity stays";
+
+/// A link that led to nothing when the grants were judged may lead somewhere once the folders of
+/// the write grants are made: the program is judged on the disk as it stands then, and does not
+/// start where a grant leads out of the grants.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_is_judged_again_once_its_folders_are_made() {
+    for (tag, command, read, write) in [
+        (
+            "again-read",
+            ["cat", "./data/secret.txt"],
+            vec!["./data/**"],
+            vec!["./out/**"],
+        ),
+        (
+            "again-bare-read",
+            ["cat", "./data/secret.txt"],
+            vec!["./data"],
+            vec!["./out/**"],
+        ),
+        (
+            "again-bare-write",
+            ["touch", "./data/t"],
+            vec!["./kept/**"],
+            vec!["./out/**", "./data"],
+        ),
+        (
+            "again-second-write",
+            ["cat", "./data/secret.txt"],
+            vec!["./data/**"],
+            vec!["./kept/**", "./out/**"],
+        ),
+    ] {
+        let (base, project) = linked_project(tag, "../away");
+        let shell = MockShell::new().enqueue_ok("x");
+        let yaml = one_program(&command, &read, &write);
+        let (outcome, events) = run_rooted(&yaml, shell.clone(), &project).await;
+        assert!(shell.executed_commands().is_empty(), "{tag}: it started");
+        let refusal = outcome.records["t"].error.as_ref().expect("a refusal");
+        assert_eq!(refusal.code, "NIKA-SEC-004", "{tag}: {}", refusal.message);
+        // « leads to » for a link on the way, « is a link to » for the grant itself.
+        let place = format!("to `{}`", base.join("away").display());
+        for said in ["no program starts", "`./data`", &place] {
+            assert!(
+                refusal.message.contains(said),
+                "{tag}, `{said}`: {}",
+                refusal.message
+            );
+        }
+        // The folder is made, each grant is admitted once, and the later refusal is said.
+        assert!(project.join("out").is_dir(), "{tag}");
+        let admitted = fs_frames(&events, ADMITTED).len();
+        assert_eq!(admitted, read.len() + write.len(), "{tag}");
+        let denied = fs_frames(&events, "fs.path_mismatch");
+        let data = std::path::Path::new(&denied[0].0).starts_with(project.join("data"));
+        assert!(data && denied.len() == 1, "{tag}: {denied:?}");
+        assert_eq!(denied[0].1, "deny", "{tag}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// A link that leads to a folder of the project asks for the entry of that folder, and the program
+/// starts with it: judged twice, each grant is said once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_judged_again_starts_with_the_entry_it_was_offered() {
+    let (base, project) = linked_project("again-inside", "kept");
+    let command = ["cat", "./data/v.txt"];
+    let shell = MockShell::new().enqueue_ok("x");
+    let yaml = one_program(&command, &["./data/**"], &["./out/**"]);
+    let (refused, _) = run_rooted(&yaml, shell.clone(), &project).await;
+    assert!(shell.executed_commands().is_empty(), "it started");
+    let refusal = refused.records["t"].error.as_ref().expect("a refusal");
+    assert!(
+        (refusal.message).contains("add `\"./kept/**\"` to `permits.fs.read`"),
+        "{}",
+        refusal.message
+    );
+    std::fs::remove_dir(project.join("out")).expect("as before the first run");
+    let yaml = one_program(&command, &["./data/**", "./kept/**"], &["./out/**"]);
+    let (outcome, events) = run_rooted(&yaml, shell.clone(), &project).await;
+    assert!(outcome.ok, "{:?}", outcome.records["t"].error);
+    let at = |glob: &str| format!("{}/{glob}", project.display());
+    let started = shell.executed_commands();
+    let jail = started[0].sandbox.as_ref().expect("a jail");
+    assert_eq!(jail.fs_read, [at("data/**"), at("kept/**")]);
+    assert_eq!(jail.fs_write, [at("out/**")]);
+    let admitted = fs_frames(&events, ADMITTED);
+    let said: Vec<&str> = admitted.iter().map(|(gate, _)| gate.as_str()).collect();
+    assert_eq!(said, [at("data/**"), at("kept/**"), at("out/**")]);
+    let _ = std::fs::remove_dir_all(&base);
 }

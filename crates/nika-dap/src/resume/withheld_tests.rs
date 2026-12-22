@@ -77,7 +77,7 @@ fn inline_bytes_from_an_older_journal_still_serve() {
         settled(EventKind::TaskCompleted, "w", &json!("./out/page.bin")),
     ];
     let fold = fold_plan(&events);
-    assert_eq!(fold.plan["r"].output, inline(), "served with its bytes");
+    assert_eq!(*fold.plan["r"].output, inline(), "served with its bytes");
     assert!(fold.plan.contains_key("w"));
     assert_eq!(fold.withheld, 0);
 }
@@ -99,5 +99,5 @@ fn the_last_record_of_a_task_decides_whether_its_bytes_are_served() {
         settled(EventKind::TaskCompleted, "r", &withheld()),
         settled(EventKind::TaskCompleted, "r", &inline()),
     ];
-    assert_eq!(fold_plan(&then_inline).plan["r"].output, inline());
+    assert_eq!(*fold_plan(&then_inline).plan["r"].output, inline());
 }

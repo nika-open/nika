@@ -166,7 +166,7 @@ pub enum VerbAgentError {
     #[diagnostic(code(nika::verb::agent_turn_interrupted))]
     TurnInterrupted {
         /// The provider's own word for the stop (`insufficient_system_resource` · `aborted` ·
-        /// `error` · `pause_turn`).
+        /// `error` · `pause_turn` · `schema_enforcement_failed`).
         stop_reason: String,
         /// The spend the loop had already incurred.
         spend: Box<SpendOnFailure>,

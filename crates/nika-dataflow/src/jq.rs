@@ -34,6 +34,7 @@ use serde_json::Value;
 
 use crate::errors::DataflowError;
 
+mod deletion;
 mod depth;
 mod guard;
 mod isolation;
@@ -41,7 +42,7 @@ mod unicode_regex;
 mod wire;
 
 pub use depth::{TooNested, check_input, natives, render, render_error};
-pub use guard::{Guarded, Segment, guarded};
+pub use guard::{Guarded, Segment, Steps, guarded};
 pub use isolation::{
     JQ_HELPER_PROTOCOL, JQ_HELPER_READY, JqCancel, JqCancelOnDrop, JqIsolation, answer_isolated,
     is_isolated, isolate, jq_helper_ready, read_jq_frame, serve_jq_requests, write_jq_frame,
@@ -58,8 +59,9 @@ const VAR_RUNTIME: &str = "NIKA-VAR-004";
 /// must not balloon the settle pass). Of jaq's INTERNAL evaluation cost,
 /// the stack its terms recurse on is checked by [`guarded`]. A program can
 /// still end the process by building a structure nested deeper than the stack
-/// can release; evaluation time and memory are not bounded here either, and
-/// stay the engine's task-supervision concern (same delegation as the builtin).
+/// can release; evaluation time and memory are not bounded here either. A run's
+/// bindings are evaluated in a helper process, which contains the first and is
+/// closed at the time [`JqCancel::within`] gives them.
 const MAX_BINDING_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 fn exceeds_binding_output_limit(len: usize) -> bool {

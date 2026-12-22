@@ -34,6 +34,11 @@ const MAX_GATE_REFS: usize = 6;
 /// back-off as [`MAX_GATE_REFS`]).
 const MAX_GATE_LIST_ITEMS: usize = 256;
 
+/// The `when:`-observable terminal statuses (spec `03-dag.md` §Task
+/// states — `pending`/`running` are non-terminal and never observable
+/// by a gate, which evaluates once all deps are terminal).
+pub const STATUS_VOCAB: [&str; 4] = ["success", "failure", "skipped", "cancelled"];
+
 fn status_bit(lit: &str) -> Option<u8> {
     match lit {
         "success" => Some(S_SUCCESS),

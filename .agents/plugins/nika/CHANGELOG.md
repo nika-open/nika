@@ -5,6 +5,22 @@ Versions move together across all manifests (the mirror gate pins it).
 
 ## Unreleased
 
+The plan card names what the check could not pin. An address, a path or a
+program computed at run and the effects of a workflow the file calls each
+stand on their row, with the grants that bound them, instead of « no »;
+paid media is listed as spend, as leaving the machine and as called for
+real on a mock run. « Reads only » and « Review optional » are now said only
+of a file the check pinned whole, and `--since-plan` names such an effect
+when it was added after the plan.
+
+The plan card counts the model that receives the task data. « Leaves the
+machine » names each provider in the cloud with the retention and training
+terms `nika check` states for it, names a local engine whose address the
+environment sets to another machine (`OLLAMA_HOST`) with that address, and
+says « depends on the model » while none is chosen or while the launch names
+it. It says « no » of a model only when that model runs on this machine or
+is the mock.
+
 The plugin carries one loop around a job. A new job goes from a plan the
 person approves once (phases, an effect card read off `nika check` and
 `nika inspect`, the cost per run) to a file built phase by phase, reviewed
@@ -248,6 +264,26 @@ paid model when none is set, what cannot be undone, or publishing. The
 session-start map is a quarter shorter and says whether a newer kit is on
 this disk; a folder without Nika gets one line. The intent hint still offers
 once and writes no file before a yes.
+
+Three recipes are new: `folder-digest` reads a folder every week and writes one
+dated summary, an empty week included, `csv-rejects` keeps the good rows of a
+CSV table and writes each refused one with its line and reason, and
+`group-documents` writes one document per group of rows with no model, in a
+new folder at each run. When the engine cannot read a sentence, the kit writes
+from the nearest recipe and never rephrases it. Before a first real run on
+private files, the assistant says who receives them.
+`monitor-new` knows an entry by the id its feed gives, else by its link, and
+says when a person must answer at every run. Four recipes no longer end green
+over a hole: `repurpose` fails when a channel has no usable draft, and
+`pr-review`, `research-brief` and `ensemble-judge` name what never came back.
+`/nika:make` and the authoring skill name two failures check does
+not refuse: an empty folder or feed reads as `null`, and a value the prompt
+never names is not sent. The authoring guide says when one question that holds
+every text is enough and when each item needs its own call. The migration skill says when a script should stay a
+script and gives the Nika word for each n8n or Zapier idea. The
+engine-behaviors guide says that a task waiting for a skipped one is recorded
+`cancelled`, and the seat guide no longer presents the `antigravity` seat as
+unreleased.
 
 ## 0.129.0 — 2026-12-21
 

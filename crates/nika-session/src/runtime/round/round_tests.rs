@@ -104,6 +104,12 @@ fn question(outcome: TurnOutcome) -> (String, String) {
     }
 }
 
+/// The endpoint answered, then the send let run by itself.
+fn posted(session: &mut SessionRuntime) -> TurnOutcome {
+    assert_eq!(question(session.turn(URL)).0, "effect.send.approval");
+    session.turn("automatic")
+}
+
 fn proposal(outcome: TurnOutcome) -> (crate::outcome::ProposalId, String) {
     match outcome {
         TurnOutcome::Proposal { id, preview } => (id, preview),
@@ -207,7 +213,7 @@ fn a_round_closed_after_an_answer_is_kept_and_continued_to_the_live_proposal() {
     let (mut live, _) = open(live_root.path());
     question(live.turn(BRIEF));
     question(live.turn("mock/echo"));
-    let (live_id, live_preview) = proposal(live.turn(URL));
+    let (live_id, live_preview) = proposal(posted(&mut live));
 
     let root = project();
     let home = tempfile::tempdir().expect("home");
@@ -259,7 +265,7 @@ fn a_round_closed_after_an_answer_is_kept_and_continued_to_the_live_proposal() {
         Some(new_id),
         "the stale token bound nothing"
     );
-    let (id, preview) = proposal(again.turn(URL));
+    let (id, preview) = proposal(posted(&mut again));
     assert_eq!(id, live_id, "the restored round reaches the live proposal");
     assert_eq!(preview, live_preview, "the same review, byte for byte");
     assert!(seen.lock().expect("record").is_empty(), "no model, ever");
@@ -280,7 +286,7 @@ fn a_restated_round_is_kept_with_its_plan_and_reaches_the_live_review() {
     let (mut live, _) = open(live_root.path());
     question(live.turn(ORDERS));
     question(live.turn(RULE));
-    let (live_id, live_preview) = proposal(live.turn(URL));
+    let (live_id, live_preview) = proposal(posted(&mut live));
 
     let root = project();
     let home = tempfile::tempdir().expect("home");
@@ -299,7 +305,7 @@ fn a_restated_round_is_kept_with_its_plan_and_reaches_the_live_review() {
 
     let (mut again, seen, _) = reopen(root.path(), home.path());
     question(again.turn("/restore"));
-    let (id, preview) = proposal(again.turn(URL));
+    let (id, preview) = proposal(posted(&mut again));
     let review = |text: &str| -> Vec<String> {
         text.lines()
             .filter(|line| !line.contains(" identity "))
@@ -1010,7 +1016,7 @@ fn a_kept_round_without_money_continues_under_a_restored_unknown_dispatch() {
     let (asked, text) = question(again.turn("/restore"));
     assert_eq!(asked, key, "the kept question, asked again");
     assert!(text.contains("no AI asked"), "{text}");
-    proposal(again.turn(URL));
+    proposal(posted(&mut again));
     assert!(seen.lock().expect("prompts").is_empty(), "no model asked");
     assert!(again.money.account.is_none() && again.money_blocks_cognition());
     assert!(

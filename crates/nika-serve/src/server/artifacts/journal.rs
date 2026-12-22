@@ -83,7 +83,9 @@ pub(super) fn hold(
     if recovered.truncated_note.is_some() || !recovered.skipped_kinds.is_empty() {
         return Err(Refusal::Unverified);
     }
-    let kept = nika_dap::spill::rehydrate(&mut recovered.events, &path);
+    // The verifier judged every value; only those the manifest reads come back.
+    let kept =
+        nika_dap::spill::rehydrate_where(&mut recovered.events, &path, super::manifest::reads);
     if !kept.unresolved.is_empty() {
         return Err(Refusal::Unverified);
     }

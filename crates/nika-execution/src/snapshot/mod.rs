@@ -938,7 +938,7 @@ fn parse_workflow(logical_path: &str, text: &str) -> Result<RawWorkflow, Executi
     })
 }
 
-fn resolve_relative(owner: &str, authored: &str) -> Result<String, ExecutionError> {
+pub(crate) fn resolve_relative(owner: &str, authored: &str) -> Result<String, ExecutionError> {
     let target = Path::new(authored);
     if target.is_absolute() {
         return Err(ExecutionError::InvalidLogicalPath {

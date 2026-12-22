@@ -66,11 +66,15 @@ impl Profile {
 /// « unsupported call »; then, subscription sign-in, the CLI's default model
 /// and `gpt-6-astra`: the same prompt produced no tool item and no error
 /// item, the canary never reached the answer, and `--output-schema` answered
-/// in one turn).
+/// in one turn;
+/// 2026-12-21, codex-cli 0.178.0 and 0.179.0: the same measure and the same
+/// results, on the fifteen models each catalog lists).
 pub(super) const MEASURED: &[((u32, u32), Profile)] = &[
     ((0, 160), Profile::Flags),
     ((0, 162), Profile::Flags),
     ((0, 174), Profile::FlagsAndCatalog),
+    ((0, 178), Profile::FlagsAndCatalog),
+    ((0, 179), Profile::FlagsAndCatalog),
 ];
 
 /// The stage a listing gives a name it keeps only so that old
@@ -79,7 +83,7 @@ pub(super) const MEASURED: &[((u32, u32), Profile)] = &[
 const REMOVED_STAGE: &str = "removed";
 
 /// The names measured at that stage reading `true` under the profile, by
-/// form of the profile (0.174.0). Only these are forgiven. Any other name
+/// form of the profile (0.174.0 to 0.179.0). Only these are forgiven. Any other name
 /// found at that stage, or one of these under the flags alone, is a
 /// listing nobody measured.
 const fn removed_and_on(profile: Profile) -> &'static [&'static str] {
@@ -300,11 +304,22 @@ mod tests {
         assert_eq!(admit_version((0, 160)).ok(), Some(Profile::Flags));
         assert_eq!(admit_version((0, 162)).ok(), Some(Profile::Flags));
         assert_eq!(admit_version((0, 174)).ok(), Some(Profile::FlagsAndCatalog));
-        for unmeasured in [(0, 159), (0, 161), (0, 163), (0, 173), (0, 175), (1, 160)] {
+        assert_eq!(admit_version((0, 178)).ok(), Some(Profile::FlagsAndCatalog));
+        assert_eq!(admit_version((0, 179)).ok(), Some(Profile::FlagsAndCatalog));
+        for unmeasured in [
+            (0, 159),
+            (0, 161),
+            (0, 163),
+            (0, 173),
+            (0, 175),
+            (0, 177),
+            (0, 180),
+            (1, 160),
+        ] {
             let witness = admit_version(unmeasured).unwrap_err().to_string();
             assert!(witness.contains("no measured pre-execution"), "{witness}");
             assert!(
-                witness.contains("measured on 0.160, 0.162, 0.174"),
+                witness.contains("measured on 0.160, 0.162, 0.174, 0.178, 0.179)"),
                 "{witness}"
             );
             assert!(

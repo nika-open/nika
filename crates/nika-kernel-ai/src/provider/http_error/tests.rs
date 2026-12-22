@@ -140,12 +140,12 @@ fn a_long_message_is_cut_at_its_bound() {
         let raw = unit.repeat(1000);
         let details = said(500, &raw, &[]);
         let shown = details.message().unwrap_or_default();
-        assert!(shown.ends_with('\u{2026}'), "{shown}");
-        assert!(shown.chars().count() <= MESSAGE_CHARS + 1, "{shown}");
-        assert!(
-            raw.starts_with(shown.trim_end_matches('\u{2026}')),
-            "{shown}"
-        );
+        let (kept, full) = shown.split_once('\u{2026}').expect("cut");
+        assert!(kept.chars().count() <= MESSAGE_CHARS, "{shown}");
+        assert!(kept.chars().count() >= MESSAGE_CHARS - 1, "{shown}");
+        assert!(raw.starts_with(kept), "{shown}");
+        let length = raw.trim_end().chars().count();
+        assert_eq!(full, format!(" ({length} characters in full)"));
     }
 }
 
@@ -223,4 +223,74 @@ fn a_spent_key_reads_as_its_spending_limit_never_as_authentication() {
     // The words of a 400 or a 401 are not read: their status already says what they are.
     let other = said(401, "Your key limit is reached.", &[]);
     assert!(!other.is_quota_exhausted());
+}
+
+/// #2568 · a call that sent a key and got a 401 or a 403 says first that the provider refused the
+/// key, the variable it came from and the command that checks it; then the provider's words and,
+/// last, the pins. The status and its class are what they were.
+#[test]
+fn a_refused_key_is_named_before_anything_else() {
+    let refused = |status, from, checkable| {
+        said(status, "Incorrect API key provided", &[])
+            .with_key_sent(from, checkable)
+            .to_string()
+    };
+    let text = refused(401, Some("OPENAI_API_KEY"), true);
+    assert!(
+        text.starts_with(
+            "the provider refused the key from OPENAI_API_KEY (HTTP 401): `nika doctor --ping` \
+             checks every key without a model call, and the local servers; the provider said: \
+             \"Incorrect API key provided\"; usage and billing unknown — `--model` / envelope"
+        ),
+        "{text}"
+    );
+    let text = refused(403, Some("OPENAI_API_KEY"), true);
+    assert!(
+        text.starts_with(
+            "the provider refused the key from OPENAI_API_KEY for this request (HTTP 403): "
+        ),
+        "{text}"
+    );
+    // A provider whose key nothing checks for free: no command that could not judge it.
+    let text = refused(401, Some("HF_TOKEN"), false);
+    assert!(
+        text.starts_with("the provider refused the key from HF_TOKEN (HTTP 401); the provider"),
+        "{text}"
+    );
+    assert!(!text.contains("--ping"), "{text}");
+    let text = refused(401, None, false);
+    assert!(
+        text.starts_with("the provider refused the key this call sent (HTTP 401); "),
+        "{text}"
+    );
+    let details = said(401, "no", &[]).with_key_sent(None, true);
+    assert_eq!((details.status(), details.code()), (401, None));
+    assert!(!details.is_transient() && !details.is_quota_exhausted());
+}
+
+/// The key a call sent changes no other answer: a spent key keeps its limit, a rate limit and a
+/// missing model their own label, and a call that sent no key stays an authentication failure.
+#[test]
+fn a_key_that_was_sent_is_blamed_for_a_refusal_only() {
+    for (status, message, label) in [
+        (
+            403,
+            "Key limit exceeded",
+            "the key's spending limit is reached",
+        ),
+        (429, "slow down", "rate limited (HTTP 429)"),
+        (404, "no such model", "provider endpoint or model not found"),
+        (500, "oops", "provider API error (HTTP 500)"),
+    ] {
+        let text = said(status, message, &[])
+            .with_key_sent(Some("OPENAI_API_KEY"), true)
+            .to_string();
+        assert!(text.starts_with(label), "{text}");
+        assert!(!text.contains("OPENAI_API_KEY"), "{text}");
+    }
+    let keyless = said(401, "who are you", &[]).to_string();
+    assert!(
+        keyless.starts_with("authentication failed (HTTP 401); "),
+        "{keyless}"
+    );
 }

@@ -270,17 +270,27 @@ explicit vocabulary update before any decision reads them.
 The provider's own message reaches the person: `error.message`, or else a
 bare `error`, `message` or `detail` string, attached with
 `ProviderHttpError::with_message` and shown as `the provider said: "…"`. The
-kernel keeps one line of at most 400 characters. It removes control and
-invisible formatting characters (direction overrides, zero-width, tag
-characters), withholds the key the call sent by value (also when invisible
-characters split it), and replaces credential-shaped words (known key
+kernel keeps one line: its first 400 characters, then its full length. It
+removes control and invisible formatting characters (direction overrides,
+zero-width, tag characters), and replaces credential-shaped words (known key
 prefixes, long letter-and-digit runs, UUIDs, values labelled as a key or token)
-with `[withheld]`. The shape filter is not a general secret detector. Neither
+with `[withheld]`. The words never hold the key the call sent
+(`nika_kernel::ai::text::without_key`), here and in the image and speech tools.
+The shape filter is not a general secret detector. Neither
 this crate nor the kernel classifies the message: transience, quota and retry
 read only the status and the closed vocabulary. An exhausted balance
 explained in prose (an Anthropic 400) therefore stays an ordinary 400, which
 the person can now read. The compile server's `redact_authoring_error` still
 keeps provider text from remote clients.
+
+A 401 or a 403 to a call that sent a key opens with that key (#2568,
+`ProviderHttpError::with_key_sent`): `the provider refused the key from
+<VARIABLE> (HTTP 401)`, then `nika doctor --ping` when `check_key` can judge the
+key, which it does at the provider's own address alone, then the provider's words and the pins of the
+`NIKA-INFER-001` lesson. The variable is the first one set of the profile's
+ladder, observed by presence only, which is the one the composition root
+injects. A call that sent no key keeps `authentication failed`, and a spent key
+its spending limit. The status, code and class of the error do not change.
 
 `insufficient_quota` or `credit_balance_exhausted` makes the failure terminal,
 even when the provider includes Retry-After. Other 429 responses remain
@@ -291,6 +301,9 @@ retain their operator guidance. Legacy error variants remain constructible.
 
 The transport never re-sends a provider call: the money admission counts the
 requests a call may send (the author's `retry:` and the schema re-asks only).
+The one exception needs no wait and never runs under an allowance: Anthropic's
+refusal of an earlier thinking block (§Fixed controls on Anthropic routes); the
+`TransportReport` then counts two requests and names the status 400.
 A 429, 503 or 529 ends the call at its first answer; `retry::transient_rejection`
 reads its status and the delay the provider named (`Retry-After`, or Gemini's
 `retryDelay`) for the author's `retry:` or the Session, which decide by their
@@ -391,8 +404,18 @@ the models its provider's own documentation names as served for the selected
 model (a dated snapshot its replies report). A reply naming the selected model
 or one of them answered the route, at settlement, in a restored checkpoint and
 in the per-dispatch `InferenceCall`, whose `InferenceRoute` carries the served
-set that `known_estimate` reads; any other name leaves the charge unknown. A
-tariff may also state `cache_write_nano_per_token`: a call that wrote the cache
+set that `known_estimate` reads; any other name leaves the charge unknown. The
+per-dispatch record alone also reads another spelling of the selected model as
+that model (a `models/` prefix, another letter case, a release number or date
+after it), so a run's cap sees the call; an account keeps the exact names. A
+retired model whose lifecycle row records `redirects_to` is answered by that
+model on the provider's own endpoint, at that model's price; a reply that keeps
+the retired name counts at the dearer of the two, in both. A model without a
+tariff is priced from the vendored snapshot, one rate per model: a prompt past
+the length that rate covers (272,000 input tokens on OpenAI's models with a
+window of 1,050,000, 200,000 on Google's Pro models) has no price.
+
+A tariff may also state `cache_write_nano_per_token`: a call that wrote the cache
 is then priced with its writes at that rate, and a write rate above input makes
 the reservation the whole context written. A tariff without it leaves a call
 that wrote the cache unknown, at settlement as in the per-dispatch record.
@@ -854,9 +877,10 @@ match a catalogued direct route. Two routes qualify:
 - `deepseek/deepseek-v4-pro`: the adapter writes `thinking: {type: enabled}`
   and the requested `reasoning_effort` word;
 - the Claude 5 models on Anthropic's own endpoint, never an operator-pointed
-  one: `claude-fable-5-1`, `claude-fable-5` and `claude-opus-5-5` (catalog rule
-  `claude-5-always-thinking-on-anthropic`), `claude-sonnet-5-5`,
-  `claude-haiku-5-5`, `claude-opus-5` and `claude-sonnet-5`
+  one: `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`,
+  `claude-fable-5-1` and `claude-opus-5-5` (catalog rule
+  `claude-5-always-thinking-on-anthropic`), `claude-fable-5`,
+  `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-opus-5` and `claude-sonnet-5`
   (`claude-5-adaptive-thinking-on-anthropic`). Their catalog lists `low`,
   `high` and `max`; the adapter writes the word as `output_config.effort`,
   beside a structured-output `format`.
@@ -888,15 +912,37 @@ provider that does not speak the Messages API included. The Claude 5 models
 above refuse both, as do Claude Opus 4.8 and 4.7.
 
 Two more refusals are recorded per model, from Anthropic's tool-use page and
-per-model thinking table (2026-11-24). `refuses_forced_tool_choice` covers a
-`tool_choice` of type `any` or `tool` on Claude Fable 5.2, Fable 5.1, Opus 5.5
-and Sonnet 5.5; `auto` and `none` stay accepted, and a request with no tool
-carries no choice. `refuses_thinking_type` covers a `thinking.type` that turns
-the reasoning down: `disabled` and `between_tools` on a model whose reasoning
+per-model thinking table (2026-11-24, and 2026-12-22 for the 5.6 models).
+`refuses_forced_tool_choice` covers a `tool_choice` of type `any` or `tool` on
+Claude Opus 5.6, Sonnet 5.6, Fable 5.2, Fable 5.1, Opus 5.5 and Sonnet 5.5;
+`auto` and `none` stay accepted, and a request with no tool carries no choice.
+`refuses_thinking_type` covers a `thinking.type` that turns the reasoning
+down: `disabled` and `between_tools` on a model whose reasoning
 cannot be turned off, and, on one that documents a lower setting, the type it
 does not take (`disabled` on Sonnet 5.5, `between_tools` on the others). A type
 the model takes may still be refused at some effort levels; that is not
 claimed.
+
+One refusal is answered by the Anthropic wire itself. A Claude model with
+preserved thinking (Opus 5.6, Sonnet 5.6, Fable 5.2 and Mythos 5.2 by default;
+Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.1 possibly, per Anthropic's
+prefix-checks page of 2026-12-22) answers HTTP 400 to a thinking block sent
+back after the instructions, the tools or an earlier message changed. The engine
+makes such changes itself: the typed re-ask of a final `agent:` answer carries
+no tool, and a session shortens its history. An `agent:` granted 32 tools or
+more is offered 12 of them, chosen again at each turn: each turn after the
+first can then pay one refused request. When Anthropic's own endpoint
+answers a 400 whose message says that a block `is bound to a different
+conversation` (its page says to match those words: no error code names the
+case), the wire sends the same request once more with
+`thinking.block_binding.prefix_mismatch_behavior: drop_block` and the beta
+header `thinking-binding-controls-2026-08-01`, and the API leaves out the blocks
+that no longer match. The answer decides, never a list of models, on both the
+buffered call and the streamed one, where the refusal comes before the first
+event. Every other request keeps its bytes. Any other error, a second refusal,
+an operator-pointed endpoint, a `block_binding` the author wrote and a
+`thinking` type other than `adaptive` (the API refuses the setting there) return
+the API's error as it came. A call under an allowance is never sent twice.
 
 `refuses_sampling` also covers OpenAI's own API (the `openai` provider and its
 alias) whose model takes no temperature: the o-series and GPT-5, GPT-5 mini

@@ -205,8 +205,12 @@ pub(crate) fn push_resume_fields(
     if stamp.output_kept() {
         fields.push((resume::fields::OUTPUT, s(output)));
     }
-    if let Some(hash) = &stamp.approval {
-        fields.push((resume::fields::APPROVAL_SHOWN_HASH, s(hash)));
+    if let Some(bound) = &stamp.approval {
+        let shown = s(&bound.shown_hash);
+        fields.push((resume::fields::APPROVAL_SHOWN_HASH, shown));
+        if let Some(released) = &bound.released {
+            fields.push((resume::fields::APPROVAL_RELEASED, s(&released.to_json())));
+        }
     }
     if recovered && let Some(core) = stamp.def_hash_core() {
         fields.push((resume::fields::DEF_HASH_CORE, s(core)));

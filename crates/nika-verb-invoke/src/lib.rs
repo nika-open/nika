@@ -399,7 +399,7 @@ where
             }
             result
         }
-        .map_err(map_dispatch_error)?;
+        .map_err(|source| map_dispatch_error(source, self.mcp.get().is_some()))?;
 
         if result.is_error {
             // Carry the tool's OWN failure metadata when it surfaced any
@@ -475,8 +475,13 @@ fn derive_call_id(tool: &str) -> String {
 /// An unresolved `mcp:` name names its remedy: the server must be in the
 /// project registry (the check's C04 verdict) and approved — the bare
 /// « resolved no such tool » left a declared server's operator guessing
-/// (#1376).
-fn map_dispatch_error(source: nika_kernel::tool_executor::ToolExecError) -> VerbInvokeError {
+/// (#1376). Where no MCP plane is installed (`with_plane` false) no registry
+/// repairs it: the host starts no server, and the words name the one that
+/// does (#1612).
+fn map_dispatch_error(
+    source: nika_kernel::tool_executor::ToolExecError,
+    with_plane: bool,
+) -> VerbInvokeError {
     use nika_kernel::tool_executor::ToolExecError;
     match source {
         ToolExecError::NotFound { name } => {
@@ -484,6 +489,9 @@ fn map_dispatch_error(source: nika_kernel::tool_executor::ToolExecError) -> Verb
                 .strip_prefix("mcp:")
                 .and_then(|rest| rest.split_once('/'))
             {
+                Some((server, _)) if !with_plane => format!(
+                    "no MCP server runs here (`nika serve` starts none) — start this workflow with `nika run`, `{server}` declared in .nika/mcp_servers.json and approved: nika mcp approve {server}"
+                ),
                 Some((server, _)) => format!(
                     "no configured MCP server resolved it — declare `{server}` in .nika/mcp_servers.json, then approve its tools: nika mcp approve {server}"
                 ),
@@ -857,6 +865,30 @@ mod tests {
         assert!(text.contains(".nika/mcp_servers.json"), "{text}");
         assert!(text.contains("nika mcp approve owned"), "{text}");
         assert_eq!(err.spec_code(), "NIKA-INVOKE-001");
+    }
+
+    /// #1612 · on a host with no MCP plane (`nika serve`) the registry can be right and nothing
+    /// resolves the name: the words say that no server runs here and which command starts one.
+    /// With a plane they name the registry, as before.
+    #[tokio::test]
+    async fn an_mcp_name_on_a_host_with_no_plane_names_the_command_that_runs_it() {
+        let gone = |name: &str| ToolExecError::NotFound {
+            name: name.to_owned(),
+        };
+        let bare = verb(MockTool::dispatch_err(gone("mcp:owned/ping")))
+            .run(InvokeInput::new("mcp:owned/ping"))
+            .await
+            .expect_err("no server runs here")
+            .to_string();
+        for words in ["no MCP server runs here", "`nika serve`", "`nika run`"] {
+            assert!(bare.contains(words), "{words}: {bare}");
+        }
+        let planned = map_dispatch_error(gone("mcp:owned/ping"), true).to_string();
+        assert!(
+            planned.contains("no configured MCP server resolved it")
+                && !planned.contains("nika run"),
+            "{planned}"
+        );
     }
 
     /// The installed plane owns every `mcp:` name; `nika:` names and the

@@ -14,13 +14,14 @@ fit a simpler shape.
 ## Admitted components
 
 `components` lists the admitted executable blocks of the release lent to this compile, each by its
-reference, purpose, holes and effects (an empty list: none was lent). When one serves a part of the
+reference, title, holes and effects (an empty list: none was lent); at least the ones closest to
+the request also state their purpose and what each hole expects. When one serves a part of the
 request, compose it instead of retyping it: the operation
 `{"op": "compose", "component": "block:<name>", "version": "<its version>", "bindings_json": "{\"<hole path>\": <literal>}"}`
 resolves the admitted bytes, binds every hole and adds the component's inputs, constants, tasks and
-outputs to your document with a receipt. Bind each hole as its owner and contract state, using the
-request, its answers, the observed world or what they establish. Ask only for a value its human
-owner must provide that none of them gives; never invent a human choice or use the component's own
+outputs to your document with a receipt. Bind each hole as its owner and contract state, when it
+gives them, using the request, its answers, the observed world or what they establish. Ask only for
+a value its human owner must provide that none of them gives; never invent a human choice or use the component's own
 literal unless its contract grants it. Preserve the request's explicit IDs, values and constraints.
 A component grants nothing: grant in your own `permits:` exactly what it reaches. Text
 copied from a component by hand is not a composition. When no component fits, write that part

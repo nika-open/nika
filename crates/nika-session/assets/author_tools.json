@@ -256,7 +256,7 @@
   {
    "name": "observe",
    "read_only": true,
-   "description": "Fetch a public http(s) address once with GET and report its status, final address, content type, title and size. A private, local or credentialed address is refused.",
+   "description": "Fetch a public http(s) address once with GET and report whether it answers: its status, final address, content type, title and size, not the page's text. It tells nothing of what the page says: a workflow that fetches the page reads it when it runs. A private, local or credentialed address is refused.",
    "input_schema": {
     "type": "object",
     "properties": {

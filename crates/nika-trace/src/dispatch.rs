@@ -12,6 +12,7 @@
 // the nika-catalog-verify precedent).
 #![allow(clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr)]
 
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,9 +28,11 @@ mod gates;
 
 /// Print a verb's text on the right stream and return its exit code.
 /// Findings + successes go to stdout (they ARE the product); only
-/// environment errors go to stderr.
+/// environment errors go to stderr. A `--json` document is one on stdout
+/// whatever it says, as every other verb's is: never prose behind a
+/// `nika:` prefix.
 fn emit(out: &VerbOutput) -> u8 {
-    if out.code == exit::ENV {
+    if out.code == exit::ENV && !out.text.trim_start().starts_with('{') {
         eprintln!("nika: {}", out.text);
     } else if !out.text.is_empty() {
         println!("{}", out.text.trim_end());
@@ -287,26 +290,12 @@ fn trace_render(
     u8::from(view.verdict != Some(true))
 }
 
-/// The files a card names before it counts the rest, as the `nika run` card does.
-const CARD_FILES: usize = 3;
-
 /// The trace card's notes: the files the run wrote or saved in the form the `nika run` card
-/// uses (three, then `… +N more files`, where N counts the files not named and the saved
-/// images past the view's bound, #2049), then the model's last word. Paths only, no sizes:
-/// a stat would read today's disk against a past run's claim.
+/// uses ([`crate::display::fruit::file_notes`]), then the model's last word. Paths only, no
+/// sizes: a stat would read today's disk against a past run's claim. Nor which files a rehearsal
+/// replaced: the journal does not say what stood there.
 fn trace_card_notes(view: &RunView) -> Vec<String> {
-    let (files, uncounted) = crate::display::fruit::written(view);
-    let mut notes: Vec<String> = files
-        .iter()
-        .take(CARD_FILES)
-        .map(|f| format!("{} {}", f.verb, f.printed_path()))
-        .collect();
-    let more = u64::try_from(files.len().saturating_sub(CARD_FILES))
-        .unwrap_or(u64::MAX)
-        .saturating_add(uncounted);
-    if more > 0 {
-        notes.push(format!("… +{more} more files"));
-    }
+    let mut notes = crate::display::fruit::file_notes(view, |_| None, &BTreeSet::new());
     if let Some((_task, text)) = crate::display::fruit::last_said(view)
         && let Some(quote) = crate::display::shape::summarize(text, 46)
     {

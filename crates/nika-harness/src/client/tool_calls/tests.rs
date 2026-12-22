@@ -753,17 +753,18 @@ fn judged_as(kind: Option<&str>) -> Heard {
 }
 
 /// An ask with no `kind` reads its call's kind only on a release measured asking so
-/// (claude-agent-acp 0.118.1, codex-acp 2.16.1). On any other release, a carried one included,
-/// and on a release that cannot be read, it names no kind and pauses. A call announced as
-/// `think` gives no kind on any adapter: an ask about it pauses.
+/// (claude-agent-acp 0.118.1 and 0.119.0, codex-acp 2.16.1). On any other release, a carried one
+/// included, and on a release that cannot be read, it names no kind and pauses. A call announced
+/// as `think` gives no kind on any adapter: an ask about it pauses.
 #[tokio::test]
 async fn a_kindless_ask_reads_its_call_only_on_a_release_measured_asking_so() {
-    for (agent, release) in [(CLAUDE, "0.118.1"), (CODEX, "2.16.1")] {
+    for (agent, release) in [(CLAUDE, "0.118.1"), (CLAUDE, "0.119.0"), (CODEX, "2.16.1")] {
         let heard = play_as(agent, release, kindless_edit("edit")).await;
         assert_eq!(heard, [judged_as(Some("edit"))], "{agent} {release}");
     }
     for (agent, release) in [
         (CLAUDE, "0.81.1"),
+        (CLAUDE, "0.120.0"),
         (CODEX, "1.13.1"),
         (CODEX, "2.17.0"),
         (CLAUDE, "unreadable"),

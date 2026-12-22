@@ -25,13 +25,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nika_types::types::{NikaType, Primitive, fits, lower, parse_type};
+use nika_types::types::{NikaType, Primitive, lower, parse_type};
 
 use nika_schema::error::SchemaError;
 use nika_schema::raw::{RawAction, RawTask, RawWorkflow};
 use nika_schema::source::Spanned;
 use nika_schema::types::{
-    CaptureMode, DecodeMode, OutputDecl, VarDecl, default_not_conforming_teaching,
+    CaptureMode, DecodeMode, OutputDecl, VarDecl, default_not_conforming_teaching, fits,
+    unreadable_pattern,
 };
 
 /// The wire number a [`nika_types::types::ParseTypeError`] rides —
@@ -173,17 +174,7 @@ fn check_task_contract(task: &RawTask, names: &BTreeSet<String>, errors: &mut Ve
 
     if let Some(ret) = task.returns.as_ref() {
         // NIKA-TYPE-001/006 · the returns expression parses.
-        let rt = match parse_type(&ret.value, names, &format!("tasks.{id}.returns")) {
-            Ok(ty) => Some(ty),
-            Err(e) => {
-                errors.push(SchemaError::TypeExprInvalid {
-                    num: wire_num(e.code),
-                    detail: e.detail,
-                    span: Some(ret.span),
-                });
-                None
-            }
-        };
+        let rt = declared_type(names, &format!("tasks.{id}.returns"), ret, errors);
 
         // NIKA-TYPE-003 · returns: + <verb>.schema: — one contract.
         let schema_present = match &task.action {
@@ -256,7 +247,7 @@ pub(super) fn check_io_declarations(wf: &RawWorkflow, errors: &mut Vec<SchemaErr
                 continue;
             };
             let where_ = format!("{authority}.{}", name.value);
-            let Some(ty) = io_type(&type_names, &where_, r#type, errors) else {
+            let Some(ty) = declared_type(&type_names, &where_, r#type, errors) else {
                 continue;
             };
             let Some(value) = default else { continue };
@@ -283,31 +274,34 @@ pub(super) fn check_io_declarations(wf: &RawWorkflow, errors: &mut Vec<SchemaErr
         } = decl
         {
             // Outputs carry no default — the grammar arm only.
-            io_type(&type_names, &format!("outputs.{}", name.value), t, errors);
+            declared_type(&type_names, &format!("outputs.{}", name.value), t, errors);
         }
     }
 }
 
-/// The grammar arm of one io declaration (`NIKA-TYPE-001/006`) — `Some`
-/// when the expression parses; the refusal is pushed, `None` returned
-/// otherwise (the conformance arm then skips).
-fn io_type(
+/// The grammar arm of one declaration (`NIKA-TYPE-001/006`) — `Some`
+/// when the expression parses and the engine reads each of its patterns;
+/// the refusal is pushed, `None` returned otherwise (the conformance arm
+/// then skips).
+fn declared_type(
     names: &BTreeSet<String>,
     where_: &str,
     type_expr: &Spanned<serde_json::Value>,
     errors: &mut Vec<SchemaError>,
 ) -> Option<NikaType> {
-    match parse_type(&type_expr.value, names, where_) {
-        Ok(ty) => Some(ty),
-        Err(e) => {
-            errors.push(SchemaError::TypeExprInvalid {
-                num: wire_num(e.code),
-                detail: e.detail,
-                span: Some(type_expr.span),
-            });
-            None
-        }
-    }
+    let (num, detail) = match parse_type(&type_expr.value, names, where_) {
+        Ok(ty) => match unreadable_pattern(&ty) {
+            None => return Some(ty),
+            Some(why) => (6, format!("{where_} · {why}")),
+        },
+        Err(e) => (wire_num(e.code), e.detail),
+    };
+    errors.push(SchemaError::TypeExprInvalid {
+        num,
+        detail,
+        span: Some(type_expr.span),
+    });
+    None
 }
 
 /// Can a value of type `t` come out of `decode`? — the EXACT mirror of
@@ -521,6 +515,55 @@ tasks:
             "nika: t\ntasks:\n  a:\n    infer: { prompt: hi }\n    returns: { string: { pattern: \"(?=x)\" } }\n",
         );
         assert_eq!(codes_of(&errors), ["NIKA-TYPE-006"]);
+    }
+
+    /// The dialect admits a few patterns no matcher reads (`{2,1}` counts down). The check says
+    /// so where the pattern is declared, at any depth, and never leaves it to the run.
+    #[test]
+    fn a_pattern_the_engine_cannot_read_is_type_006_where_it_is_declared() {
+        let io = |yaml: &str| {
+            let mut errors = Vec::new();
+            check_io_declarations(&wf(yaml), &mut errors);
+            errors
+        };
+        let returns = errors_of(
+            "nika: t\ntasks:\n  a:\n    infer: { prompt: hi }\n    returns: { array: { string: { pattern: \"a{2,1}\" } } }\n",
+        );
+        let inputs = io(
+            "nika: t\ninputs:\n  w: { type: { object: { deep: { string: { pattern: \"a{2,1}\" } } } }, required: true }\ntasks:\n  a:\n    infer: { prompt: hi }\n",
+        );
+        let outputs = io(
+            "nika: t\ntasks:\n  a:\n    infer: { prompt: hi }\noutputs:\n  o: { value: \"x\", type: { string: { pattern: \"a{2,1}\" } } }\n",
+        );
+        for (errors, place) in [
+            (returns, "tasks.a.returns"),
+            (inputs, "inputs.w"),
+            (outputs, "outputs.o"),
+        ] {
+            assert_eq!(codes_of(&errors), ["NIKA-TYPE-006"], "{place}");
+            let said = errors[0].to_string();
+            assert!(said.contains(place) && said.contains("a{2,1}"), "{said}");
+            assert!(errors[0].span().is_some(), "{place}");
+        }
+    }
+
+    /// `NIKA-DEFAULT-001`: a default or a typed constant is a value of its declared type, its
+    /// pattern included.
+    #[test]
+    fn a_default_outside_its_declared_pattern_is_default_001() {
+        let codes = |default: &str, value: &str| {
+            let mut errors = Vec::new();
+            check_io_declarations(
+                &wf(&format!(
+                    "nika: t\ninputs:\n  w: {{ type: {{ string: {{ pattern: \"^[a-z]+$\" }} }}, default: \"{default}\" }}\nconst:\n  c: {{ type: {{ string: {{ pattern: \"^[a-z]+$\" }} }}, value: \"{value}\" }}\ntasks:\n  a:\n    infer: {{ prompt: hi }}\n"
+                )),
+                &mut errors,
+            );
+            codes_of(&errors)
+        };
+        assert!(codes("ok", "fine").is_empty());
+        assert_eq!(codes("No", "fine"), ["NIKA-DEFAULT-001"]);
+        assert_eq!(codes("ok", "No"), ["NIKA-DEFAULT-001"]);
     }
 
     /// Spec 09 §grammar: bare `money` is withdrawn from the type grammar

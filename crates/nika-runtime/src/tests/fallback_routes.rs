@@ -1381,7 +1381,10 @@ fn the_launch_floor_is_the_route_the_plan_starts_on() {
         api("openai", "OPENAI_API_KEY"),
     ];
     let refused = floor(&signed_out, true).expect("the run starts on the dear route");
-    assert!(refused.to_string().contains("floor"), "{refused}");
+    assert!(
+        (refused.to_string()).contains("task `write`: 1,000 tokens (max_tokens_total) = "),
+        "{refused}"
+    );
 }
 
 /// Before a route takes the place of another, its floor per call is judged against what the

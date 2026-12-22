@@ -62,7 +62,7 @@ use nika_compile::surface::{Binding, Disposition, Judgment};
 use nika_compile_clauses::parts::{asks_an_operation, restricts};
 use nika_compile_seats::judge::{
     Construction, Construed, Doubt, EXTRA, Effects, Located, PART, POINT, POINT_OMITTED,
-    RESTRICTING, SUPERSEDED, WHOLE, part_question, told,
+    RESTRICTING, SUPERSEDED, WHOLE, kept_outside, part_question, told,
 };
 use nika_kernel::ai::provider::ProviderInferDyn;
 
@@ -133,12 +133,37 @@ fn split(intent: &str) -> Vec<Part> {
         .collect()
 }
 
+/// Each part of the request, none settled yet but one made only of the words the compiler recorded
+/// as what starts a run ([`kept_outside`], #2419): that record settles it, an engine fact of the
+/// verdict, and no question asks it. A request of nothing else keeps every part asked.
+fn unsettled(intent: &str, base: &Value, verdict: &mut Verdict) -> Vec<Part> {
+    let mut parts = split(intent);
+    if parts
+        .iter()
+        .all(|part| kept_outside(base, &part.text).is_some())
+    {
+        return parts;
+    }
+    for (k, part) in parts.iter_mut().enumerate() {
+        if let Some(kept) = kept_outside(base, &part.text) {
+            part.state = State::Beside;
+            verdict
+                .engine
+                .push(json!({"question": format!("verify-part-{k}"),
+                "settled": "beside_candidate", "by": "engine", "clause": {"text": part.text},
+                "kept_outside": kept}));
+        }
+    }
+    parts
+}
+
 /// What a part stands at.
 enum State {
     /// Carried by the bytes (carried, superseded, no operation) or shown carried by the run.
     Settled,
     /// Carried beside the candidate, never in its bytes: every word evidencing it is the schedule
-    /// the proposal carries (#1720). Settled with no call, never asked of the judge.
+    /// the proposal carries (#1720), or what the compiler recorded as starting a run (#2419).
+    /// Settled with no call, never asked of the judge.
     Beside,
     /// A weighed « missing » that decides nothing ([`Doubt::part_decides`]) or that no task
     /// fails, by the question that asked it: stated with the proposal, never a hold (2026-10-11).
@@ -376,7 +401,8 @@ async fn locate<P: ProviderInferDyn>(
     out: &mut CompileOutcome,
 ) -> Option<&'static str> {
     let intent = asked.intent;
-    let mut parts = interpreted::parts(asked.base).unwrap_or_else(|| split(intent));
+    let mut parts =
+        interpreted::parts(asked.base).unwrap_or_else(|| unsettled(intent, asked.base, verdict));
     localize(&mut parts, asked, verdict, out).await;
     let restated = restated_parts(&mut parts, asked.base, verdict);
     super::unread(verdict);
@@ -551,7 +577,13 @@ async fn doubted<P: ProviderInferDyn>(
     };
     let texts = parts.iter().map(|part| part.text.clone()).collect();
     let doubt = Doubt::new(texts, effects.open(&verdict.records));
-    let (state, said, options) = doubt.question(asked.base, effects, &verdict.records);
+    let (state, said, mut options) = doubt.question(asked.base, effects, &verdict.records);
+    // A part carried beside the candidate is no place for a doubt about its bytes.
+    options.retain(|option| {
+        !(parts.iter().enumerate()).any(|(k, part)| {
+            matches!(part.state, State::Beside) && option.key == format!("part-{k}")
+        })
+    });
     let said = told(asked.base, asked.reference, &said);
     let question = ChoiceQuestion::new("verify-doubt", said, state, options);
     let returned = verdict.answers();
@@ -893,7 +925,7 @@ async fn confirmed<P: ProviderInferDyn>(
     verdict: &mut Verdict,
     out: &mut CompileOutcome,
 ) -> bool {
-    let mut parts = split(asked.intent);
+    let mut parts = unsettled(asked.intent, asked.base, verdict);
     over_run(&mut parts, (asked, true), run, verdict, out).await;
     super::unread(verdict);
     // A stopped call leaves its part, and every part after it, unknown: open.

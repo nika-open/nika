@@ -550,9 +550,9 @@ where
                 name: name.to_owned(),
             });
         };
-        // A builtin's non-fatal diagnostic (today: the directories a
-        // `nika:glob` left out) rides beside the outcome — the value a
-        // consumer receives never changes.
+        // A builtin's non-fatal diagnostic (the directories a `nika:glob`
+        // left out, the files a `nika:grep` could not read) rides beside the
+        // outcome — the value a consumer receives never changes.
         let mut warning = None;
         let routed = match short {
             // core 6
@@ -573,11 +573,12 @@ where
             "write" => Ok(self.guarded_write(args).await),
             "edit" => Ok(self.guarded_edit(args).await),
             // A write of its exact path: args, boundary, judged removal (no mkdir).
-            "remove_file" => {
-                Ok(file::remove(self.boundary_fs(), &self.judged(), &self.fs_boundary, args).await)
-            }
+            "remove_file" => Ok(self.guarded_remove(args).await),
             // grep is a recursive READER rooted at `path:` (default `.`).
-            "grep" => Ok(self.guarded_grep(args).await),
+            "grep" => Ok(self.guarded_grep(args).await.map(|found| {
+                warning = found.warning;
+                found.hits
+            })),
             // glob walks descendants of `.` (the kernel walk never crosses
             // `..` nor follows symlinked dirs), so its results are confined
             // to the cwd subtree by construction — gate on `.` being readable.
@@ -835,8 +836,16 @@ where
     /// pinned read.
     async fn guarded_read(&self, args: &Args) -> BuiltinOutcome {
         self.enforce_fs_path(args, &[permits::FsAccess::Read])
-            .await?;
-        file::read(&self.judged(), args).await
+            .await
+            .map_err(|refused| file::read_refused(refused, args))?;
+        let output = file::read(&self.judged(), args).await?;
+        if let (Some(origins), Some(path)) = (
+            self.write_origins.as_deref(),
+            args.get("path").and_then(serde_json::Value::as_str),
+        ) {
+            origins.has_read(path, &output);
+        }
+        Ok(output)
     }
 
     /// `nika:write` under the boundary: the gate, then the atomic write
@@ -844,10 +853,10 @@ where
     async fn guarded_write(&self, args: &Args) -> BuiltinOutcome {
         self.enforce_fs_path(args, &[permits::FsAccess::Write])
             .await?;
-        self.note_write_origin(args).await;
+        self.note_write_origin(args, Change::Write).await?;
         let written = file::write_probed(&self.judged(), self.landing_fs(), args).await;
+        self.note_written(args, written.is_ok()).await;
         if written.is_ok() {
-            self.note_written(args).await;
             // The bytes that landed are the content's, built the one way the write built them.
             let bytes = file::write_content(args, "NIKA-BUILTIN-WRITE-001").ok();
             self.note_landed(args, bytes.as_deref());
@@ -855,33 +864,70 @@ where
         written
     }
 
-    /// Before a judged write, record what stood at its path (the ledger's
-    /// copy is the engine's, through the raw fs and its pin, never a read
-    /// the workflow makes).
-    async fn note_write_origin(&self, args: &Args) {
-        if let (Some(origins), Some(path)) = (
+    /// Before a judged change of a file, record what stood at its path (the
+    /// ledger's copy is the engine's, through the raw fs and its pin, never a
+    /// read the workflow makes). A resumed run is refused a change that would
+    /// destroy the only copy of bytes it does not know, with a way out that
+    /// lets that very task go on.
+    async fn note_write_origin(&self, args: &Args, change: Change) -> Result<(), BuiltinFailure> {
+        let (Some(origins), Some(path)) = (
             self.write_origins.as_deref(),
             args.get("path").and_then(serde_json::Value::as_str),
-        ) {
-            origins.note(self.ledger_fs(), path).await;
-        }
+        ) else {
+            return Ok(());
+        };
+        let fs = self.ledger_fs();
+        let noted = match change {
+            Change::Write | Change::Edit => origins.note(fs, path).await,
+            Change::Removal => origins.note_unseen(fs, path, true).await,
+        };
+        noted.map_err(|why| {
+            let code = match change {
+                Change::Write => "NIKA-BUILTIN-WRITE-001",
+                Change::Edit => "NIKA-BUILTIN-EDIT-002",
+                Change::Removal => "NIKA-BUILTIN-REMOVE_FILE-002",
+            };
+            // Only a write goes on without the file, and one a resume put back returns to
+            // the quarantine when this leg fails, then to its path.
+            let way_out = if matches!(change, Change::Write) && !origins.was_put_back(path) {
+                format!(", or move `{path}` somewhere else")
+            } else {
+                String::new()
+            };
+            let folder = origins.staging().parent().unwrap_or(origins.staging());
+            BuiltinFailure::new(
+                code,
+                format!(
+                    "`{path}` was left as it is: it holds something this run does not recognise, \
+                     which may be your own work, and no copy of it could be kept in `{}` \
+                     ({why}). Fix what stopped the copy{way_out}, then resume the run",
+                    folder.display()
+                ),
+            )
+        })
     }
 
-    /// After a judged write landed, record the digest of a created file's
-    /// bytes, so a later run can tell them from a person's edit. A write marked
-    /// `keep_on_failure: true` also records the digest of the very bytes it
-    /// wrote: a failed run keeps the file only while it still holds them.
-    async fn note_written(&self, args: &Args) {
-        if let (Some(origins), Some(path)) = (
+    /// After a judged write was tried: when it `landed`, record the digest of a
+    /// created file's bytes, so a later run can tell them from a person's edit.
+    /// A write marked `keep_on_failure: true` also records the digest of the
+    /// very bytes it wrote: a failed run keeps the file only while it still
+    /// holds them.
+    async fn note_written(&self, args: &Args, landed: bool) {
+        let (Some(origins), Some(path)) = (
             self.write_origins.as_deref(),
             args.get("path").and_then(serde_json::Value::as_str),
-        ) {
+        ) else {
+            return;
+        };
+        let fs = self.ledger_fs();
+        origins.tried(fs, path, landed).await;
+        if landed {
             let marked = args.get("keep_on_failure") == Some(&serde_json::Value::Bool(true));
             let report = marked
                 .then(|| file::write_content(args, "NIKA-BUILTIN-WRITE-001").ok())
                 .flatten()
                 .map(|bytes| -> [u8; 32] { <sha2::Sha256 as sha2::Digest>::digest(&bytes).into() });
-            origins.wrote(self.ledger_fs(), path, report).await;
+            origins.wrote(fs, path, report).await;
         }
     }
 
@@ -913,12 +959,25 @@ where
     async fn guarded_edit(&self, args: &Args) -> BuiltinOutcome {
         self.enforce_fs_path(args, &[permits::FsAccess::Read, permits::FsAccess::Write])
             .await?;
-        self.note_write_origin(args).await;
-        let (path, text) = file::edit_landing(&self.judged(), args).await?;
-        self.note_written(args).await;
+        self.note_write_origin(args, Change::Edit).await?;
+        let landed = file::edit_landing(&self.judged(), args).await;
+        self.note_written(args, landed.is_ok()).await;
+        let (path, text) = landed?;
         // The bytes that landed are the text the edit wrote.
         self.note_landed(args, Some(text.as_bytes()));
         Ok(path)
+    }
+
+    /// `nika:remove_file` under the boundary: its arguments and the gate, then
+    /// the judged removal, before which the ledger holds the bytes a resumed
+    /// run does not know.
+    async fn guarded_remove(&self, args: &Args) -> BuiltinOutcome {
+        let path = file::admit_removal(self.boundary_fs(), &self.fs_boundary, args).await?;
+        self.note_write_origin(args, Change::Removal).await?;
+        let removed = file::remove_admitted(&self.judged(), path).await;
+        // No write landed there: only whether the held bytes still stand is read back.
+        self.note_written(args, false).await;
+        removed
     }
 
     /// `nika:chart` under the boundary — gate the `out:` artifact (WRITE),
@@ -931,9 +990,10 @@ where
                 .await?;
             // The `.vl.json` beside `out` is a second write, judged and recorded as `out` is,
             // before any folder is made: a grant of the svg alone admits no file beside it.
-            if let Some(vega) = chart::vega_target(args) {
+            let vega = chart::vega_target(args);
+            if let Some(vega) = &vega {
                 self.fs_boundary
-                    .enforce_output(self.boundary_fs(), &vega)
+                    .enforce_output(self.boundary_fs(), vega)
                     .await?;
             }
             // #433 option C · same declared-intent tree creation as
@@ -941,9 +1001,12 @@ where
             self.fs_boundary
                 .ensure_write_parent(self.boundary_fs(), out)
                 .await;
-            self.fs_boundary
-                .enforce_unwitnessed(self.boundary_fs(), out, permits::FsAccess::Write)
-                .await?;
+            // The folders now exist: both files are judged again where they lead.
+            for file in std::iter::once(out).chain(vega.as_deref()) {
+                self.fs_boundary
+                    .enforce_unwitnessed(self.boundary_fs(), file, permits::FsAccess::Write)
+                    .await?;
+            }
         }
         if let Some(src) = args
             .get("data")
@@ -965,15 +1028,15 @@ where
     /// (default `.`). Gate the root, then run against the judged fs: the
     /// per-file reads ride the fd-pin (a leaf swapped to an escaping
     /// symlink mid-walk is skipped, never followed).
-    async fn guarded_grep(&self, args: &Args) -> BuiltinOutcome {
+    async fn guarded_grep(&self, args: &Args) -> Result<file::Grepped, BuiltinFailure> {
         let root = args
             .get("path")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(".");
         self.fs_boundary
-            .enforce(self.boundary_fs(), root, permits::FsAccess::Read)
+            .enforce_walk(self.boundary_fs(), root)
             .await?;
-        file::grep(&self.judged(), &self.fs_boundary, args).await
+        file::grep_reported(&self.judged(), &self.fs_boundary, args).await
     }
 
     /// `nika:glob` under the boundary — the walk never crosses `..` nor
@@ -992,7 +1055,7 @@ where
             .and_then(serde_json::Value::as_str)
             .map_or(std::borrow::Cow::Borrowed("."), file::glob_walk_root);
         self.fs_boundary
-            .enforce(self.boundary_fs(), root.as_ref(), permits::FsAccess::Read)
+            .enforce_walk(self.boundary_fs(), root.as_ref())
             .await?;
         file::glob_reported(&self.judged(), &self.fs_boundary, args).await
     }
@@ -1169,6 +1232,17 @@ where
 // ─── shared arg helpers (dispatch-plane shape rules · crate spec §3) ────
 
 pub(crate) type Args = serde_json::Map<String, serde_json::Value>;
+
+/// What a judged builtin is about to do to the file its `path:` names.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    /// `nika:write`.
+    Write,
+    /// `nika:edit`.
+    Edit,
+    /// `nika:remove_file`.
+    Removal,
+}
 
 /// A required string argument (the static `builtin_shape` ladder catches
 /// violations pre-run; this is the runtime defense for the same shape).
@@ -1915,6 +1989,17 @@ mod chart_vega_dispatch_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod file_rights_dispatch_tests;
+/// Where an output lands once its folders are made, and what a refusal offers.
+#[cfg(test)]
+#[cfg(unix)]
+mod landing_dispatch_tests;
+/// A link on the way of a granted path, and a link a write lands on.
+#[cfg(test)]
+#[cfg(unix)]
+mod link_grant_dispatch_tests;
+/// The check and the run judge a literal argument alike.
+#[cfg(test)]
+mod literal_parity_tests;
 #[cfg(test)]
 mod raw_fs_ratchet_tests;
 #[cfg(test)]

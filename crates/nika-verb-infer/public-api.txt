@@ -270,7 +270,7 @@ pub nika_verb_infer::InferInput::requirement: core::option::Option<nika_types::a
 pub nika_verb_infer::InferInput::schema: core::option::Option<serde_json::value::Value>
 pub nika_verb_infer::InferInput::system: core::option::Option<alloc::string::String>
 pub nika_verb_infer::InferInput::temperature: core::option::Option<f32>
-pub nika_verb_infer::InferInput::thinking: bool
+pub nika_verb_infer::InferInput::thinking: core::option::Option<bool>
 pub nika_verb_infer::InferInput::thinking_budget: core::option::Option<u32>
 pub nika_verb_infer::InferInput::timeout: core::option::Option<core::time::Duration>
 pub nika_verb_infer::InferInput::vision: alloc::vec::Vec<nika_verb_infer::VisionPart>

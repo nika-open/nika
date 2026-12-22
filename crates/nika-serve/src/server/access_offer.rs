@@ -62,11 +62,16 @@ pub(super) const WAITERS: usize = 8;
 /// the rest counted in `routes_omitted`.
 pub(super) const MAX_ROUTES: usize = 8;
 
-/// One request's bound: its wait for the reading slot and every reading it makes.
+/// One request's bound at the least: its wait for the reading slot and every reading it makes.
 const DEADLINE: Duration = Duration::from_secs(90);
 
-/// One session's bound, the adapter's start included.
-const READING: Duration = Duration::from_secs(30);
+/// One request's bound when one session may take `reading`: room for three of them, which is
+/// [`DEADLINE`] at the 30 s a session has unless the machine sets another wait
+/// (`NIKA_HARNESS_PROBE_SECS`, [`offer::reading_deadline`]). A longer wait would otherwise be
+/// cut by the request that asked for it (#2486).
+fn request_bound(reading: Duration) -> Duration {
+    DEADLINE.max(reading.saturating_mul(3))
+}
 
 /// How long an observed offer is served again before the route is asked anew.
 pub(super) const FRESH: Duration = Duration::from_secs(60);
@@ -156,7 +161,8 @@ pub(super) async fn handle(path: &str, state: Arc<AppState>) -> Response<Respons
     let Ok(_waiter) = Arc::clone(&state.access_offers.waiters).try_acquire_owned() else {
         return busy().into_response();
     };
-    match tokio::time::timeout(DEADLINE, answer(name, &state)).await {
+    let bound = request_bound(offer::reading_deadline());
+    match tokio::time::timeout(bound, answer(name, &state)).await {
         Ok(response) => response,
         Err(_) => super::route::request_timeout().into_response(),
     }
@@ -223,7 +229,8 @@ async fn answer(name: &str, state: &AppState) -> Response<ResponseBody> {
         let kept = if let Some(kept) = read.get(&key) {
             kept.clone()
         } else {
-            let answer = (door.reader())(seat.clone(), target.clone(), READING).await;
+            let bound = offer::reading_deadline();
+            let answer = (door.reader())(seat.clone(), target.clone(), bound).await;
             let observed = state.clock.now().timestamp();
             let kept = Kept::of(observed, answer);
             read.insert(key, kept.clone());

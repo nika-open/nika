@@ -309,6 +309,17 @@ pub fn trigger_of(phrase: &str) -> Option<TriggerRequirement> {
     trigger::requirement_of(phrase, false)
 }
 
+/// The words of the request `out` recorded as its trigger, when they say only what starts a run:
+/// a cadence whole (« every Monday at 9 ») or an arrival (« dès qu'un ticket arrive »). The record
+/// holds them and the bytes never do, so no judgment of the bytes owes them (#2419). None when no
+/// trigger was recorded, or when its words also name work (a file, a condition, a period the work
+/// covers).
+#[must_use]
+pub fn starting_words(out: &CompileOutcome) -> Option<&str> {
+    let words = out.requested_trigger.as_ref()?.source_hint.as_deref()?;
+    trigger::starts_only(words).then_some(words)
+}
+
 /// An outcome with nothing decided yet: incomplete, no candidate, the compiler's own identity.
 #[must_use]
 pub fn initial() -> CompileOutcome {

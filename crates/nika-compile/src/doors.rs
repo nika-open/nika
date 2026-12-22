@@ -17,6 +17,7 @@ use super::{
     plan::Plan,
 };
 use nika_compile_fidelity::{
+    fidelity::{files_per_item, local_deletes},
     literal::answered::{grant_host, grant_paths},
     sketch::same_caller,
 };
@@ -26,6 +27,7 @@ mod answered_paths;
 pub use answered_paths::{AnsweredPaths, native_answered_paths};
 /// The source-anchored revision of a base no semantic record binds: one destination in place.
 pub(crate) mod import;
+mod state_path;
 
 /// The strict admission contract, the legacy one, or none.
 pub(crate) fn admit_hot(
@@ -43,18 +45,37 @@ pub(crate) fn admit_hot(
             }
         }
         HotPolicy::Strict => {
-            let mut why = reading.hot_rejections();
-            why.extend(super::hot::rejections(intent, reading));
+            let why = strict_rejections(intent, reading);
             if why.is_empty() { Ok(()) } else { Err(why) }
         }
     }
 }
 
+/// Why the strict contract refuses a reading: the reader's own laws, a stated delete of files of
+/// this machine, which the assembler could only post to an endpoint nobody has, and a write of
+/// one file per item in a folder, which it could only write as one file.
+fn strict_rejections(intent: &str, reading: &Reading) -> Vec<String> {
+    let mut why = reading.hot_rejections();
+    why.extend(super::hot::rejections(intent, reading));
+    why.extend(local_deletes(intent, &reading.plan).map(|delete| {
+        format!(
+            "`{}` removes files of this machine, which no deterministic rule writes",
+            delete.evidence.trim()
+        )
+    }));
+    why.extend(files_per_item(&reading.plan).map(|write| {
+        format!(
+            "`{}` writes one file per item in a folder, which no deterministic rule writes",
+            write.evidence.trim()
+        )
+    }));
+    why
+}
+
 /// Under the strict contract, a lexical WARM may only settle an otherwise explicit reading.
 #[must_use]
 pub fn lexical_rest_is_explicit(intent: &str, reading: &Reading) -> bool {
-    let mut why = reading.hot_rejections();
-    why.extend(super::hot::rejections(intent, reading));
+    let why = strict_rejections(intent, reading);
     why.iter().all(|why| why.contains("ambiguous clause"))
 }
 
@@ -606,11 +627,20 @@ fn apply_native(
             }
         } else {
             open = true;
-            ask(question, out);
+            ask(question, &source, out);
         }
     }
     if !open {
         paths = grant_answered_paths(record, &mut source, out);
+        for question in record["questions"].as_array().into_iter().flatten() {
+            if state_path::misplaced(question, &source, out) {
+                open = true;
+                ask(question, &source, out);
+            }
+        }
+    }
+    if crate::approval::authored(&mut source, request, out) {
+        open = true;
     }
     // An unused envelope model is not a runtime requirement. Ask only when Check
     // proves language work remains, including parametric fan-out calls.
@@ -722,7 +752,7 @@ fn bake(source: &mut String, question: &Value, literal: &str, out: &mut CompileO
                     .join(" · ")
             ),
         );
-        ask(question, out);
+        ask(question, source, out);
         return false;
     }
     let value = if question["answer_type"] == "literal" {
@@ -733,6 +763,7 @@ fn bake(source: &mut String, question: &Value, literal: &str, out: &mut CompileO
             other => Value::String(other.to_string()),
         }
     };
+    let mut host = None;
     let baked = crate::edit::literal_projection(source.as_str()).and_then(|before| {
         let mut after = before.clone();
         after["const"][slug] = value.clone();
@@ -740,7 +771,8 @@ fn bake(source: &mut String, question: &Value, literal: &str, out: &mut CompileO
         // An answered endpoint also grants its host: the boundary is the compiler's to
         // complete from the answer, never the seat's to guess.
         let before = crate::edit::literal_projection(&edited)?;
-        if !grant_host(&mut after, slug, &value) {
+        host = grant_host(&mut after, slug, &value);
+        if host.is_none() {
             return Some(edited);
         }
         // A stated list is rewritten in place; an absent one has no slot, so the document is
@@ -759,6 +791,14 @@ fn bake(source: &mut String, question: &Value, literal: &str, out: &mut CompileO
             key,
             "Answer applied to the candidate's const.",
         );
+        if let Some(host) = host {
+            super::finding(
+                out,
+                DiagnosticKind::Applied,
+                "permits.net.http",
+                format!("Granted `{host}`, the host of your answer to `{key}`, and nothing wider."),
+            );
+        }
         true
     } else {
         super::finding(
@@ -817,8 +857,9 @@ fn grant_answered_paths(
     paths
 }
 
-/// Ask one recorded business question, mandatory.
-fn ask(question: &Value, out: &mut CompileOutcome) {
+/// Ask one recorded business question of `source`, mandatory. One that asks where the workflow
+/// keeps what it remembers offers its own state folder ([`state_path::proposal`]).
+fn ask(question: &Value, source: &str, out: &mut CompileOutcome) {
     let options = offers(question);
     let why = question["why"]
         .as_str()
@@ -830,6 +871,10 @@ fn ask(question: &Value, out: &mut CompileOutcome) {
     } else {
         let keys: Vec<&str> = options.iter().map(|o| o.key.as_str()).collect();
         format!("{why} Answer one of: {}.", keys.join(" · "))
+    };
+    let why = match state_path::proposal(question, source) {
+        Some(proposed) => format!("{why} {proposed}"),
+        None => why,
     };
     out.questions.push(super::CompileQuestion {
         key: question["key"].as_str().unwrap_or_default().to_owned(),

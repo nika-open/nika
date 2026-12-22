@@ -40,6 +40,7 @@ pub use example::example;
 use sink::{ExecutionSink, TraceNote, TraceSurface, surface_trace};
 
 mod budget;
+mod card_notes;
 pub(crate) mod ceiling;
 mod dry_run;
 mod epilogue;
@@ -673,11 +674,16 @@ fn composed_runtime(
         resumed_from,
         restore_from: _,
         restored,
+        standing,
     } = setup;
     // The files a resume put back are this run's again (F-P14): its ledger
     // adopts them, so a failure of this run quarantines them once more.
-    for path in &restored {
-        world.write_origins.adopt(path, put_back_file(path));
+    for (path, written) in &restored {
+        let file = put_back_file(path, written.as_deref());
+        world.write_origins.adopt(path, file);
+    }
+    for (path, copy) in &standing {
+        world.write_origins.copied(path, copy);
     }
     let inputs::ValidatedInputs {
         values: overrides,
@@ -947,6 +953,7 @@ fn scoped_clean_gate(
     json: bool,
     theme: Theme,
     (output_json, model_override, access_pin): (bool, Option<&str>, Option<&str>),
+    resumed: bool,
 ) -> Result<(RawWorkflow, CheckReport, BTreeMap<String, String>), u8> {
     let refuse = |wf, report, skills| {
         let out = crate::verbs::check::run_admitted_pair(
@@ -976,11 +983,15 @@ fn scoped_clean_gate(
         crate::verbs::check::overridden(wf, report, model_override, source.logical_path());
     // The MODELS rung as the check judges it: over the access rows and the plan the `--access`
     // pin freezes, so a seat's own model (`opencode/big-pickle`) resolves here as it does in
-    // the report a refusal would print (#2371).
+    // the report a refusal would print (#2371). A resumed run's finished tasks ask no model: what
+    // a provider still serves is judged once the journal is read (`unfinished_models_refusal`).
+    let models = if resumed {
+        nika_cli_host::oracle::resumed_models_audit(&wf, &report, access_pin)
+    } else {
+        nika_cli_host::oracle::models_audit(&wf, &report, access_pin)
+    };
     if !report.is_clean()
-        || !nika_cli_host::oracle::models_audit(&wf, &report, access_pin)
-            .findings
-            .is_empty()
+        || !models.findings.is_empty()
         || !nika_check::thinking_findings(&wf).is_empty()
         || !nika_check::capacity_findings(&wf).is_empty()
     {
@@ -1187,12 +1198,17 @@ async fn execute_output_json_lane(
             epilogue::resume_hint_line(file, p, pause, carry)
         );
     }
+    let gaps = epilogue::OutputGaps::of(wf, &outcome, scoped);
+    gaps.say_unmade();
+    gaps.say_unresolved();
     epilogue::print_resume_summary(&outcome, resumed, true);
     let verdict_line = if code == exit::PAUSED {
         outcome
             .paused
             .as_ref()
             .map(|p| epilogue::paused_envelope_line(p, carry))
+    } else if let Some(error) = finished_effect_unserved(&outcome.settlement) {
+        Some(epilogue::typed_envelope_line(&error.code, &error.message))
     } else if code != exit::OK {
         Some(epilogue::run_failure_envelope(
             sink.view(),
@@ -1320,12 +1336,13 @@ async fn execute_json_lane(
         identity.1,
         evidence,
         lanes.as_deref(),
-        runtime.resumed_from(),
+        (runtime.resumed_from()).map(|trace| (trace, runtime.workflow_changed())),
         gc,
     ) {
         eprintln!("nika run: settlement write failed: {e}");
         return RunVerdict::renderer_failed(trace_path, e.kind());
     }
+    epilogue::OutputGaps::of(wf, &outcome, scoped).say_unresolved();
     epilogue::print_resume_summary(&outcome, resumed, true);
     RunVerdict {
         code,
@@ -1367,9 +1384,6 @@ async fn execute_fold_lane(
         f.set_trace_recorded(trace_recorded);
         f.set_source_path(file);
         f.set_resume_carry(carry);
-        if let Some(hint) = epilogue::explore_hint_line(theme, file) {
-            f.set_explore_hint(hint);
-        }
         live_view_facts(&mut f, wf, prompts.clone());
     }
     // Plain's heartbeat keeps a piped local-model run from reading as a hang.
@@ -1403,24 +1417,9 @@ async fn execute_fold_lane(
         eprintln!("nika run: render state poisoned");
         return RunVerdict::bare(exit::ENV);
     };
-    let traces = (trace.path())
-        .filter(|_| trace_recorded)
-        .and_then(std::path::Path::parent);
-    sink.set_trace_recorded(trace_recorded);
-    sink.set_trace_folder(traces);
-    let recorded = trace_home::Recorded::of(traces);
-    if outputs {
-        // The door names `nika trace outputs` only where that verb finds this run's trace.
-        let here = recorded == trace_home::Recorded::Here;
-        sink.set_output_previews(epilogue::output_previews(&outcome.outputs, here));
-    }
-    if mode != RenderMode::Live {
-        sink.print_final();
-    }
-    if mode == RenderMode::Live {
-        let close = (recorded, outputs);
-        epilogue::print_flow_epilogue(sink.view(), &outcome.outputs, theme, file, close);
-    }
+    let kept = trace.path().filter(|_| trace_recorded);
+    let shown = (wf, &outcome, origins, scoped);
+    close_fold(&mut sink, shown, (theme, file), (mode, outputs), kept);
     fold_lane_verdict(
         &mut sink,
         (wf, report, origins),
@@ -1432,6 +1431,63 @@ async fn execute_fold_lane(
         (resumed, (ask, seat_of(runtime))),
         code,
     )
+}
+
+/// The fold lane's final frame, over the `trace` the run kept: the card with the run's outputs
+/// (or their names only, under `--no-outputs`), then the explore line. A close whose card lists
+/// no output says a missing one on stderr (#2557).
+fn close_fold(
+    sink: &mut FoldSink<std::io::Stdout>,
+    (wf, outcome, origins, scoped): (&RawWorkflow, &RunOutcome, &nika_runtime::WriteOrigins, bool),
+    (theme, file): (Theme, &str),
+    (mode, outputs): (RenderMode, bool),
+    trace: Option<&std::path::Path>,
+) {
+    let traces = trace.and_then(std::path::Path::parent);
+    sink.set_trace_recorded(trace.is_some());
+    sink.set_trace_folder(traces);
+    let recorded = trace_home::Recorded::of(traces);
+    let explore = epilogue::explore_hint_line(theme, file, trace);
+    let gaps = epilogue::OutputGaps::of(wf, outcome, scoped);
+    // The door names `nika trace outputs` only where that verb finds this run's trace.
+    let here = recorded == trace_home::Recorded::Here;
+    // A file that declares its outputs shows them, and `--task` shows its tasks' own results.
+    let previews = if wf.outputs.is_empty() && !scoped {
+        card_notes::end_of_print(sink.view(), recorded)
+    } else {
+        epilogue::output_previews(&outcome.outputs, &gaps, here)
+    };
+    let counted = card_notes::beside_the_counts(wf, outcome, sink.view());
+    let stood = card_notes::written_over(sink.view(), origins);
+    if mode == RenderMode::Live {
+        let rehearsal = example::try_rehearsal_slug(file);
+        let mut notes = counted;
+        notes.extend(epilogue::fruit_notes(
+            sink.view(),
+            recorded,
+            rehearsal,
+            &stood,
+        ));
+        if outputs {
+            notes.extend(previews);
+        } else {
+            notes.extend(epilogue::outputs_note(&outcome.outputs));
+        }
+        epilogue::print_flow_epilogue(sink.view(), theme, &notes, explore.as_deref());
+    } else {
+        if let Some(hint) = explore {
+            sink.set_explore_hint(hint);
+        }
+        sink.set_count_notes(counted);
+        sink.set_stood(stood);
+        if outputs {
+            sink.set_output_previews(previews);
+        }
+        sink.print_final();
+    }
+    if !(outputs && matches!(mode, RenderMode::Live | RenderMode::Plain)) {
+        gaps.say_unresolved();
+    }
 }
 
 /// The fold lane's last words (extracted · the fn-length wall): the
@@ -1639,7 +1695,8 @@ async fn drive(
 /// Whether a runtime error is one the OPERATOR can fix, said with the error's
 /// own teaching text and the ENVIRONMENT exit, never the contract-breach
 /// envelope: the launch refusals (a missing input · the `--access` gate
-/// D-2026-08-04-N1), and a project or MCP state file that changed while a run
+/// D-2026-08-04-N1 · a project file above the run that does not read), and a
+/// project or MCP state file that changed while a run
 /// ran that a schedule breach ended (NIKA-1713; every terminal frame settles
 /// the same code instead, with the same exit: [`guarded_file_changed`]), or a
 /// project file still as a refused run held it (the same code, before any
@@ -1653,6 +1710,7 @@ fn operator_can_fix(err: &RuntimeError) -> bool {
             | RuntimeError::AccessUnknownToken { .. }
             | RuntimeError::AccessUnavailable { .. }
             | RuntimeError::GuardedFileChanged { .. }
+            | RuntimeError::ProjectFileUnread { .. }
     )
 }
 
@@ -1663,6 +1721,16 @@ fn guarded_file_changed(settlement: &nika_event::settlement::RunSettlement) -> b
     use nika_error::codes::{NIKA_1713, lookup};
     settlement.cause == nika_event::settlement::RunCause::Refused
         && (settlement.error.as_ref()).is_some_and(|error| lookup(&error.code) == Some(NIKA_1713))
+}
+
+/// The error of a resumed run that stopped before a finished effect it cannot serve. The exit and
+/// the `--output json` envelope are those of a resume refused for the same reason before any task.
+fn finished_effect_unserved(
+    settlement: &nika_event::settlement::RunSettlement,
+) -> Option<&nika_event::settlement::SettlementError> {
+    let code = nika_dap::continuation::RefusedWhy::EffectNotServed.code();
+    let refused = settlement.cause == nika_event::settlement::RunCause::Refused;
+    (settlement.error.as_ref()).filter(|error| refused && error.code == code)
 }
 
 /// The runtime's verdict mapped to the exit code and the outcome — a launch
@@ -1698,6 +1766,9 @@ fn map_run_result(
                 RunState::Succeeded => exit::OK,
                 // A guarded file changed during the run (NIKA-1713): one exit on both paths.
                 RunState::Failed if guarded_file_changed(&outcome.settlement) => exit::ENV,
+                RunState::Failed if finished_effect_unserved(&outcome.settlement).is_some() => {
+                    exit::ENV
+                }
                 // `#[non_exhaustive]`: a state this binary does not know fails
                 // closed as the WORKFLOW code.
                 RunState::Failed | _ => exit::WORKFLOW,
@@ -1775,14 +1846,19 @@ fn trace_sink(no_trace_file: bool, world: &AdmittedWorld) -> TraceFileSink {
 
 /// Which file a resume put back at `path` (resolved from the project root,
 /// the working directory), so that a failure of this run quarantines that
-/// very file again: the quarantine moves nothing it cannot identify.
-fn put_back_file(path: &str) -> Option<nika_runtime::CreatedFile> {
+/// very file again: the quarantine moves nothing it cannot identify. `written`
+/// is the sha256 of the bytes the earlier run left in it, when it is known.
+fn put_back_file(path: &str, written: Option<&str>) -> Option<nika_runtime::CreatedFile> {
     use std::os::unix::fs::MetadataExt as _;
     let meta = std::fs::symlink_metadata(path)
         .ok()
         .filter(std::fs::Metadata::is_file)?;
     let identity = nika_kernel::fs::FileIdentity::new(meta.dev(), meta.ino(), meta.nlink());
-    Some(nika_runtime::CreatedFile::new(identity, meta.len()))
+    let file = nika_runtime::CreatedFile::new(identity, meta.len());
+    Some(match written {
+        Some(digest) => file.leaving(digest),
+        None => file,
+    })
 }
 
 #[cfg(test)]

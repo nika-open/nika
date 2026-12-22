@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use crate::authoring::{AuthoringContext, AuthoringSeat};
 use crate::trial::{Observed, Observer, Trial};
 
+use super::held::Held;
 use super::proof::Judged;
 use super::tools::Desk;
 use crate::change::{ProjectChangeSet, Witness};
@@ -277,18 +278,21 @@ const JUDGED_BYTES: usize = 256 * 1024;
 /// Keep the bytes a verification judged, redacted and bounded, as `verified/<sha256>.nika` under
 /// `dir`: the name is the digest the verify record carries, so a hold can be checked against its
 /// exact bytes once the candidate is rewritten. Kept once; best effort, as no verdict waits on it.
-pub(super) fn keep_judged(dir: &OwnedDir, source: &str) {
+/// The file is returned when it holds the exact bytes judged: neither redacted nor cut.
+pub(super) fn keep_judged(dir: &OwnedDir, source: &str) -> Option<String> {
     let name = format!("{}.nika", nika_compile::surface::sha256(source));
     let (text, _) = nika_cli_host::context_redaction::redact(source);
     let mut end = text.len().min(JUDGED_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    if let Ok(kept) = dir.create_below(&["verified"])
-        && !kept.exists(&name).unwrap_or(true)
-    {
-        let _ = kept.write_once(&name, text.get(..end).unwrap_or_default());
+    let bytes = text.get(..end).unwrap_or_default();
+    let kept = dir.create_below(&["verified"]).ok()?;
+    if !kept.exists(&name).ok()? {
+        kept.write_once(&name, bytes).ok()?;
     }
+    let file = kept.display_path().join(&name);
+    (bytes == source).then(|| file.display().to_string())
 }
 
 /// The judge a conversation's document faces: the seat and decision model a compile round of
@@ -318,6 +322,8 @@ pub(crate) struct Verified {
     /// with the witness of the bytes it read: what its proposal's basis keeps.
     read: BTreeMap<String, Witness>,
     observed: Observed,
+    /// What stopped the draft the last verification read, from its own check on.
+    held: Option<Held>,
     /// The trial of the last ready document, or why it came to no decision, with its words.
     tried: Option<(Result<native::Preview, String>, String)>,
 }
@@ -743,6 +749,7 @@ impl Desk for SessionDesk {
             .to_string();
         let declined = {
             let mut kept = kept(&self.verifier)?;
+            kept.held = None;
             if let Some((done, judged, doubt)) = kept.ready.clone()
                 && done == key
             {
@@ -758,6 +765,7 @@ impl Desk for SessionDesk {
             .map_err(|e| e.to_string())?;
         let audit = set.audits.first().ok_or("the candidate was not audited")?;
         if !audit.clean {
+            kept(&self.verifier)?.held = Some(Held::Check);
             return Err(failing(audit));
         }
         // Tried where nothing leaves: the pages its public GET sources answer, observed once for
@@ -767,6 +775,8 @@ impl Desk for SessionDesk {
         let lent = (self.root.clone(), jq.clone());
         let Trial { scoped, words, .. } = {
             let mut kept = kept(verifier)?;
+            // Its verdict says more; an error on the way there leaves this one.
+            kept.held = Some(Held::Unverified);
             crate::trial::prepare(source, stated, lent, &mut kept.observed, observe)
         };
         // The same verification a compile round of the request faces: the files its words name
@@ -782,12 +792,11 @@ impl Desk for SessionDesk {
             Some(&scoped),
         )
         .map_err(|e| e.to_string())?;
-        if let Some(dir) = &self.judged {
-            keep_judged(dir, source);
-        }
+        let file = (self.judged.as_ref()).and_then(|dir| keep_judged(dir, source));
         let (_, tried) = scoped.finish().into_parts();
         kept(verifier)?.keep(&out);
         if out.status != CompileStatus::Ready {
+            kept(verifier)?.held = Some(Held::Unconfirmed(file));
             return Err(findings(&out));
         }
         // A ready document whose trial came to no decision is never shown in silence: its
@@ -806,7 +815,7 @@ impl Desk for SessionDesk {
         let mut kept = kept(&self.verifier)?;
         let judged = Judged::ready(scope, source, &out);
         kept.ready = Some((key, judged.clone(), doubt.clone()));
-        kept.doubt = doubt;
+        (kept.doubt, kept.held) = (doubt, None);
         Ok(judged)
     }
 
@@ -839,6 +848,10 @@ impl Desk for SessionDesk {
 
     fn model_facts(&mut self, model: &str) -> Option<nika_session_change::work::ModelFacts> {
         nika_session_intelligence::reasoner::agent_model::model_facts(&self.probes, model)
+    }
+
+    fn held(&mut self) -> Option<Held> {
+        kept(&self.verifier).ok()?.held.take()
     }
 }
 

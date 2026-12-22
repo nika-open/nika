@@ -22,6 +22,13 @@ pub enum ChartError {
     DomainCollapsed { field: String },
     /// CHART-006 · a field expected numeric carried a string (or reverse).
     TypeMismatch { field: String, row: usize },
+    /// CHART-006 · a `timestamp` field carries something else than epoch milliseconds: `found`
+    /// says what it carries and how to turn it into them.
+    NotEpochMillis {
+        field: String,
+        row: usize,
+        found: String,
+    },
     /// CHART-007 · too many points for the declared soft cap.
     TooManyPoints { got: usize, cap: usize },
 }
@@ -36,7 +43,7 @@ impl ChartError {
             Self::NonFinite { .. } => "003",
             Self::InvalidSpec { .. } => "004",
             Self::DomainCollapsed { .. } => "005",
-            Self::TypeMismatch { .. } => "006",
+            Self::TypeMismatch { .. } | Self::NotEpochMillis { .. } => "006",
             Self::TooManyPoints { .. } => "007",
         }
     }
@@ -60,6 +67,11 @@ impl fmt::Display for ChartError {
             Self::TypeMismatch { field, row } => {
                 write!(f, "type mismatch in field `{field}` at row {row}")
             }
+            Self::NotEpochMillis { field, row, found } => write!(
+                f,
+                "`timestamp` reads Unix epoch milliseconds, a number; field `{field}` at row \
+                 {row} {found}"
+            ),
             Self::TooManyPoints { got, cap } => {
                 write!(f, "{got} points exceed the soft cap {cap}")
             }

@@ -125,7 +125,7 @@ fn the_seat_fix_names_the_live_pin_never_teaches_the_wrapper_as_a_pin() {
     let fix = unsigned.fix.as_deref().expect("a fix");
     assert!(fix.contains("sign in to Claude Code itself"), "{fix}");
     assert!(fix.contains("--access claude-code"), "{fix}");
-    // The authenticated seat on its newest measured release teaches nothing.
+    // The authenticated seat on its recommended release teaches nothing.
     let newest = nika_types::access::HarnessBoundary::for_seat("claude-code")
         .and_then(|row| row.releases.iter().max().copied())
         .expect("a measured release");
@@ -260,7 +260,7 @@ fn a_runtime_the_host_switch_hides_says_it_was_not_looked_for() {
     }
 }
 
-/// #2475 · a signed-in seat whose adapter is older than the newest release measured for this
+/// #2475 · a signed-in seat whose adapter is older than the release recommended for this
 /// engine is a warning whose fix names that release and the command that installs it: the
 /// models the seat lists are its adapter's own. On Codex it also says what each release
 /// serves: 2.16.1 runs `agent:` and `infer:`, and a Session conversation stays on 1.13.1, the
@@ -278,7 +278,7 @@ fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
         older.fix.as_deref(),
         Some(
             "its adapter lists only the models its own release knows; update it to \
-             @agentclientprotocol/codex-acp 2.16.1, the newest release measured for this \
+             @agentclientprotocol/codex-acp 2.16.1, the release recommended for this \
              engine: `npm i -g @agentclientprotocol/codex-acp@2.16.1`; 2.16.1 serves `agent:` and \
              `infer:`; a Session conversation is measured only on 1.13.1 and refuses on \
              2.16.1, so it stays on 1.13.1 until a newer release is measured for it"
@@ -298,7 +298,7 @@ fn an_older_seat_adapter_is_told_the_release_and_the_command_to_update_it() {
         behind.fix.as_deref(),
         Some(
             "its adapter lists only the models its own release knows; update it to \
-             @agentclientprotocol/claude-agent-acp 0.118.1, the newest release measured \
+             @agentclientprotocol/claude-agent-acp 0.118.1, the release recommended \
              for this engine: `npm i -g @agentclientprotocol/claude-agent-acp@0.118.1`"
         )
     );

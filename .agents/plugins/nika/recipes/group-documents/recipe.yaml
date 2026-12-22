@@ -1,0 +1,19 @@
+# Metadata of this recipe: what it is for, its shape and its evidence. The plugin's test
+# (scripts/tests/recipes.test.sh) checks waves, builtins and children against the binary.
+recipe: group-documents
+family: group-documents
+intent: Turn the rows of a table into one document per group, with no model.
+signals: [one per customer, one letter per client, reminders, statements, group by, late invoices, un mail par client, relance, factures en retard]
+skeleton: text + now → rows (convert) → documents (jq) → save ×N + recap
+tasks: 6
+waves: 4
+slow_waves: 0
+builtins: [nika:convert, nika:date, nika:jq, nika:read, nika:write]
+children: []
+knobs: [const.table, permits.fs.read, the filter the group and the text in documents, for_each.max_items, const.zone]
+pack_examples: [25-aggregate-by-key]
+template: aggregate-by-key
+checked: nika 0.129.0, nika check --json --native-strict, clean
+rehearsal: no model in it; 3 documents and a recap on the sample, 2 in a new folder once an invoice is paid, the recap alone when nothing is left, an unreadable amount stops the run
+measured: no live run yet, only the rehearsal above
+provenance: written for the plugin on 2026-12-21

@@ -618,10 +618,8 @@ fn a_connect_ends_within_its_one_bound_however_its_listing_pages() {
 /// byte left: NIKA-MCP-001, transient.
 #[test]
 fn an_unreachable_server_is_transient() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let addr = closed.local_addr().expect("its address");
-    drop(closed);
-    let url = vet_url("scripted", &format!("http://{addr}/mcp")).expect("a loopback URL");
+    // Port 1: privileged, so no other test ever listens there (#2355).
+    let url = vet_url("scripted", "http://127.0.0.1:1/mcp").expect("a loopback URL");
     let err = RemoteSession::open("scripted", &url, None, http(), WAIT, WAIT)
         .err()
         .expect("nothing listens there");
@@ -904,6 +902,26 @@ fn a_network_boundary_refusal_keeps_the_fetch_code_and_is_never_transient() {
     assert!(!err.is_transient());
     assert!(!err.to_string().contains("retry"), "{err}");
     assert!(server.seen().is_empty(), "nothing was sent");
+}
+
+/// An address refused for its scheme says so; one of the floor keeps its words.
+#[test]
+fn an_address_refused_for_its_scheme_says_so() {
+    for (url, says, never) in [
+        (
+            "ftp://mcp.example.com/",
+            "`ftp`, not `http` or `https`",
+            "resolves",
+        ),
+        ("http://10.0.0.1/", "private", "scheme"),
+    ] {
+        let blocked = HttpError::SsrfBlocked { url: url.into() };
+        let refusal = super::wire::net_refusal("scripted", &blocked).expect("a refusal");
+        assert_eq!(refusal.code(), Some("NIKA-SEC-005"));
+        let said = refusal.to_string();
+        assert!(said.contains(url) && said.contains(says), "{said}");
+        assert!(!said.contains(never), "{said}");
+    }
 }
 
 /// A call stopped in flight is a stopped outcome (sent, result unknown), the

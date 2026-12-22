@@ -11,6 +11,10 @@
 //! (allowed after a received 429 or 503) or the Session decides, by its own counted policy. An
 //! absent usage report remains an unknown charge; status alone does not establish zero billing.
 //! The [`TransportReport`] says what was sent: every dispatch of the call, one round-trip.
+//!
+//! One answer has a request sent once more, outside an allowance only: Anthropic's HTTP 400 on a
+//! thinking block that no longer matches its conversation, sent again without the blocks that do
+//! not match (`wire::anthropic`). The report counts both.
 
 mod billing;
 #[cfg(test)]
@@ -97,8 +101,8 @@ pub struct TransportReport {
     pub attempts: u32,
     /// Total wait between round-trips: zero, since the transport never re-sends.
     pub waited: Duration,
-    /// The HTTP status of every answer that was retried, in order: empty, since the
-    /// transport never re-sends.
+    /// The HTTP status of every answer that was retried, in order: empty, but for the one
+    /// refusal Anthropic's wire answers itself (module doc).
     pub statuses: Vec<u16>,
 }
 
@@ -124,6 +128,14 @@ impl TransportReport {
         }
         self.inference_calls.push(call);
         self.attempts = u32::try_from(self.inference_calls.len()).unwrap_or(u32::MAX);
+    }
+
+    /// Count the round-trip an answer of status `refused` had sent once more. The refused one
+    /// adds no [`Self::inference_calls`] entry: it sampled nothing, and an entry with no usage
+    /// would make the call's charge unknown.
+    pub(crate) fn asked_again(&mut self, refused: Option<u16>) {
+        self.attempts = (self.attempts).saturating_add(u32::from(refused.is_some()));
+        self.statuses.extend(refused);
     }
 
     /// Whether at least one round-trip was retried.

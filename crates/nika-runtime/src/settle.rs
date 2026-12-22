@@ -159,15 +159,18 @@ fn emit_approval(
 /// Settle one task in wave order · owns the pens (stamper + sink) ·
 /// inserts the result record. `pub(crate)`: the recover-await spine
 /// (`recover::settle_or_park` + the drain passes) settles through THIS
-/// one site — parked stories keep the same frames as live ones.
+/// one site — parked stories keep the same frames as live ones. Every error
+/// is masked here (`bags`), before the frame and the record hold it.
 pub(crate) fn settle(
-    finish: Finish,
+    mut finish: Finish,
+    bags: crate::bags::ValueBags<'_>,
     records: &mut BTreeMap<String, TaskRecord>,
     ok: &mut bool,
     cache_hits: &mut Vec<String>,
     stamper: &mut dyn Stamper,
     sink: &mut dyn EventSink,
 ) {
+    finish.settle.mask_errors_with(|| bags.guarded());
     let id = finish.id;
     // `output:` named bindings (spec 04) — the same map rides every
     // outcome: the evaluated values on success · all-`Null` on a

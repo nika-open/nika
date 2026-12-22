@@ -10,9 +10,10 @@
 //! return their values through a helper, its errors keep their code and their words, and the
 //! helper of a task whose timeout passes is closed while the run goes on.
 
-use std::io::{Read as _, Write as _};
+use std::io::{Read, Write as _};
 use std::path::Path;
-use std::process::{Output, Stdio};
+use std::process::{Child, Output, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -252,6 +253,38 @@ fn hold_after(after: &str) -> String {
     format!("  hold:\n    after: {{ {after}: terminal }}\n    exec: {{ shell: \"sleep 2\" }}\n")
 }
 
+/// `nika run <name> --json` going on in `dir`, with its stdout and its stderr, read while it
+/// writes them: a run's journal can be larger than a pipe holds, and a run nobody reads waits.
+fn start_run(dir: &Path, name: &str) -> (Child, [JoinHandle<Vec<u8>>; 2]) {
+    fn read(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut said = Vec::new();
+            pipe.read_to_end(&mut said).expect("its output");
+            said
+        })
+    }
+    let mut run = nika(dir)
+        .args(["run", name, "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the run starts");
+    let stdout = read(run.stdout.take().expect("its stdout"));
+    let stderr = read(run.stderr.take().expect("its stderr"));
+    (run, [stdout, stderr])
+}
+
+/// What a run [`start_run`] started wrote, and how it ended.
+fn ended(mut run: Child, outputs: [JoinHandle<Vec<u8>>; 2]) -> Output {
+    let status = run.wait().expect("the run ends");
+    let [stdout, stderr] = outputs.map(|output| output.join().expect("its output is read"));
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
+
 /// `source` written to `dir` as `name`, checked, then run with `--json`, and the helpers the
 /// run's process started: every child running the `nika` binary seen while it ran.
 fn run_seeing_helpers(dir: &Path, name: &str, source: &str) -> (Output, Vec<u32>) {
@@ -266,12 +299,7 @@ fn run_seeing_helpers(dir: &Path, name: &str, source: &str) -> (Output, Vec<u32>
         String::from_utf8_lossy(&checked.stdout),
         String::from_utf8_lossy(&checked.stderr)
     );
-    let mut run = nika(dir)
-        .args(["run", name, "--json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the run starts");
+    let (mut run, outputs) = start_run(dir, name);
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut helpers = Vec::new();
     while run.try_wait().expect("the run is looked at").is_none() && Instant::now() < deadline {
@@ -286,7 +314,7 @@ fn run_seeing_helpers(dir: &Path, name: &str, source: &str) -> (Output, Vec<u32>
         // Not left behind by a failed run of this test.
         let _ = run.kill();
     }
-    (run.wait_with_output().expect("the run ends"), helpers)
+    (ended(run, outputs), helpers)
 }
 
 /// A run's programs return their values through a helper the run started: a `nika:jq` task's,
@@ -391,12 +419,7 @@ fn a_run_evaluates_its_jq_in_a_helper_that_its_timeout_closes() {
         hold_after("long").replace("sleep 2", "sleep 6")
     );
     std::fs::write(dir.path().join("long.nika"), source).expect("the workflow");
-    let mut run = nika(dir.path())
-        .args(["run", "long.nika", "--json"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the run starts");
+    let (mut run, outputs) = start_run(dir.path(), "long.nika");
     let deadline = Instant::now() + Duration::from_secs(60);
     let helpers = loop {
         let helpers = nika_children(run.id());
@@ -422,7 +445,7 @@ fn a_run_evaluates_its_jq_in_a_helper_that_its_timeout_closes() {
         // Not left behind, busy, by a failed run of this test.
         let _ = run.kill();
     }
-    let ran = run.wait_with_output().expect("the run ends");
+    let ran = ended(run, outputs);
     assert!(closed, "the helper is closed");
     assert!(running, "the run still went on once its helper was closed");
     assert_eq!(ran.status.code(), Some(1), "a failed run: {ran:?}");

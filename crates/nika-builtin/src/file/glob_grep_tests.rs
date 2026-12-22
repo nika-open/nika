@@ -6,6 +6,7 @@
 //! child module of `file`, so the private helpers (`dropped_warning` ·
 //! `split_pattern_root` · `simple_glob` · …) are reachable through `super::*`.
 
+use nika_fs::TokioFs;
 use nika_kernel_mock::MockFs;
 
 use super::*;
@@ -567,4 +568,198 @@ async fn a_project_wide_glob_leaves_a_state_folder_out_without_a_word() {
     .await
     .expect("a walk rooted in the folder");
     assert_eq!(globbed.paths, serde_json::json!(["./.nika/state/me/x"]));
+}
+
+/// A project on disk: a hidden folder beside the visible one, and files no UTF-8 search reads.
+fn project_with_hidden_folders() -> std::path::PathBuf {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("nika-skipped-{}-{at}", std::process::id()));
+    for (path, bytes) in [
+        ("app.yml", &b"a: 1\n"[..]),
+        ("docs/b.yml", b"a: 2\n"),
+        (".github/workflows/ci.yml", b"a: 3\n"),
+        ("docs/.cache/c.yml", b"a: 4\n"),
+        (".git/config.yml", b"a: 5\n"),
+        (".nika/runs/r.yml", b"a: 6\n"),
+        ("docs/latin1.csv", b"caf\xe9\n"),
+        ("docs/photo.png", b"\x89PNG\x00\x00"),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().expect("a parent")).expect("folders");
+        std::fs::write(file, bytes).expect("a file");
+    }
+    dir
+}
+
+/// #2440 · a job that audits a repository's workflows reported « nothing found » on a folder it
+/// never entered: the value is the same, and the warning names the folder and the way in.
+#[tokio::test]
+async fn a_glob_says_which_hidden_folders_it_did_not_enter() {
+    let dir = project_with_hidden_folders();
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    let glob = |args: serde_json::Value| async move {
+        glob_reported(&TokioFs, &FsBoundary::unbounded(), &self::args(args))
+            .await
+            .expect("the walk succeeds")
+    };
+    let found = glob(serde_json::json!({ "pattern": at("**/*.yml") })).await;
+    assert_eq!(
+        found.paths,
+        serde_json::json!([at("app.yml"), at("docs/b.yml")])
+    );
+    let said = found.warning.expect("a warning");
+    assert!(
+        said.contains("2 folders were skipped")
+            && said.contains(&at(".github"))
+            && said.contains(&at("docs/.cache"))
+            && said.contains(&format!("`{}/**`", at(".github"))),
+        "{said}"
+    );
+    assert!(
+        !said.contains("/.git,") && !said.contains(".nika"),
+        "{said}"
+    );
+    // The way in it names reads the folder.
+    let inside = glob(serde_json::json!({ "pattern": at(".github/**/*.yml") })).await;
+    assert_eq!(
+        inside.paths,
+        serde_json::json!([at(".github/workflows/ci.yml")])
+    );
+    assert_eq!(inside.warning, None);
+    // A pattern that could match nothing in a hidden folder says nothing of it, and an
+    // exclusion is the author's own.
+    for elsewhere in ["*.yml", "docs/*.yml", "docs/{b,c}.yml"] {
+        let quiet = glob(serde_json::json!({ "pattern": at(elsewhere) })).await;
+        assert_eq!(quiet.warning, None, "{elsewhere}");
+    }
+    let excluded = glob(serde_json::json!({
+        "pattern": at("**/*.yml"), "exclude": ["**/.github/**", "**/.cache"]
+    }))
+    .await;
+    assert_eq!(excluded.warning, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2440 · a search of old documents says which files it could not read as text.
+#[tokio::test]
+async fn a_grep_says_which_files_it_did_not_search() {
+    let dir = project_with_hidden_folders();
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    let grep = |path: String| async move {
+        super::grep_reported(
+            &TokioFs,
+            &FsBoundary::unbounded(),
+            &args(serde_json::json!({ "pattern": "a: |caf", "path": path })),
+        )
+        .await
+        .expect("the search succeeds")
+    };
+    let found = grep(dir.to_string_lossy().into_owned()).await;
+    assert_eq!(hit_paths(&found.hits), [at("app.yml"), at("docs/b.yml")]);
+    let said = found.warning.expect("a warning");
+    for part in [
+        "2 files were skipped".to_owned(),
+        format!("1 in another encoding ({})", at("docs/latin1.csv")),
+        format!("1 binary ({})", at("docs/photo.png")),
+        "2 folders were skipped".to_owned(),
+        format!("`path: {}`", at(".github")),
+    ] {
+        assert!(said.contains(&part), "{part} — {said}");
+    }
+    let inside = grep(at(".github")).await;
+    assert_eq!(hit_paths(&inside.hits), [at(".github/workflows/ci.yml")]);
+    assert_eq!(inside.warning, None);
+    // The one file named is searched, or said.
+    let one = grep(at("docs/latin1.csv")).await;
+    assert_eq!(one.hits, serde_json::json!([]));
+    assert!(
+        one.warning
+            .expect("a warning")
+            .contains("1 file was skipped")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2581 · braces in the folder a pattern starts from are part of its name. What is walked and
+/// found stays as it is. A glob that finds no such folder says so, and says it nowhere else.
+#[tokio::test]
+async fn a_glob_with_no_folder_to_start_from_says_that_its_name_keeps_the_braces() {
+    let dir = project_with_hidden_folders();
+    std::fs::create_dir_all(dir.join("docs/{{slug}}")).expect("a folder");
+    std::fs::write(dir.join("docs/{{slug}}/d.yml"), "a: 7\n").expect("a file");
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    let says = |folder: &str| {
+        format!(
+            "nika:glob found no folder `{}` · braces choose between file names, never between the \
+             folders a search starts from: for several folders, write one nika:glob per folder",
+            at(folder)
+        )
+    };
+    for (pattern, found, folder) in [
+        ("{docs,app}/*.yml", None, Some("{docs,app}")),
+        ("docs/{{slug}}/*.yml", Some("docs/{{slug}}/d.yml"), None),
+        ("docs/{{name}}/*.yml", None, Some("docs/{{name}}")),
+        // The folder is there and holds no such file; or it is not, and has no braces.
+        ("docs/{{slug}}/*.md", None, None),
+        ("gone/*.yml", None, None),
+        // Read as a pattern: in a file name, and in any part after the first sign.
+        ("docs/{a,b}.yml", Some("docs/b.yml"), None),
+        ("docs/{x,y}.yml", None, None),
+        ("d*/{b,c}.yml", Some("docs/b.yml"), None),
+    ] {
+        let asked = args(serde_json::json!({ "pattern": at(pattern) }));
+        let globbed = glob_reported(&TokioFs, &FsBoundary::unbounded(), &asked)
+            .await
+            .expect("the walk succeeds");
+        let found: Vec<String> = found.map(at).into_iter().collect();
+        assert_eq!(globbed.paths, serde_json::json!(found), "{pattern}");
+        assert_eq!(globbed.warning, folder.map(says), "{pattern}");
+    }
+    let grep = |pattern: &'static str, path: String| async move {
+        let asked = args(serde_json::json!({ "pattern": pattern, "path": path }));
+        super::grep_reported(&TokioFs, &FsBoundary::unbounded(), &asked).await
+    };
+    // `nika:grep` starts from the folder it is given: no line matches, and that is all.
+    let none = grep("absent", at("docs/{{slug}}")).await.expect("a walk");
+    assert_eq!(none.hits, serde_json::json!([]));
+    assert_eq!(none.warning, None);
+    let some = grep("a: 7", at("docs/{{slug}}")).await.expect("a walk");
+    assert_eq!(hit_paths(&some.hits), [at("docs/{{slug}}/d.yml")]);
+    assert_eq!(some.warning, None);
+    // A search of a folder that is not there fails, and names it.
+    let gone = grep("a: 1", at("{docs,app}")).await;
+    assert!(
+        matches!(&gone, Err(f) if f.code == "NIKA-BUILTIN-GREP-001"
+            && f.message.contains("{docs,app}")),
+        "a missing folder answers with a refusal"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #2440 · a hidden folder is named only when the pattern could have matched inside it.
+#[test]
+fn a_pattern_reaches_a_hidden_folder_part_by_part() {
+    let reaches =
+        |pattern: &str, folder: &str| super::skipped::may_hold_a_match(pattern, Path::new(folder));
+    for (pattern, folder) in [
+        ("**/*.yml", ".github"),
+        ("**/*.yml", "docs/.cache"),
+        ("docs/**", "docs/.cache"),
+        ("*/*.yml", ".github"),
+        ("*/.cache/*.yml", "docs/.cache"),
+        ("{docs/a,.github}/*.yml", ".github"),
+    ] {
+        assert!(reaches(pattern, folder), "{pattern} in {folder}");
+    }
+    for (pattern, folder) in [
+        ("*.yml", ".github"),
+        ("docs/*.yml", ".github"),
+        ("docs/*.yml", "docs/.cache"),
+        ("docs/**", ".github"),
+        ("*/.cache/*.yml", "docs/.other"),
+    ] {
+        assert!(!reaches(pattern, folder), "{pattern} in {folder}");
+    }
 }

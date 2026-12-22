@@ -384,7 +384,6 @@ async fn prepare_claim(
     let Some(project) = state.project.get().cloned() else {
         return Ok(None);
     };
-    let service = state.service;
     let coordinator = state.coordinator.clone();
     let store = Arc::clone(&state.schedules);
     let clock = Arc::clone(&state.clock);
@@ -399,14 +398,9 @@ async fn prepare_claim(
         {
             return Ok(None);
         }
-        let admitted = service
-            .admit_with_model_override_over(
-                &project,
-                Path::new(candidate.schedule.definition.workflow()),
-                None,
-                &super::admission_probes(),
-            )
-            .map_err(|_| ServerError::ScheduledAdmission)?;
+        let Some(admitted) = admitted_at_fire(&state_for_ledger, &project, &candidate)? else {
+            return Ok(None);
+        };
         // The declared inputs are bound on EVERY fire against the workflow
         // as admitted now (#1370): the same coercion and admission law as
         // `POST /v1/jobs`, judged after the file may have changed. A refusal
@@ -470,6 +464,37 @@ async fn prepare_claim(
     })
     .await
     .map_err(|_| ServerError::BlockingTask)?
+}
+
+/// The candidate's workflow admitted as it stands at fire time, or `None` when the check refuses
+/// it: the schedule then carries the finding itself (the file, the task and its way out), for the
+/// file may be there, unchanged since it was scheduled, and still be refused by this version or
+/// by this host. The slot stays due, as for any refusal at admission.
+fn admitted_at_fire(
+    state: &AuthorityState,
+    project: &nika_fs::OwnedDir,
+    candidate: &FireCandidate,
+) -> Result<Option<nika_execution::AdmittedExecution>, ServerError> {
+    let definition = &candidate.schedule.definition;
+    let admitted = state.service.admit_with_model_override_over(
+        project,
+        Path::new(definition.workflow()),
+        None,
+        &super::admission_probes(),
+    );
+    match admitted {
+        Ok(admitted) => Ok(Some(admitted)),
+        Err(error @ nika_execution::ExecutionError::CheckFailed { .. }) => {
+            let (_, why) = super::error::diagnose_capture(&error);
+            let reason = format!(
+                "the workflow could not be admitted at fire time — {why} · the resident keeps running · the next slot re-tries once the file admits"
+            );
+            let key = schedule_key(candidate.schedule.origin, definition.id());
+            record_fire_refusal(state, &key, &reason);
+            Ok(None)
+        }
+        Err(_) => Err(ServerError::ScheduledAdmission),
+    }
 }
 
 /// The job origin a fire carries (split out of `prepare_claim` at the 100-line ratchet): its

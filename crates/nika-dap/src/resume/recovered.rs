@@ -8,7 +8,9 @@
 //! engine journaled without `outcome` is recovered when its leg journaled
 //! `task_recovered` for that task just before it.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use nika_event::{Event, EventKind};
 use nika_runtime::TaskErrorRecord;
@@ -16,34 +18,38 @@ use nika_runtime::resume::{PriorRecovery, PriorSuccess, fields, withholds_bytes}
 use serde_json::Value;
 
 use super::{int_field, str_field};
+use crate::spill::held::{HeldValues, Unheld};
 
 /// The `task_items` pages a leg journaled, kept per task until the task's
 /// terminal frame takes them.
 #[derive(Default)]
 pub(super) struct ItemPages {
-    pages: BTreeMap<String, BTreeMap<i64, String>>,
+    pages: BTreeMap<String, BTreeMap<i64, Result<String, Unheld>>>,
 }
 
 impl ItemPages {
     /// Read one frame. A `task_items` page is kept for its task; the task's
     /// start forgets the pages an earlier occurrence left, and its terminal
     /// frame takes the pages kept for it, in page order; a new leg forgets
-    /// every page.
-    pub(super) fn read(&mut self, event: &Event) -> Vec<String> {
+    /// every page. A page `kept` cannot hold is an error once the task ends.
+    pub(super) fn read(
+        &mut self,
+        event: &Event,
+        kept: &mut HeldValues,
+    ) -> Result<Vec<String>, Unheld> {
         match event.kind {
             EventKind::WorkflowStarted => {
                 self.pages.clear();
-                Vec::new()
+                Ok(Vec::new())
             }
             EventKind::TaskItems => {
-                let (task, items) = (str_field(event, "task"), str_field(event, "items"));
-                if let (Some(task), Some(page), Some(items)) =
-                    (task, int_field(event, "page"), items)
-                {
-                    let kept = self.pages.entry(task.to_owned()).or_default();
-                    kept.insert(page, items.to_owned());
+                let (task, page) = (str_field(event, "task"), int_field(event, "page"));
+                let items = kept.text(event, "items").transpose();
+                if let (Some(task), Some(page), Some(items)) = (task, page, items) {
+                    let of_task = self.pages.entry(task.to_owned()).or_default();
+                    of_task.insert(page, items.map(Cow::into_owned));
                 }
-                Vec::new()
+                Ok(Vec::new())
             }
             EventKind::TaskStarted
             | EventKind::TaskCompleted
@@ -52,29 +58,35 @@ impl ItemPages {
             | EventKind::TaskSkipped
             | EventKind::TaskCancelled => (str_field(event, "task"))
                 .and_then(|task| self.pages.remove(task))
-                .map(|pages| pages.into_values().collect())
-                .unwrap_or_default(),
-            _ => Vec::new(),
+                .map_or(Ok(Vec::new()), |pages| pages.into_values().collect()),
+            _ => Ok(Vec::new()),
         }
     }
 }
 
+/// What a success journaled: its value, shared by every record of the same one, and its
+/// recovered mark.
+pub(super) type Recorded = (Arc<Value>, Option<PriorRecovery>);
+
 /// The journaled value of `event` and its recovered mark. A record that
 /// journals no `output` reads as `null` when it is recovered (its mark then
 /// holds no value); `None` when the value does not read back, or is absent
-/// from a record that is not recovered.
+/// from a record that is not recovered. [`Unheld`] when `kept` cannot hold it.
 pub(super) fn read(
     event: &Event,
     before: &[Event],
     pages: &[String],
-) -> Option<(Value, Option<PriorRecovery>)> {
-    if let Some(text) = str_field(event, fields::OUTPUT) {
-        let output: Value = serde_json::from_str(text).ok()?;
-        let recovery = mark(event, before, pages, &output);
-        Some((output, recovery))
+    kept: &mut HeldValues,
+) -> Result<Option<Recorded>, Unheld> {
+    if str_field(event, fields::OUTPUT).is_some() {
+        let Some(output) = kept.output(event)? else {
+            return Ok(None);
+        };
+        let recovery = mark(event, before, pages, &output, kept)?;
+        Ok(Some((output, recovery)))
     } else {
-        let recovery = mark(event, before, pages, &Value::Null)?;
-        Some((Value::Null, Some(recovery.with_output_held(false))))
+        let recovery = mark(event, before, pages, &Value::Null, kept)?;
+        Ok(recovery.map(|mark| (Arc::new(Value::Null), Some(mark.with_output_held(false)))))
     }
 }
 
@@ -88,33 +100,38 @@ pub(super) fn mark(
     before: &[Event],
     pages: &[String],
     output: &Value,
-) -> Option<PriorRecovery> {
-    let task = str_field(event, "task")?;
-    let (recovered_from, attempts) = match str_field(event, "outcome") {
-        Some(outcome) => recorded(outcome, before, task)?,
-        None if event.kind == EventKind::TaskCompleted => {
+    kept: &mut HeldValues,
+) -> Result<Option<PriorRecovery>, Unheld> {
+    let outcome = kept.outcome(event)?;
+    let recovered = str_field(event, "task").and_then(|task| {
+        if str_field(event, "outcome").is_some() {
+            recorded(outcome.as_deref()?, before, task)
+        } else if event.kind == EventKind::TaskCompleted {
             let code = earlier_engine_code(before, task)?;
-            (TaskErrorRecord::new(code, "", false), 1)
+            Some((TaskErrorRecord::new(code, "", false), 1))
+        } else {
+            None
         }
-        None => return None,
+    });
+    let Some((recovered_from, attempts)) = recovered else {
+        return Ok(None);
     };
-    let items = items_text(event, pages);
+    let items = items_text(event, pages, kept)?;
     let rows = items.as_deref().map(recovered_rows).unwrap_or_default();
     let text = |key: &str| str_field(event, key).map(str::to_owned);
-    Some(
+    Ok(Some(
         PriorRecovery::new(recovered_from, attempts)
             .with_def_hash_core(text(fields::DEF_HASH_CORE))
             .with_recover_identity(text(fields::RECOVER_IDENTITY))
             .with_rows(rows, items)
             .with_output_held(!withholds_bytes(output)),
-    )
+    ))
 }
 
-/// The repaired error and the attempts of an `outcome` text that reads
+/// The repaired error and the attempts of an `outcome` that reads
 /// `success`/`recovered`; `None` for any other outcome. An outcome that names
 /// no readable error takes the code of the leg's `task_recovered` frame.
-fn recorded(text: &str, before: &[Event], task: &str) -> Option<(TaskErrorRecord, u32)> {
-    let outcome: Value = serde_json::from_str(text).ok()?;
+fn recorded(outcome: &Value, before: &[Event], task: &str) -> Option<(TaskErrorRecord, u32)> {
     let class = outcome.get("class").and_then(Value::as_str);
     let cause = outcome.get("cause").and_then(Value::as_str);
     if (class, cause) != (Some("success"), Some("recovered")) {
@@ -209,20 +226,26 @@ pub(super) fn failed(
     event: &Event,
     pages: &[String],
     recipe: u32,
-) -> Option<(String, PriorSuccess)> {
-    let task = str_field(event, "task")?;
-    let repaired = serde_json::from_str::<Value>(str_field(event, fields::RECOVERED_FROM)?).ok()?;
-    let error = error_record(&repaired)?;
-    let (def, input) = (
-        str_field(event, fields::DEF_HASH)?,
-        str_field(event, fields::INPUT_HASH)?,
-    );
-    let attempts = (str_field(event, "outcome"))
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    kept: &mut HeldValues,
+) -> Result<Option<(String, PriorSuccess)>, Unheld> {
+    let (Some(task), Some(def), Some(input)) = (
+        str_field(event, "task"),
+        str_field(event, fields::DEF_HASH),
+        str_field(event, fields::INPUT_HASH),
+    ) else {
+        return Ok(None);
+    };
+    let repaired = kept.text(event, fields::RECOVERED_FROM)?;
+    let error = (repaired.and_then(|text| serde_json::from_str::<Value>(&text).ok()))
+        .and_then(|repaired| error_record(&repaired));
+    let Some(error) = error else {
+        return Ok(None);
+    };
+    let attempts = (kept.outcome(event)?)
         .and_then(|outcome| outcome.get("payload")?.get("attempts")?.as_u64())
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(1);
-    let items = items_text(event, pages);
+    let items = items_text(event, pages, kept)?;
     let rows = items.as_deref().map(recovered_rows).unwrap_or_default();
     let mark = PriorRecovery::new(error, attempts)
         .with_def_hash_core(str_field(event, fields::DEF_HASH_CORE).map(str::to_owned))
@@ -230,7 +253,7 @@ pub(super) fn failed(
         .with_recipe(recipe)
         .into_failed();
     let prior = PriorSuccess::new(def.to_owned(), input.to_owned(), Value::Null);
-    Some((task.to_owned(), prior.with_recovery(Some(mark))))
+    Ok(Some((task.to_owned(), prior.with_recovery(Some(mark)))))
 }
 
 /// The key recipe the `workflow_started` frame `event` declares for its
@@ -284,10 +307,17 @@ pub(super) fn holds_action_rows(output: &Value, mark: &PriorRecovery) -> bool {
 /// `items` field, or the `pages` its leg journaled before it when the frame
 /// counts that many (`items_pages`). `None` off a fan-out, and where a page
 /// is missing or does not read back.
-fn items_text(event: &Event, pages: &[String]) -> Option<String> {
-    if let Some(inline) = str_field(event, "items") {
-        return Some(inline.to_owned());
-    }
+fn items_text(
+    event: &Event,
+    pages: &[String],
+    kept: &mut HeldValues,
+) -> Result<Option<String>, Unheld> {
+    let inline = kept.text(event, "items")?.map(Cow::into_owned);
+    Ok(inline.or_else(|| paged_items(event, pages)))
+}
+
+/// The rows of `pages`, when they are as many as `event` counts.
+fn paged_items(event: &Event, pages: &[String]) -> Option<String> {
     let count = usize::try_from(int_field(event, "items_pages")?).ok()?;
     if count != pages.len() {
         return None;

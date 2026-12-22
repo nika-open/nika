@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 // scoped: see the module doc — a persistent pipe, tokio unavailable here.
 #[allow(clippy::disallowed_types)]
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,16 @@ use crate::pin::{McpToolDef, PinError};
 /// How much of the child's stderr the session keeps (the tail) for the
 /// transport error — enough for a launcher's last complaint, never a log.
 const STDERR_TAIL_BYTES: usize = 4096;
+
+/// The most bytes of lines the reader thread holds ahead of a reply wait:
+/// eight at the line ceiling. A server writes whenever it likes and nothing
+/// reads its lines between two calls, so past this the session ends instead
+/// of keeping them. A wait skips one line's worth at most, so more than this
+/// is never read anyway, but for the late replies of stopped calls.
+const MAX_AHEAD_BYTES: u64 = 8 * crate::MAX_MSG_BYTES;
+
+/// What one held line costs beside its bytes, so that empty ones count too.
+const LINE_COST: u64 = 64;
 
 /// How many stopped calls a session remembers, so that their late replies
 /// are dropped without counting against a later wait's byte budget.
@@ -214,6 +225,31 @@ enum Line {
     Eof,
 }
 
+/// The lines the reader thread holds ahead of a reply wait, and what they
+/// cost, counted by [`pump_lines`] as it reads them.
+struct Ahead {
+    rx: mpsc::Receiver<Line>,
+    held: Arc<AtomicU64>,
+}
+
+impl Ahead {
+    /// The next line, waited for at most `wait`.
+    fn next(&self, wait: Duration) -> Result<Line, mpsc::RecvTimeoutError> {
+        let line = self.rx.recv_timeout(wait)?;
+        if let Line::Text(text) = &line {
+            self.held.fetch_sub(line_cost(text), Ordering::SeqCst);
+        }
+        Ok(line)
+    }
+}
+
+/// What holding `text` costs.
+fn line_cost(text: &str) -> u64 {
+    u64::try_from(text.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(LINE_COST)
+}
+
 /// Why a reply wait ended without its reply.
 enum Unanswered {
     /// The pipe failed: unreadable, closed, or too many bytes of other
@@ -253,7 +289,7 @@ type StderrTail = Arc<Mutex<VecDeque<u8>>>;
 pub struct StdioSession {
     server: String,
     child: KillOnDrop,
-    rx: mpsc::Receiver<Line>,
+    ahead: Ahead,
     stderr: StderrTail,
     /// The confinement receipt (`sandboxed (seatbelt · net deny)`) — named
     /// in every transport failure so a sandbox kill is never a mystery.
@@ -309,11 +345,11 @@ impl StdioSession {
     ) -> Result<Self, PinError> {
         let confinement = crate::sandbox::sandbox_note(sandbox.backend(), &config.network);
         let unconfined = (sandbox.backend() == "noop").then(|| confinement.clone());
-        let (child, rx, stderr) = spawn(config, sandbox, (policy, project_dir), denied)?;
+        let (child, ahead, stderr) = spawn(config, sandbox, (policy, project_dir), denied)?;
         let mut session = Self {
             server: config.name.clone(),
             child,
-            rx,
+            ahead,
             stderr,
             confinement,
             unconfined,
@@ -364,17 +400,10 @@ impl StdioSession {
         PinError::Transport { server, why }
     }
 
-    /// The child's stderr tail so far (lossy UTF-8 · whitespace-trimmed ·
-    /// newlines folded), or `None` when it wrote nothing.
+    /// The child's stderr tail so far ([`told`]).
     fn stderr_tail(&self) -> Option<String> {
         let mut buf = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = String::from_utf8_lossy(buf.make_contiguous()).into_owned();
-        let folded: Vec<&str> = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
-        (!folded.is_empty()).then(|| folded.join(" ⏎ "))
+        told(buf.make_contiguous())
     }
 
     fn transport(&self, why: String) -> PinError {
@@ -423,7 +452,7 @@ impl StdioSession {
             } else {
                 left
             };
-            match self.rx.recv_timeout(wait) {
+            match self.ahead.next(wait) {
                 Ok(Line::Text(text)) => {
                     let msg: Value = serde_json::from_str(&text).map_err(|e| {
                         Unanswered::Failed(self.transport(format!("a reply is not JSON: {e}")))
@@ -630,7 +659,7 @@ fn spawn(
     sandbox: &Arc<dyn CommandSandbox>,
     (policy, project_dir): (SandboxPolicy, &Path),
     denied: &[String],
-) -> Result<(KillOnDrop, mpsc::Receiver<Line>, StderrTail), PinError> {
+) -> Result<(KillOnDrop, Ahead, StderrTail), PinError> {
     let transport = |why: String| PinError::Transport {
         server: config.name.clone(),
         why,
@@ -696,11 +725,16 @@ fn spawn(
         .take()
         .ok_or_else(|| transport("the child's stderr was not piped".to_owned()))?;
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || pump_lines(stdout, &tx));
+    let held = Arc::new(AtomicU64::new(0));
+    let ahead = Ahead {
+        rx,
+        held: Arc::clone(&held),
+    };
+    std::thread::spawn(move || pump_lines(stdout, &tx, &held));
     let tail: StderrTail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_BYTES)));
     let sink = Arc::clone(&tail);
     std::thread::spawn(move || drain_tail(stderr, &sink));
-    Ok((KillOnDrop(child, egress), rx, tail))
+    Ok((KillOnDrop(child, egress), ahead, tail))
 }
 
 /// The network allowlist's enforcement half (ADR-095 Layer 6 · the exec
@@ -762,8 +796,10 @@ fn apply_env_scrub(cmd: &mut Command) {
 /// (the same 8 MiB ceiling as the server pump — a runaway line is a
 /// transport failure, never an unbounded allocation). The sender is owned
 /// by the reader thread and borrowed here so a disconnected client simply
-/// ends the loop.
-fn pump_lines(stdout: impl Read, tx: &mpsc::Sender<Line>) {
+/// ends the loop. `held` counts what waits in the channel: past
+/// [`MAX_AHEAD_BYTES`] the reading stops, the pipe closes and the next wait
+/// says why.
+fn pump_lines(stdout: impl Read, tx: &mpsc::Sender<Line>, held: &AtomicU64) {
     let mut reader = BufReader::new(stdout);
     let mut buf: Vec<u8> = Vec::new();
     loop {
@@ -794,6 +830,16 @@ fn pump_lines(stdout: impl Read, tx: &mpsc::Sender<Line>) {
         }
         match String::from_utf8(buf.clone()) {
             Ok(text) => {
+                let cost = line_cost(&text);
+                // Only this thread adds, so the room it finds is still there when it does.
+                if held.load(Ordering::SeqCst).saturating_add(cost) > MAX_AHEAD_BYTES {
+                    let _ = tx.send(Line::Failed(format!(
+                        "the server wrote more than {MAX_AHEAD_BYTES} bytes that no request \
+                         waited for"
+                    )));
+                    return;
+                }
+                held.fetch_add(cost, Ordering::SeqCst);
                 if tx.send(Line::Text(text)).is_err() {
                     return; // the client went away — stop quietly
                 }
@@ -804,6 +850,26 @@ fn pump_lines(stdout: impl Read, tx: &mpsc::Sender<Line>) {
             }
         }
     }
+}
+
+/// The words of a stderr tail (lossy UTF-8 · whitespace-trimmed · newlines
+/// folded), or `None` when it holds none. A full tail has lost its beginning:
+/// an ellipsis stands there, right before its first whole character.
+fn told(tail: &[u8]) -> Option<String> {
+    let (cut, tail) = if tail.len() < STDERR_TAIL_BYTES {
+        ("", tail)
+    } else {
+        let goes_on = |byte: &&u8| **byte & 0xC0 == 0x80;
+        let broken = tail.iter().take(3).take_while(goes_on).count();
+        ("…", &tail[broken..])
+    };
+    let text = String::from_utf8_lossy(tail);
+    let folded: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    (!folded.is_empty()).then(|| format!("{cut}{}", folded.join(" ⏎ ")))
 }
 
 /// Drain the child's stderr into the bounded tail (the last

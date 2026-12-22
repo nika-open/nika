@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 SuperNovae Studio <contact@supernovae.studio>
 
 //! `--task` scoping: the ancestor-cone cut of a workflow, a pure graph walk
-//! over [`crate::edges::producer_ids`]. Descended verbatim from
+//! over [`crate::edges::producers`]. Descended verbatim from
 //! `nika-runtime`'s `admit.rs` (B11 · 2026-09-28) to sit beside the edges it
 //! reads, and to give the runtime's 15k wall room for the cleanup lane's
 //! money law. `nika-runtime` re-exports [`scope_to_task`] at its historical
@@ -29,14 +29,10 @@ use nika_schema::raw::RawWorkflow;
 pub fn scope_to_task(mut wf: RawWorkflow, target: &str) -> Result<RawWorkflow, String> {
     use std::collections::{BTreeSet, VecDeque};
 
-    let mut deps_of: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for t in &wf.tasks {
-        deps_of.insert(
-            t.value.id.value.as_str().to_owned(),
-            crate::edges::producer_ids(&t.value),
-        );
-    }
+    let deps_of: std::collections::BTreeMap<String, Vec<String>> = (wf.tasks.iter())
+        .map(|t| t.value.id.value.clone())
+        .zip(crate::edges::producers(&wf.tasks))
+        .collect();
     if !deps_of.contains_key(target) {
         let known = deps_of.keys().cloned().collect::<Vec<_>>().join(" · ");
         return Err(format!(
@@ -86,6 +82,20 @@ mod tests {
         let cone = scope_to_task(wf, "b").expect("b scopes");
         assert_eq!(ids(&cone), ["a", "b"]);
         assert!(cone.outputs.is_empty(), "outputs drop under scope");
+    }
+
+    /// A `group.<name>` fold reads every member of the group: the cone keeps them all, also when
+    /// `after:` names only one of them.
+    #[test]
+    fn the_cone_keeps_every_member_of_a_group_the_target_folds() {
+        for after in ["", "    after: { a: success }\n"] {
+            let source = format!(
+                "nika: legs\ntasks:\n  a:\n    group: legs\n    infer: {{ prompt: a }}\n  b:\n    group: legs\n    infer: {{ prompt: b }}\n  c:\n    group: others\n    infer: {{ prompt: c }}\n  sum:\n{after}    with: {{ all: \"${{{{ group.legs }}}}\" }}\n    infer: {{ prompt: \"${{{{ with.all }}}}\" }}\n"
+            );
+            let wf = parse(&source, FileId::new(0), ParseMode::Strict).expect("fixture parses");
+            let cone = scope_to_task(wf, "sum").expect("sum scopes");
+            assert_eq!(ids(&cone), ["a", "b", "sum"], "{after}");
+        }
     }
 
     /// A dependency cycle (which the analyzer refuses elsewhere) still ends:

@@ -1,6 +1,168 @@
 {
-  "shadows": ["scan/1", "scan/2", "tonumber/0", "IN/1", "IN/2"],
+  "shadows": ["scan/1", "scan/2", "sub/2", "sub/3", "gsub/2", "gsub/3", "IN/1", "IN/2", "leaf_paths/0", "join/1", "setpath/2", "delpaths/1", "del/1", "tonumber/0"],
   "probes": [
+    {
+      "name": "gsub_replaces_every_match_and_reads_its_groups",
+      "program": "[gsub(\"(?<l>[a-z])(?<d>[0-9])?\"; \"<\\(.l)\\(.d)>\"), gsub(\"[0-9]+\"; \"#\"), gsub(\"^\\\\s+|\\\\s+$\"; \"\")]",
+      "input": " a1é b22 ",
+      "output": [" <a1>é <b2>2 ", " a#é b# ", "a1é b22"]
+    },
+    {
+      "name": "sub_replaces_the_first_match_and_its_flags_are_read",
+      "program": "[sub(\"b\"; \"X\"), sub(\"B\"; \"X\"; \"i\"), sub(\"b\"; \"X\"; \"g\"), sub(\"z\"; \"X\"), gsub(\"B\"; \"X\"; \"i\")]",
+      "input": "abcb",
+      "output": ["aXcb", "aXcb", "aXcX", "abcb", "aXcX"]
+    },
+    {
+      "name": "sub_gives_one_text_for_each_output",
+      "program": "[[gsub(\"(?<c>[ab])\"; .c + \"1\", .c + \"2\")], [sub(\"a\"; \"1\", \"2\")]]",
+      "input": "a-b-a",
+      "output": [["a1-b1-a1", "a2-b2-a2"], ["1-b-a", "2-b-a"]]
+    },
+    {
+      "name": "sub_leaves_the_text_when_nothing_replaces",
+      "program": "[sub(\"b\"; empty), gsub(\"b\"; empty), gsub(\"b\"; .none), gsub(\"a\"; \"b\") ]",
+      "input": "abcb",
+      "output": ["abcb", "abcb", "ac", "bbcb"]
+    },
+    {
+      "name": "gsub_meets_the_empty_matches",
+      "program": "[gsub(\"^\"; \"> \"), gsub(\"$\"; \".\"), gsub(\"x*\"; \"-\")]",
+      "input": "abc",
+      "output": ["> abc", "abc.", "-a-b-c-"]
+    },
+    {
+      "name": "setpath_creates_what_is_missing",
+      "program": "[setpath([\"a\",\"b\"]; 1), setpath([\"l\",2,\"x\"]; 1), setpath([\"n\",\"b\"]; 1), setpath([]; 1), setpath([\"l\",-1]; 1)]",
+      "input": {"n": null, "l": [5]},
+      "output": [{"n": null, "l": [5], "a": {"b": 1}}, {"n": null, "l": [5, null, {"x": 1}]}, {"n": {"b": 1}, "l": [5]}, 1, {"n": null, "l": [1]}]
+    },
+    {
+      "name": "the_published_unflatten_recipe_runs",
+      "program": "reduce to_entries[] as $e ({}; setpath($e.key / \".\"; $e.value))",
+      "input": {"a.b": 1, "a.c": 2, "d": 3},
+      "output": {"a": {"b": 1, "c": 2}, "d": 3}
+    },
+    {
+      "name": "setpath_through_a_scalar_is_refused",
+      "program": "[([\"a\",\"b\"], [\"l\",\"b\"], [\"l\",-3]) as $p | try setpath($p; 1) catch \"refused\"]",
+      "input": {"a": 5, "l": [1]},
+      "output": ["refused", "refused", "refused"]
+    },
+    {
+      "name": "setpath_creates_nothing_under_a_number_in_an_object",
+      "program": "[(try setpath([0, \"b\"]; 1) catch \"refused\"), (try setpath([\"a\", 0, \"b\"]; 1) catch \"refused\"), (try setpath([\"a\", {\"start\": 0}, 0]; 1) catch \"refused\")]",
+      "input": {"a": {"b": 1}},
+      "output": ["refused", "refused", "refused"]
+    },
+    {
+      "name": "del_reads_every_path_before_it_deletes",
+      "program": "[del(.[0,1]), del(.[3], .[-1]), del(.[3], .[1:3]), del(.[1,0,1]), del(.[-4], .[3]), del(.[indices(\"d\")[]])]",
+      "input": ["a", "b", "c", "d"],
+      "output": [["c", "d"], ["a", "b", "c"], ["a"], ["c", "d"], ["b", "c"], ["a", "b", "c"]]
+    },
+    {
+      "name": "del_reaches_into_nested_values",
+      "program": "[del(.[][0,1]), del(.[0], .[0][1], .[1][0]), del(.[1:][0][1:]), del(.[0][0], .[1]), del(.[] | select(.[0] == 4))]",
+      "input": [[1, 2, 3], [4, 5, 6]],
+      "output": [[[3], [6]], [[5, 6]], [[1, 2, 3], [4]], [[2, 3]], [[1, 2, 3]]]
+    },
+    {
+      "name": "del_of_no_entry_deletes_nothing",
+      "program": "[del(.a.b), del(.l[7]), del(.x), del(.l[5:]), del(empty), del(.l[-9])]",
+      "input": {"a": null, "l": [1, 2]},
+      "output": [{"a": null, "l": [1, 2]}, {"a": null, "l": [1, 2]}, {"a": null, "l": [1, 2]}, {"a": null, "l": [1, 2]}, {"a": null, "l": [1, 2]}, {"a": null, "l": [1, 2]}]
+    },
+    {
+      "name": "del_of_keys_and_of_the_value_itself",
+      "program": "[del(.a, .b.c), del(.b[]), del(.[] | nulls), del(..), del(.)]",
+      "input": {"a": 1, "b": {"c": 2, "d": 3}, "n": null},
+      "output": [{"b": {"d": 3}, "n": null}, {"a": 1, "b": {}, "n": null}, {"a": 1, "b": {"c": 2, "d": 3}}, null, null]
+    },
+    {
+      "name": "del_refuses_a_key_of_the_wrong_kind",
+      "program": "[(try del(.[0].password) catch \"refused\"), (try del(.[0].a, .[0].b) catch \"refused\"), (try del(.[0], .[0].a) catch \"refused\"), (try delpaths([[0, \"a\"]]) catch \"refused\"), (try delpaths([[\"users\", \"name\"]]) catch \"refused\"), (try del(.users[0].name.first) catch \"refused\")]",
+      "input": {"users": [{"name": "ann", "password": "s3"}]},
+      "output": ["refused", "refused", "refused", "refused", "refused", "refused"]
+    },
+    {
+      "name": "del_passes_over_what_is_not_an_array",
+      "program": "[map(del(.[0]?)), (.[] |= del(.[0]?)), walk(del(.[0]?)), del(.[0].a[0]?), del(.[] | .a? | .[0]?), del(.. | .[0]?, .x?), del(.[] | .[0]?), del(.. | .[0]?), del(.. | arrays | .[0])]",
+      "input": [{"a": {"b": 1}, "x": 1}, [1, 2], "y", {"a": [3, 4]}],
+      "output": [[{"a": {"b": 1}, "x": 1}, [2], "y", {"a": [3, 4]}], [{"a": {"b": 1}, "x": 1}, [2], "y", {"a": [3, 4]}], [[2], "y", {"a": [4]}], [{"a": {"b": 1}, "x": 1}, [1, 2], "y", {"a": [3, 4]}], [{"a": {"b": 1}, "x": 1}, [1, 2], "y", {"a": [4]}], [[2], "y", {"a": [4]}], [{"a": {"b": 1}, "x": 1}, [2], "y", {"a": [3, 4]}], [[2], "y", {"a": [4]}], [[2], "y", {"a": [4]}]]
+    },
+    {
+      "name": "del_of_a_slice_passes_over_a_null",
+      "program": "[del(.[].tags?[1:]), del(.[] | .tags? | .[:1])]",
+      "input": [{"tags": [1, 2, 3]}, null, {"tags": [4, 5]}],
+      "output": [[{"tags": [1]}, null, {"tags": [4]}], [{"tags": [2, 3]}, null, {"tags": [5]}]]
+    },
+    {
+      "name": "del_through_an_open_slice_and_another",
+      "program": "[(del((.[:3][] | select(.t == 1)), (.[3:][] | select(.t == 0))) | map(.id)), ([range(8)] | del(.[0:4][0], .[5:][0]), del(.[:2][0], .[2:][0], .[4:][0]), del(.[-3:][0], .[:-3][0]), del(.[1:][0], .[:4]), delpaths([[{\"start\": 0, \"end\": 2}, 0], [{\"start\": 3, \"end\": null}, 0]]))]",
+      "input": [{"id": 0, "t": 0}, {"id": 1, "t": 1}, {"id": 2, "t": 0}, {"id": 3, "t": 1}, {"id": 4, "t": 0}, {"id": 5, "t": 1}],
+      "output": [[0, 2, 3, 5], [1, 2, 3, 4, 6, 7], [1, 3, 4, 6, 7], [1, 2, 3, 4, 6, 7], [5, 6, 7], [1, 2, 4, 5, 6, 7]]
+    },
+    {
+      "name": "del_of_slices_past_an_end",
+      "program": "[del(.[1:9]), del(.[-9:2]), del(.[1:9][0]), del(.[3:1]), del(.[3:1][0]), del(.[0:2][0], .[3:]), del(.[0:2][0], .[4])]",
+      "input": [0, 1, 2, 3, 4, 5],
+      "output": [[0], [2, 3, 4, 5], [0, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5], [1, 2, 3], [1, 2, 3, 4]]
+    },
+    {
+      "name": "del_of_one_match_leaves_the_other_rows",
+      "program": "[del(.[].note | select(. == \"x\")), del(.[].note | select(. == \"none\")), del(first(.[] | select(.b))), del(limit(1; .[]))]",
+      "input": [{"note": "x"}, {"b": 1}],
+      "output": [[{}, {"b": 1}], [{"note": "x"}, {"b": 1}], [{"note": "x"}], [{"b": 1}]]
+    },
+    {
+      "name": "del_keeps_the_order_of_the_keys_left",
+      "program": "[del(.[] | nulls), del(.a, .c), del(.b)] | map(tojson)",
+      "input": {"a": null, "b": 2, "c": 3, "d": null, "e": 5, "f": 6},
+      "output": ["{\"b\":2,\"c\":3,\"e\":5,\"f\":6}", "{\"b\":2,\"d\":null,\"e\":5,\"f\":6}", "{\"a\":null,\"c\":3,\"d\":null,\"e\":5,\"f\":6}"]
+    },
+    {
+      "name": "del_of_one_key_after_the_other_and_through_a_slice",
+      "program": "[(reduce range(3000) as $i ({}; .[\"k\\($i)\"] = $i) | reduce (keys[:-1][]) as $k (.; del(.[$k]))), ([range(3000) | {a: ., b: 1}] | del(.[1:][].b) | [length, .[0], .[1], .[-1]])]",
+      "input": null,
+      "output": [{"k999": 999}, [3000, {"a": 0, "b": 1}, {"a": 1}, {"a": 2999}]]
+    },
+    {
+      "name": "delpaths_with_the_empty_path_answers_null",
+      "program": "[delpaths([[], [\"x\", 0]]), delpaths([[0], []]), delpaths([[\"x\"], []])]",
+      "input": [1, 2],
+      "output": [null, null, null]
+    },
+    {
+      "name": "delpaths_takes_a_list_of_paths",
+      "program": "[delpaths([[0],[1]]), delpaths([[1],[0]]), delpaths([[2],[2]]), delpaths([]), delpaths([[]]), delpaths([[0,\"x\"],[1]])]",
+      "input": [{"x": 1, "y": 2}, 5, 6],
+      "output": [[6], [6], [{"x": 1, "y": 2}, 5], [{"x": 1, "y": 2}, 5, 6], null, [{"y": 2}, 6]]
+    },
+    {
+      "name": "leaf_paths_name_every_scalar_but_null_and_false",
+      "program": "[leaf_paths]",
+      "input": {"a": {"b": 1}, "c": [true, "x"], "d": null, "e": false, "f": {}},
+      "output": [["a", "b"], ["c", 0], ["c", 1]]
+    },
+    {
+      "name": "the_published_flatten_recipe_runs",
+      "program": "[leaf_paths as $p | {($p|join(\".\")): getpath($p)}] | add",
+      "input": {"a": {"b": 1}, "c": [5]},
+      "output": {"a.b": 1, "c.0": 5}
+    },
+    {
+      "name": "join_reads_a_null_as_an_empty_text",
+      "program": "join(\", \")",
+      "input": ["a", null, 1, true],
+      "output": "a, , 1, true"
+    },
+    {
+      "name": "join_keeps_a_null_at_either_end",
+      "program": "[(.[] | join(\"-\"))]",
+      "input": [[null, "a", null], [null], []],
+      "output": ["-a-", "", ""]
+    },
     {
       "name": "one_operand_is_exactly_one_number",
       "program": "[.[] | try tonumber catch .]",

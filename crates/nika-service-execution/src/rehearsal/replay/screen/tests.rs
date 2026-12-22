@@ -270,3 +270,96 @@ fn a_trial_does_not_call_an_exercised_write_unrun() {
     assert!(!screened.behind("write_digest"));
     assert!(screened.written_behind(&workflow).is_empty());
 }
+
+/// A capture is a request sent before anyone agreed to a run: a page a run opens only after a
+/// person's answer is never fetched for a trial, however the answer reaches it, and the trial
+/// names the step it did not run. The same page read before the question is captured as before.
+#[test]
+fn a_page_that_stands_after_a_persons_answer_is_never_captured() {
+    const PAGE: &str = "    invoke: { tool: \"nika:fetch\", args: { url: \"https://feed.example/items\", mode: text } }\n  keep:\n    with: { text: \"${{ tasks.page.output }}\" }\n    invoke: { tool: \"nika:log\", args: { message: \"${{ with.text }}\" } }\n";
+    const ASK: &str =
+        "  ok:\n    invoke: { tool: \"nika:prompt\", args: { message: \"Proceed?\" } }\n";
+    let person = "a web read after a person's answer";
+    let cases = [
+        (
+            format!("{ASK}  page:\n    after: {{ ok: success }}\n{PAGE}"),
+            person,
+        ),
+        (
+            format!("{ASK}  page:\n    with: {{ ok: \"${{{{ tasks.ok.output }}}}\" }}\n{PAGE}"),
+            person,
+        ),
+        (
+            format!(
+                "{ASK}  said:\n    after: {{ ok: success }}\n    invoke: {{ tool: \"nika:log\", args: {{ message: hi }} }}\n  page:\n    after: {{ said: success }}\n{PAGE}"
+            ),
+            person,
+        ),
+        (
+            format!(
+                "  ok:\n    agent: {{ prompt: ask, tools: [\"nika:prompt\"], max_turns: 2 }}\n  page:\n    after: {{ ok: success }}\n{PAGE}"
+            ),
+            person,
+        ),
+        (
+            format!(
+                "  ok:\n    invoke: {{ workflow: ./asks.nika }}\n  page:\n    after: {{ ok: success }}\n{PAGE}"
+            ),
+            "a web read after another workflow",
+        ),
+    ];
+    for (tasks, need) in cases {
+        let workflow = parsed(&format!("nika: gated\nmodel: mock/echo\ntasks:\n{tasks}"));
+        assert!(sources(&workflow).is_empty(), "{tasks}");
+        let screened = screen(&workflow, &Captures::new());
+        assert!(
+            (screened.unexercised).contains(&("page".to_owned(), need.to_owned())),
+            "{tasks}: {:?}",
+            screened.unexercised
+        );
+    }
+    let before = parsed(&format!(
+        "nika: gated\ntasks:\n  page:\n{PAGE}  ok:\n    after: {{ keep: success }}\n    invoke: {{ tool: \"nika:prompt\", args: {{ message: \"Proceed?\" }} }}\n"
+    ));
+    assert_eq!(
+        sources(&before),
+        [FEED],
+        "the question comes after the page"
+    );
+}
+
+/// A GET whose answer nothing uses is sent for its effect (a ping, a deploy hook): it is an
+/// action, and a trial takes none. Waiting for it, or reading only how it ended, uses nothing.
+#[test]
+fn a_get_whose_answer_nothing_uses_is_never_captured() {
+    let page = "nika: ping\ntasks:\n  page:\n    invoke: { tool: \"nika:fetch\", args: { url: \"https://feed.example/items\", mode: text } }\n";
+    let log = |bind: &str| {
+        format!("  said:\n{bind}    invoke: {{ tool: \"nika:log\", args: {{ message: hi }} }}\n")
+    };
+    for rest in [
+        String::new(),
+        log("    after: { page: success }\n"),
+        log("    with: { s: \"${{ tasks.page.status }}\" }\n"),
+        "outputs:\n  s: \"${{ tasks.page.status }}\"\n".to_owned(),
+    ] {
+        let workflow = parsed(&format!("{page}{rest}"));
+        assert!(sources(&workflow).is_empty(), "{rest}");
+        assert_eq!(
+            screen(&workflow, &Captures::new()).unexercised,
+            named(&[("page", "a web read nothing uses")]),
+            "{rest}"
+        );
+    }
+    for rest in [
+        log("    with: { s: \"${{ tasks.page.output }}\" }\n"),
+        log("    on_error: { recover: \"${{ tasks.page.output }}\" }\n"),
+        log("    for_each: { items: \"${{ tasks.page.output }}\" }\n"),
+        "outputs:\n  s: \"${{ tasks.page.output }}\"\n".to_owned(),
+        "outputs:\n  s: { value: \"${{ tasks.page.output }}\" }\n".to_owned(),
+    ] {
+        assert_eq!(sources(&parsed(&format!("{page}{rest}"))), [FEED], "{rest}");
+    }
+    let grouped = page.replace("  page:\n", "  page:\n    group: pages\n");
+    let folded = log("    with: { s: \"${{ group.pages }}\" }\n");
+    assert_eq!(sources(&parsed(&format!("{grouped}{folded}"))), [FEED]);
+}

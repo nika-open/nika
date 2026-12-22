@@ -291,25 +291,31 @@ fn the_machine_inventory_comes_from_probe_rows_and_the_catalogue() {
     assert_eq!(served(&offered, "mock"), ["mock/mock-default", "mock/echo"]);
 }
 
-/// Claude Sonnet 5.5 is a native offered choice on an Anthropic key route without a live
-/// listing: the catalog row offers it, and choosing it by id is exact, never unsupported
-/// with alternatives.
+/// Claude Sonnet 5.6 and Opus 5.6, and the 5.5 models before them, are native offered choices on
+/// an Anthropic key route without a live listing: the catalog row offers each, and choosing one
+/// by id is exact, never unsupported with alternatives and never another model.
 #[test]
-fn claude_sonnet_5_5_is_offered_on_an_anthropic_key() {
+fn the_claude_5_6_and_5_5_models_are_offered_on_an_anthropic_key() {
     let anthropic = probe("anthropic", AccessClass::Api, ExecutionLocus::Cloud);
     let inventory = ModelInventory::from_probes(std::slice::from_ref(&anthropic));
     let offers = inventory.offers(ModelRole::Run);
-    assert!(
-        offers
-            .iter()
-            .any(|o| o.model == "anthropic/claude-sonnet-5-5" && o.route.access == "anthropic"),
-        "{offers:?}"
-    );
-    let ask = select(Some("anthropic"), Some("claude-sonnet-5-5"), None, None);
-    let ModelChoice::Exact(chosen) = inventory.choose(ModelRole::Run, &ask) else {
-        panic!("Claude Sonnet 5.5 is chosen exactly");
-    };
-    assert_eq!(chosen.model, "anthropic/claude-sonnet-5-5");
+    for name in [
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+    ] {
+        let model = format!("anthropic/{name}");
+        assert!(
+            (offers.iter()).any(|o| o.model == model && o.route.access == "anthropic"),
+            "{offers:?}"
+        );
+        let ask = select(Some("anthropic"), Some(name), None, None);
+        let ModelChoice::Exact(chosen) = inventory.choose(ModelRole::Run, &ask) else {
+            panic!("{name} is chosen exactly");
+        };
+        assert_eq!(chosen.model, model);
+    }
 }
 
 /// An offer shows the output price its admission uses for the exact route and
@@ -368,12 +374,12 @@ fn an_option_label_never_shows_a_price_the_admission_does_not_use() {
 }
 
 /// An Anthropic key on Anthropic's own endpoint offers the Author the current Claude models first:
-/// Claude Sonnet 5.5 (the provider's catalog default), Opus 5.5, Haiku 5.5 and Fable 5.2, each a
+/// Claude Sonnet 5.6 (the provider's catalog default), Opus 5.6, Haiku 5.5 and Fable 5.2, each a
 /// ready, priced pick; Mythos 5.2 and 5.1 (priced, reachable once Anthropic has verified the
 /// organization) and the earlier models follow, the ones the admission prices priced. The
 /// picker lists these offers as is.
 #[test]
-fn an_anthropic_key_offers_the_current_claude_models_sonnet_5_5_first() {
+fn an_anthropic_key_offers_the_current_claude_models_sonnet_5_6_first() {
     let anthropic = probe("anthropic", AccessClass::Api, ExecutionLocus::Cloud);
     let inventory = ModelInventory::from_probes(std::slice::from_ref(&anthropic));
     let offers: Vec<&ModelOffer> = inventory
@@ -389,14 +395,14 @@ fn an_anthropic_key_offers_the_current_claude_models_sonnet_5_5_first() {
     assert_eq!(
         first,
         [
-            ("anthropic/claude-sonnet-5-5", Some(10.0)),
-            ("anthropic/claude-opus-5-5", Some(20.0)),
+            ("anthropic/claude-sonnet-5-6", Some(10.0)),
+            ("anthropic/claude-opus-5-6", Some(20.0)),
             ("anthropic/claude-haiku-5-5", Some(0.5)),
             ("anthropic/claude-fable-5-2", Some(40.0)),
         ]
     );
     let default = nika_catalog::find_provider("anthropic").map(|row| row.default_model);
-    assert_eq!(default, Some("claude-sonnet-5-5"));
+    assert_eq!(default, Some("claude-sonnet-5-6"));
     assert!(offers.iter().all(|offer| offer.route.configured));
     // The legacy models the admission prices follow priced; the others stay unpriced.
     let priced: Vec<(&str, f64)> = (offers[4..].iter())
@@ -408,6 +414,8 @@ fn an_anthropic_key_offers_the_current_claude_models_sonnet_5_5_first() {
             ("anthropic/claude-mythos-5-2", 40.0),
             ("anthropic/claude-mythos-5-1", 50.0),
             ("anthropic/claude-fable-5-1", 50.0),
+            ("anthropic/claude-sonnet-5-5", 10.0),
+            ("anthropic/claude-opus-5-5", 20.0),
             ("anthropic/claude-sonnet-4-6", 15.0),
             ("anthropic/claude-haiku-4-5-20251001", 5.0),
         ],
@@ -417,14 +425,16 @@ fn an_anthropic_key_offers_the_current_claude_models_sonnet_5_5_first() {
 }
 
 /// The current Claude models carry their admitted output price on Anthropic's own endpoint
-/// (Sonnet 5.5 $10, Opus 5.5 $20, Haiku 5.5 $0.50, Fable 5.1 $50 per million); an earlier model
-/// stays unpriced, so strongest still cannot rank the whole Anthropic inventory, and a named
-/// Sonnet 5.5 is exact.
+/// (Sonnet 5.6 and 5.5 $10, Opus 5.6 and 5.5 $20, Haiku 5.5 $0.50, Fable 5.1 $50 per million); an
+/// earlier model stays unpriced, so strongest still cannot rank the whole Anthropic inventory,
+/// and a named Sonnet, 5.6 or 5.5, is exact.
 #[test]
-fn sonnet_5_5_is_priced_not_ranked_and_exact_when_named() {
+fn a_named_sonnet_is_priced_not_ranked_and_exact() {
     let anthropic = probe("anthropic", AccessClass::Api, ExecutionLocus::Cloud);
     let inventory = ModelInventory::from_probes(std::slice::from_ref(&anthropic));
     for (model, price) in [
+        ("claude-sonnet-5-6", Some(10.0)),
+        ("claude-opus-5-6", Some(20.0)),
         ("claude-sonnet-5-5", Some(10.0)),
         ("claude-opus-5-5", Some(20.0)),
         ("claude-haiku-5-5", Some(0.5)),
@@ -438,12 +448,16 @@ fn sonnet_5_5_is_priced_not_ranked_and_exact_when_named() {
             "{model}"
         );
     }
-    for role in [ModelRole::Run, ModelRole::Author] {
+    let named = ["claude-sonnet-5-6", "claude-sonnet-5-5"];
+    for (role, name) in [ModelRole::Run, ModelRole::Author]
+        .into_iter()
+        .flat_map(|role| named.map(|name| (role, name)))
+    {
         let offers = inventory.offers(role);
         let sonnet = offers
             .iter()
-            .find(|offer| offer.model == "anthropic/claude-sonnet-5-5")
-            .expect("Sonnet 5.5 is offered");
+            .find(|offer| offer.model == format!("anthropic/{name}"))
+            .expect("the named Sonnet is offered");
         assert_eq!(sonnet.route.access, "anthropic");
         assert_eq!(sonnet.output_usd_per_million, Some(10.0));
         // The compiled-in rehearsal backend offers its mock models beside the key's:
@@ -458,12 +472,7 @@ fn sonnet_5_5_is_priced_not_ranked_and_exact_when_named() {
             inventory.choose(role, &strongest),
             ModelChoice::Choose(on_key)
         );
-        let exact = select(
-            Some("anthropic"),
-            Some("claude-sonnet-5-5"),
-            Some("api"),
-            API,
-        );
+        let exact = select(Some("anthropic"), Some(name), Some("api"), API);
         assert_eq!(
             inventory.choose(role, &exact),
             ModelChoice::Exact(sonnet.clone())

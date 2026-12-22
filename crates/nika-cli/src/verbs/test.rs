@@ -278,7 +278,9 @@ fn orphan_golden(file: &str, name: &str) -> bool {
 /// ways out.
 fn orphan_line(file: &str, name: &str, theme: Theme) -> String {
     format!(
-        "{} {} is pinned and no case file holds its inputs: write {}          (`nika test {file} --case {name} --update --var <key>=<value>` writes it),          or remove the pinned file",
+        "{} {} is pinned and no case file holds its inputs: write {} \
+         (`nika test {file} --case {name} --update --var <key>=<value>` writes it), \
+         or remove the pinned file",
         theme.paint(Role::Bad, if theme.ascii { "X" } else { "✖" }),
         case_golden_path_of(file, Some(name)),
         case_file_path_of(file, Some(name)),

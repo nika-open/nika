@@ -12,6 +12,6 @@ children: []
 knobs: [inputs.dir, const.lenses, model (strong), run.access]
 pack_examples: [06-code-review, 23-parallel-review]
 template: parallel-review
-checked: nika 0.128.0, nika check --json --native-strict, clean (two unproven-law hints)
+checked: nika 0.129.0, nika check --json --native-strict, clean (two unproven-law hints)
 rehearsal: none on mock: the workflow sits on the Codex seat
 measured: Real runs on 2026-12-16, nika 0.128.0, Codex seat, gpt-6-astra (effort ultra from the seat's config), on 3 PRs of the public Code Review Bench (withmartian/code-review-benchmark, offline, golden comments). Baseline: codex exec, gpt-6-astra, effort ultra, one prompt. Judged by deepseek-v4-pro (matching to golden comments, and is each finding true of the diff). Golden found: workflow 16/21, baseline 14/21. Real defects reported: 35 against 22. Precision 0.97 against 1.00. Time: 357 s, 344 s and about 340 s against 166 s, 190 s and about 180 s (about 2x). Lost: the same lenses on gpt-6-luna with an astra referee (7/9 on one PR); 11 luna reviewers split by files (13/21). provenance: written and measured for the plugin on 2026-12-16 and 2026-12-17

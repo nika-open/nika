@@ -519,10 +519,11 @@ fn cataloged_prefixed_twin_keeps_the_1709_floor_refusal() {
     .expect_err("the priced floor refuses the tiny cap");
     assert_eq!(err.spec_code(), "NIKA-1709");
     let msg = err.to_string();
-    let expected = format!("unavoidable cost floor ${floor:.6}");
+    let figure = format!("{floor:.6}");
+    let expected = format!("spends at least ${} on", figure.trim_end_matches('0'));
     assert!(
         msg.contains(&expected),
-        "the floor arm's own text, kept verbatim: expected « {expected} » in {msg}"
+        "the floor arm's own text: expected « {expected} » in {msg}"
     );
 }
 

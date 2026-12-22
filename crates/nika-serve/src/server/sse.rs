@@ -181,7 +181,8 @@ fn projected<'a>(
         kind: string_field(event.payload(), "kind"),
         status: string_field(event.payload(), "status"),
         code: string_field(event.payload(), "code"),
-        message: string_field(event.payload(), "message"),
+        message: string_field(event.payload(), "message")
+            .map(|said| if terminal { record.whole(said) } else { said }),
         outputs: if terminal {
             record.outputs().map(Cow::Borrowed)
         } else if is_pause_boundary(event) {
@@ -206,7 +207,11 @@ fn projected<'a>(
         } else {
             None
         },
-        settlement: event.payload().get("settlement"),
+        settlement: if terminal {
+            record.settlement()
+        } else {
+            event.payload().get("settlement")
+        },
         evidence: event
             .payload()
             .get("evidence")

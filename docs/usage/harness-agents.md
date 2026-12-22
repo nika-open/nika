@@ -112,7 +112,7 @@ but a record is not a decision:
 |---|---|---|---|
 | `codex` (codex-acp 2.16.1, codex 0.178.0) | the mode your Codex configuration names (`agent-full-access` under `sandbox_mode = "danger-full-access"`), else `agent`: Codex's own reviewer approves | `read-only`: a read-only sandbox, every approval goes to Nika | reads any file; writes only its own `~/.codex` (generated images, session logs, state); runs any program inside its read-only sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true` (not measured on this release, stated as on 1.13.1); opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. Every write asks: an edit (`apply_patch`) asks with its paths, which Nika judges against `permits.fs.write`; a command that writes, to the project or to `/tmp`, fails in the sandbox and asks to run outside it, which is refused. A write to `$TMPDIR` fails in the sandbox. Network stays off for its commands unless it asks. |
 | `codex` (codex-acp 1.13.1, codex 0.156.1) | `agent`: Codex's own reviewer approves | `read-only`: every approval goes to Nika | reads any file; writes the project, `/tmp`, `$TMPDIR` and its own `~/.codex` (generated images, session logs, state); runs any program inside its own sandbox, and runs its tools through a JavaScript "code mode"; calls its configured MCP tools marked `readOnlyHint: true`, remote ones included, so a Codex MCP approval rarely reaches Nika; opens pages with its hosted web tool, even under `permits: {}`, so untrusted web content reaches the model; starts every configured MCP server when the session begins; applies your global `~/.codex/AGENTS.md` and your Codex plugins. This adapter has no read-only sandbox: **even with no `fs.write` grant, the project stays writable.** Network stays off for its commands unless it asks. |
-| `claude-code` (claude-agent-acp 0.118.1, Claude Code 2.1.347) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only (`ls` measured); fetches documentation hosts it pre-approves (not measured on this release: `docs.anthropic.com` asked); applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). A read outside the project, a write, `curl`, a web search and a fetch ask. |
+| `claude-code` (claude-agent-acp 0.118.1, Claude Code 2.1.347, and 0.119.0, Claude Code 2.1.353) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only (`ls` measured); fetches documentation hosts it pre-approves (not measured on these releases: `docs.anthropic.com` asked); applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). A read outside the project, a write, `curl`, a web search and a fetch ask. |
 | `claude-code` (claude-agent-acp 0.81.1, Claude Code 2.1.280) | your `permissions.defaultMode` (`auto` lets a classifier decide) | `default` ("Manual"): edits and commands ask | reads files in the project; runs commands Claude Code classifies as read-only; fetches documentation hosts it pre-approves; applies a managed Claude Code policy when the machine has one. `bypassPermissions` is withheld, and your own Claude configuration is not loaded (see below). |
 | `gemini-cli` (0.62.0) | `default`, or your `--approval-mode` / settings | `default` | reads files in the project (its file tools refuse paths outside it); runs shell commands it judges safe reads; Google web searches. |
 | `qwen-code`, `kimi-code`, `opencode`, `copilot`, `grok-build`, `antigravity` | — | none: no mode is measured, so none is selected; a current mode that visibly approves on its own refuses the run | everything it does without asking. Nika judges only what it asks. |
@@ -167,8 +167,8 @@ its sessions run this way.
 A release outside the accepted range is refused before any session. The
 `codex` and `claude-code` seats judge the release the adapter reports in its
 `initialize` answer, and their refusal names the accepted range and what to
-install: the maintained package at the newest release the seat was measured
-on, such as `@agentclientprotocol/codex-acp 2.16.1`; an answer that reports
+install: the maintained package at the release recommended for the seat,
+such as `@agentclientprotocol/codex-acp 2.16.1`; an answer that reports
 no release is refused there too. The `gemini-cli` seat judges what
 `gemini --version` prints: outside its range, the refusal names the range
 and says that a version Nika has not read speaks a dialect it cannot judge,
@@ -184,6 +184,16 @@ codex 0.156.1 does not list the current models (`gpt-6.3-astra` is served
 from 2.16.1, whose codex is 0.178.0). The `claude-code` lines name no
 release: on 2026-12-08, every release of its package is inside the seat's
 range.
+
+On the `claude-code` seat, claude-agent-acp 0.118.1, 0.119.0 and 0.81.1 are
+measured, and `nika doctor` recommends 0.118.1. 0.119.0 (measured on
+2026-12-22) does the same without asking and serves `agent:`, `infer:` and a
+Session conversation, but it sends a thought only once it has ended. While
+the model thinks, nothing reaches Nika: an `infer:` whose one thought lasts
+longer than its `timeout:`, or any call silent for 300 seconds, ends there,
+where 0.118.1 shows the thought as it is written and the call goes on. On
+0.119.0, give an `infer:` at a high effort a longer `timeout:`. It lists the
+same models as 0.118.1: neither lists Claude Opus 5.6 or Claude Sonnet 5.6.
 
 On the `codex` and `claude-code` seats, when the adapter names itself as one
 of the two rows' adapters, a model named for a run or for a Session
@@ -429,7 +439,9 @@ these failures:
 - on `infer:` under a declared `run.access.protocol: acp`, every failure of
   the seat's one-shot;
 - on `infer:` over a seat's direct command, declared or pinned at launch,
-  only a seat check that did not answer in time (`session`);
+  only a seat check that did not answer in time (`session`), and a typed
+  answer Claude Code did not finish in the turns of its call (`turn_failed`,
+  category `limit`; the message names the turn limit);
 - under a declared `run.access` or `run.reasoning`, a task whose model is
   known only as it runs, when the seat cannot run it then (`unavailable`).
 
@@ -442,7 +454,7 @@ direct command does not meet the task's grade or failed.
 | `class` | `unavailable` (the adapter is absent, or the application refused the account: its sign-in is gone, or its plan or client is not served) · `session` (the session died, or a probe did not answer in time) · `refused` (the harness refused the request) · `selection` (the session does not offer, or did not confirm, the model, effort or tier the file asks for) · `turn_failed` (the harness served the turn and reported it as failed, or, on Antigravity, ended it as finished without running it) |
 | `diagnostic` | `NIKA-1803`, `NIKA-1804` or `NIKA-1805` |
 | `category` | on `turn_failed`: the harness's own word, `limit`, `request`, `service` or `access`; `unknown` for any other, and for a turn Antigravity did not run |
-| `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn. This is what makes the failure transient |
+| `retry_offered` | on `turn_failed`: whether the harness offered to retry the turn; always true for a typed answer out of turns on a direct command, which asked for no tool. This is what makes the failure transient |
 | `limit` | on a `limit` category only: `quota` (a spent usage quota, read on the Codex seat), `rate` (a rate limit, read on the Codex seat) or `unattributed` |
 | `resets_at` | with `limit: quota` or `rate`, when the seat dated the reset: the instant the quota comes back or the rate limit lifts, RFC 3339 in UTC |
 | `reset_zone` | with `resets_at`: the time zone the seat's wall-clock time was read in, an IANA name (`localtime` when the system names none) |
@@ -619,7 +631,10 @@ a schema repair, `partial_output` is the first answer and the error has no
 The close counts in the budget: a turn that ended just before the timeout,
 whose session was still closing when the timer fired, fails with its
 timeout too, and its whole answer is its `partial_output`. A seat task
-therefore ends at most 8 seconds after its `timeout:`. A sibling's failure
+therefore ends at most 8 seconds after its `timeout:`. Under `images:`,
+the timeout also names at `images` each image the task had received, with
+its `sha256`, `mime_type`, `size_bytes` and the `blob` of `.nika/blobs`
+that holds its bytes: nothing is written at `save:`. A sibling's failure
 under `fail_fast`, an operator's stop and a pause on a permission drop the
 session at once and keep no text. A permission the application asks once
 its session is closing, after the task's last turn, is never granted,
@@ -721,10 +736,12 @@ message keeps that message there, or, for `NIKA-AGENT-007` under
 The run masks each of its secrets in the turn's whole text also where a
 line break stands inside it, as when an agent said a secret across two
 messages, wherever the masked text goes: the `seat_transcript`, a failed
-record's `partial_output` and the trace. One limit stays: the output of a
-task without `schema:` is the last message alone, so the end of a secret
-the agent began in an earlier message stands there unmasked, without the
-part that would let the run recognise it.
+record's `partial_output` and the trace. The output of a task without
+`schema:` is the last message alone, so it can begin with the end of a
+secret the agent began in an earlier message: that end is masked in the
+trace and in the outputs the run returns. A later task of the same workflow
+receives the output as the agent gave it. An output made from it (a later
+task's answer) keeps that end.
 
 A turn ends the task only when the application says it finished
 (`end_turn`). A turn cut at the model's output limit (`max_tokens`) fails
@@ -885,6 +902,15 @@ anything is sent (`NIKA-432`), and `nika check` names them as blockers instead
 of reporting the file run-ready. On a seated task, `check` also stops
 suggesting `max_tokens` or `max_tokens_total`.
 
+A seat's direct command and its ACP adapter are two programs, each measured
+on its own releases, so one can refuse an `infer:` where the other serves it.
+When the direct command refuses (a `codex` release this `nika` did not
+measure, for example), the refusal says what to write to ask the same seat
+over ACP, if that route would admit this machine: the application is
+installed, and its adapter is one of the exact releases `infer:` was measured
+on (`codex-acp` 2.16.1, not 2.16.2). `nika doctor` says it on the seat's
+`infer:` row by the same rule. Nika never changes route by itself.
+
 ## Asking a seat for its fast tier
 
 A workflow can ask its seat how fast to serve, beside the model and the
@@ -1025,8 +1051,11 @@ answer is a `nika/access-offer@1` document:
   1.13.1 today).
 - A session that gives no offer is a row with `"status": "unavailable"`, the
   engine's number for what a run would meet before its prompt (`NIKA-1803`
-  adapter absent, silent or outside its pin; `NIKA-1804` session death;
-  `NIKA-1805` refused) and a reason. A task that meets the same failure
+  the adapter cannot be started, ends before it answers or is outside its
+  pin; `NIKA-1804` it started and did not answer in time, whichever step was
+  slow, or its session died; `NIKA-1805` refused) and a reason. The wait is
+  30 seconds unless `NIKA_HARNESS_PROBE_SECS` sets another, up to 600. A
+  loaded machine is `NIKA-1804`: ask again. A task that meets the same failure
   records that number as its diagnostic, under the code `NIKA-INFER-001`.
 - A row is an observation with a time. It is kept 60 seconds (15 when
   unavailable) and served again meanwhile, so a page that asks often opens a
@@ -1051,7 +1080,8 @@ nika doctor --seats --json       # the nika/seat-offers@1 document
 - It reads only the seats `nika doctor` shows as detected, in their pin and
   signed in. A seat whose sign-in check did not answer is not read.
 - It opens one agent session per seat, all at once, names no model and
-  ends each session before any prompt, within 30 seconds. No turn of your
+  ends each session before any prompt, within 30 seconds
+  (`NIKA_HARNESS_PROBE_SECS` sets another wait, up to 600). No turn of your
   subscription is spent, but the application may keep the empty session in
   its own history. Plain `nika doctor` opens no session.
 - Each row names the adapter and its release, the models the session lists
@@ -1070,17 +1100,18 @@ nika doctor --seats --json       # the nika/seat-offers@1 document
   2.16.1 and stays on 1.13.1 until a newer release is measured for it. Plain
   `nika doctor` says the same on the seat's row, and a run whose model the
   session does not list ends its refusal with the same sentence. On the
-  `claude-code` seat, an adapter older than the measured 0.81.1 (the seat
-  still accepts every release from 0.23) is told the same way to install
-  0.81.1.
+  `claude-code` seat, an adapter older than the recommended 0.118.1 (the
+  seat still accepts every release from 0.23) is told the same way to
+  install 0.118.1.
 - `--seats` refuses beside `--ping` and `--verbose`, and a build of `nika`
   without agent seats refuses `--seats` instead of running the plain doctor.
 
 The `--json` document has one object per seat read, in a fixed order, not
 the order the seats answer in. A seat that answered holds its lists; a seat
 whose session gave no offer holds `error`, with the same engine numbers as
-`nika serve` (`NIKA-1803` adapter absent, silent or outside its pin;
-`NIKA-1804` session failed; `NIKA-1805` refused):
+`nika serve` (`NIKA-1803` the adapter cannot be started, ends before it
+answers or is outside its pin; `NIKA-1804` it did not answer in time, or its
+session died; `NIKA-1805` refused):
 
 ```json
 {
@@ -1159,30 +1190,31 @@ colon (or with the label of the description's first line, which keeps it, when
 the title has none), Nika takes the label off those lines before anything else,
 and off a line that is only the label without its blank (an empty last line the
 adapter trimmed). It does so for any seat's notice of that shape, not only a
-hook's, so a secret on several lines of a hook's message is seen as written. Nika
-keeps at most 4,096 bytes of a title and 16,384 of a description, the last being
-`…`. The run then puts each on one line (control characters become spaces,
+hook's, so a secret on several lines of a hook's message is seen as written.
+Nika keeps at most 4,096 bytes of a title and 16,384 of a description, the last
+being `…`. The run then puts each on one line (control characters become spaces,
 invisible characters such as direction overrides are removed), masks its secrets
 in it, and only then cuts the title to 256 characters and the description to
 1,000, the last being `…`. It masks every one of its secrets, as written or
-JSON-escaped (serde_json's escaping), wherever it appears in a notice's words once
-they are put on one line, whole, also when one secret holds or overlaps another; a
+JSON-escaped (serde_json's escaping), wherever it appears in a notice's words
+once they are put on one line, whole, also when one secret holds or overlaps
+another; from 8 bytes, in another letter case, percent-encoded or in base64; a
 secret split between the title and the description at one of its blanks or line
-breaks (claude-agent-acp puts the first line of a hook's text in the title and the
-rest in the description); and the head, from 4 bytes, of a secret the byte bound
-cut. A text the byte bound cut is one whose line ends with `…`: a text the seat
-ended with its own `…` counts as cut. It does not see a head shorter than 4 bytes
-at that cut, a secret an adapter rewrote (encoded, its markdown markers removed,
-wrapped inside a word), a secret another writer escaped (`\u00e9` for `é`, an
-escaped `<`, `>`, `&` or `/`), a secret escaped twice, a secret whose own lines
-each start with such a label (from any seat), or a secret spread over two
-notices. Masking errs wide: a secret of one character and a line break is
-that one character on one line, and masks that character everywhere in notices;
-a title that ends with the first words of a secret is masked when the
-description starts with the rest; a title that ends with `…` lets a description
-that starts with the words after one of a secret's blanks be masked as that
-secret's second part; and a description that is only `…` masks a title that ends
-with a secret's first words, from 4 bytes.
+breaks (claude-agent-acp puts the first line of a hook's text in the title and
+the rest in the description); and the head, from 4 bytes, of a secret the byte
+bound cut. A text the byte bound cut is one whose line ends with `…`: a text the
+seat ended with its own `…` counts as cut. It does not see a head shorter than 4
+bytes at that cut, a secret an adapter rewrote (in another encoding, its
+markdown markers removed, wrapped inside a word), a secret another writer
+escaped (`\u00e9` for `é`, an escaped `<`, `>`, `&` or `/`), a secret escaped
+twice, a secret whose own lines each start with such a label (from any seat), or
+a secret spread over two notices. Masking errs wide: a secret of one character
+and a line break is that one character on one line, and masks that character
+everywhere in notices; a title that ends with the first words of a secret is
+masked when the description starts with the rest; a title that ends with `…`
+lets a description that starts with the words after one of a secret's blanks be
+masked as that secret's second part; and a description that is only `…` masks a
+title that ends with a secret's first words, from 4 bytes.
 
 After the task rows, the run prints each recorded notice, a skipped or paused
 task's included, in the live view and in the plain summary, `warning` and
@@ -1567,8 +1599,9 @@ call wrote the file. With none or several the field is `null`.
 
 The recorded text is the seat's own, and it can hold anything the seat read.
 Only the run's resolved secrets and its bound connections' credentials are
-masked in it, and only as written: an encoded copy, or a credential the run
-never resolved, stays in view. Review a trace before you share it.
+masked in it: as written and, from 8 bytes up, in another letter case,
+percent-encoded or in base64. Any other encoding, or a credential the run never
+resolved, stays in view. Review a trace before you share it.
 
 A recorded image request counts as an effect, as an image does: the image
 tool may already have drawn or billed. Once one is in the attempt's trace,

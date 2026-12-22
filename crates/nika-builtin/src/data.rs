@@ -155,10 +155,7 @@ fn jq_on(
         // The exactly-one law fires BEFORE serializing a second value —
         // a long stream never pays per-element render cost past the law.
         if single.is_some() {
-            return Err(BuiltinFailure::new(
-                C,
-                "the program emitted MORE than one value — wrap it in `[ … ]` to collect a stream into an array",
-            ));
+            return Err(BuiltinFailure::new(C, SEVERAL_VALUES));
         }
         let text = render(&value).map_err(|bound| BuiltinFailure::new(C, bound.to_string()))?;
         if text.len() > MAX_JQ_OUTPUT_BYTES {
@@ -172,12 +169,18 @@ fn jq_on(
         }
         single = Some(serde_json::from_str(&text).map_err(|e| jq_render_failure(&text, &e))?);
     }
-    single.ok_or_else(|| {
-        BuiltinFailure::new(
-            C,
-            "the program emitted NO value — a binding needs exactly one: use `[ … ]` to collect an array, or `([ … ] + [null])[0]` for the first value with a null default (preserves false; `//` replaces false)",
-        )
-    })
+    single.ok_or_else(|| BuiltinFailure::new(C, NO_VALUE))
+}
+
+/// A program that ran and gave no value, and one that gave a second: the exactly-one-output law.
+const NO_VALUE: &str = "the program emitted NO value — a binding needs exactly one: use `[ … ]` to collect an array, or `([ … ] + [null])[0]` for the first value with a null default (preserves false; `//` replaces false)";
+const SEVERAL_VALUES: &str = "the program emitted MORE than one value — wrap it in `[ … ]` to collect a stream into an array";
+
+/// Whether [`jq_with_clock`] failed because its program gave no value or several, and not on an
+/// error the program raised or a program the engine refused. The text is the whole message, which
+/// a helper process hands back as it is; an error a program raises is quoted after a prefix.
+pub(crate) fn not_one_value(failure: &BuiltinFailure) -> bool {
+    [NO_VALUE, SEVERAL_VALUES].contains(&failure.message.as_str())
 }
 
 #[cfg(test)]
@@ -825,13 +828,21 @@ fn parse_format(
             .ok_or_else(|| format!("`input:` must be a string for from: {from}"))
     };
     match from {
-        // A STRING input is JSON text, read like every other `from:` text
-        // (an exec stdout · a `nika:read` · a recover literal); one that is
-        // not JSON stays the string value it always was (#1584).
-        "json" => Ok(input
-            .as_str()
-            .and_then(|text| serde_json::from_str(text).ok())
-            .unwrap_or_else(|| input.clone())),
+        // A STRING input is JSON text, read like every other `from:` text (an exec stdout, a
+        // `nika:read`, a recover literal), a byte order mark passed over as CSV, YAML and TOML
+        // do; one that does not parse is refused, never converted as a string (#2437).
+        "json" => match input {
+            serde_json::Value::String(text) => {
+                serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+                    format!(
+                        "invalid JSON: {e} (a string `input:` is read as JSON text; to convert a \
+                         string that is the value itself, encode it first with `tojson` in \
+                         `nika:jq`)"
+                    )
+                })
+            }
+            value => Ok(value.clone()),
+        },
         "yaml" => serde_yaml_bw::from_str(&as_text()?).map_err(|e| format!("invalid YAML: {e}")),
         "toml" => {
             let parsed: toml_convert::Value =
@@ -900,8 +911,10 @@ fn parse_csv(text: &str, has_header: bool) -> Result<serde_json::Value, String> 
             .headers()
             .map_err(|e| format!("CSV header: {e}"))?
             .clone();
-        for record in reader.records() {
+        let unnamed = header_columns(&headers)?;
+        for (row, record) in reader.records().enumerate() {
             let record = record.map_err(|e| format!("CSV row: {e}"))?;
+            unnamed_cells_fit(&record, &unnamed, row + 1)?;
             let obj: serde_json::Map<String, serde_json::Value> = headers
                 .iter()
                 .zip(record.iter())
@@ -920,6 +933,57 @@ fn parse_csv(text: &str, has_header: bool) -> Result<serde_json::Value, String> 
         }
     }
     Ok(serde_json::Value::Array(rows))
+}
+
+/// The columns of a CSV header that carry no name, once every name is known to be its own: a row
+/// is an object, so two columns of one name would keep one cell of the two (#2437).
+fn header_columns(headers: &csv::StringRecord) -> Result<Vec<usize>, String> {
+    let at = |name: &str| -> Vec<usize> {
+        (headers.iter().enumerate())
+            .filter(|(_, header)| *header == name)
+            .map(|(index, _)| index + 1)
+            .collect()
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let repeated = (headers.iter()).find(|name| !name.is_empty() && !seen.insert(*name));
+    match repeated {
+        Some(name) => Err(format!(
+            "CSV header: `{name}` names columns {}, and a row keeps one cell per name — rename \
+             them in the text, or read the rows as arrays with `has_header: false`",
+            columns_list(&at(name))
+        )),
+        None => Ok(at("")),
+    }
+}
+
+/// Several columns with no name fit in one row as long as they are empty, as the trailing `;;`
+/// of a spreadsheet export is; a value in one of them would be lost.
+fn unnamed_cells_fit(
+    record: &csv::StringRecord,
+    unnamed: &[usize],
+    row: usize,
+) -> Result<(), String> {
+    let Some((_, dropped)) = unnamed.split_last() else {
+        return Ok(());
+    };
+    let filled =
+        (dropped.iter()).find(|column| record.get(**column - 1).is_some_and(|c| !c.is_empty()));
+    filled.map_or(Ok(()), |column| {
+        Err(format!(
+            "CSV header: columns {} have no name, and column {column} holds a value in row {row} \
+             — name them in the text, or read the rows as arrays with `has_header: false`",
+            columns_list(unnamed)
+        ))
+    })
+}
+
+/// `2, 3 and 5`.
+fn columns_list(columns: &[usize]) -> String {
+    let text: Vec<String> = columns.iter().map(usize::to_string).collect();
+    match text.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => text.concat(),
+    }
 }
 
 /// The field separator of a CSV text, counted on its first line outside
@@ -963,6 +1027,10 @@ fn emit_csv(
         .as_array()
         .ok_or_else(|| "CSV output needs an array of objects".to_owned())?;
     let headers = csv_headers(rows, columns.unwrap_or_default());
+    // No column at all is an empty text, not a line that holds one empty cell (#2437).
+    if headers.is_empty() && rows.iter().all(serde_json::Value::is_object) {
+        return Ok(String::new());
+    }
     let mut writer = csv::Writer::from_writer(Vec::new());
     if has_header {
         // A header key is attacker-influenced too (JSON object keys) — guard it

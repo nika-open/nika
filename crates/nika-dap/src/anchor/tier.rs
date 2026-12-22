@@ -1059,8 +1059,8 @@ fn seal_leg(
                     "UNSEALED — no run_sealed frame: the run was not signed (no \
                      signing key at run time · a run killed before its seal · or a \
                      journal cut after it) — a run key makes later runs seal \
-                     (`nika key init`, or `nika key align` from a signed release when \
-                     the OS keychain holds one) · `--sealed` requires the tier"
+                     (`NIKA_KEYCHAIN=off nika key init`, or, on Linux, `nika key align` on a \
+                     terminal when the OS keychain holds one) · `--sealed` requires the tier"
                         .to_owned(),
                 );
             }

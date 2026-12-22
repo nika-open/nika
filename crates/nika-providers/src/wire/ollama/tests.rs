@@ -297,3 +297,29 @@ fn duplicate_tool_ids_refuse_instead_of_aliasing_calls() {
         {"id":"same","function":{"name":"write","arguments":{}}}]}});
     assert!(contents(&value, &ToolNameMap::default(), &mut BTreeSet::new()).is_err());
 }
+
+/// #2587 · `thinking: { enabled: false }` is Ollama's documented `think: false`, beside a typed
+/// answer too; a request that asks the model to reason, or says nothing, sends no `think`, which a
+/// model that cannot reason would refuse.
+#[tokio::test]
+async fn an_off_switch_is_the_documented_think_false() {
+    for (thinking, think) in [
+        (Some(false), Some(json!(false))),
+        (Some(true), None),
+        (None, None),
+    ] {
+        let fake = FakeHttp::with_json(200, ANSWER);
+        let mut asked = req();
+        asked.thinking = thinking;
+        asked.response_format = ResponseFormat::JsonSchema(json!({"type": "object"}));
+        let answer = resolved_with(&fake, "ollama/qwen3.5:4b", "")
+            .infer(asked)
+            .await;
+        assert!(answer.is_ok(), "{thinking:?}: {answer:?}");
+        let sent = fake.captured();
+        let body: Value =
+            serde_json::from_slice(sent[0].body.as_ref().expect("body")).expect("JSON");
+        assert_eq!(body.get("think"), think.as_ref(), "{thinking:?}");
+        assert_eq!(body["format"], json!({"type": "object"}));
+    }
+}

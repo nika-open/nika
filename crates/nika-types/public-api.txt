@@ -1107,10 +1107,11 @@ pub nika_types::access::HarnessBoundary::writes_unasked: core::option::Option<&'
 impl nika_types::access::HarnessBoundary
 pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP: Self
 pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP_118: Self
+pub const nika_types::access::HarnessBoundary::CLAUDE_AGENT_ACP_119: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP: Self
 pub const nika_types::access::HarnessBoundary::CODEX_ACP_2: Self
 pub const nika_types::access::HarnessBoundary::GEMINI_CLI: Self
-pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 5]
+pub const nika_types::access::HarnessBoundary::MEASURED: [Self; 6]
 pub fn nika_types::access::HarnessBoundary::answers_air(&self) -> bool
 pub fn nika_types::access::HarnessBoundary::asks_without_kind(&self) -> bool
 pub fn nika_types::access::HarnessBoundary::carried_note(&self, reported: core::option::Option<&str>) -> alloc::string::String
@@ -7041,8 +7042,8 @@ impl<T> core::convert::From<T> for nika_types::types::TypeMisfit
 pub fn nika_types::types::TypeMisfit::from(t: T) -> T
 pub fn nika_types::types::assignable(a: &nika_types::types::NikaType, b: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
 pub fn nika_types::types::consistent(a: &nika_types::types::NikaType, b: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
-pub fn nika_types::types::first_misfit(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> core::option::Option<nika_types::types::TypeMisfit>
-pub fn nika_types::types::fits(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> bool
+pub fn nika_types::types::first_misfit(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>, matches: &dyn core::ops::function::Fn(&str, &str) -> bool) -> core::option::Option<nika_types::types::TypeMisfit>
+pub fn nika_types::types::fits(value: &serde_json::value::Value, t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>, matches: &dyn core::ops::function::Fn(&str, &str) -> bool) -> bool
 pub fn nika_types::types::is_type_name(s: &str) -> bool
 pub fn nika_types::types::join(a: nika_types::types::NikaType, b: nika_types::types::NikaType) -> nika_types::types::NikaType
 pub fn nika_types::types::lower(t: &nika_types::types::NikaType, named: &alloc::collections::btree::map::BTreeMap<alloc::string::String, nika_types::types::NikaType>) -> serde_json::value::Value

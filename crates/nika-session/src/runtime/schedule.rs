@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use nika_onboard::compile::{TriggerKind, TriggerRequirement, TriggerStatus};
 
-use super::ceilings::{self, Evidence, last_cost};
+use super::ceilings::{self, Evidence};
 use super::{Lang, SessionRuntime, TurnOutcome};
 use crate::authoring::is_cancel;
 use crate::change::{ProjectChange, ProjectChangeSet, Witness};
@@ -37,9 +37,9 @@ pub(super) struct Activation {
     pub(super) trigger: TriggerRequirement,
     pub(super) answers: BTreeMap<&'static str, String>,
     pub(super) needed: Vec<&'static str>,
-    /// What the newest succeeded run of the workflow cost, as its trace states it: the evidence
-    /// a ceiling is recommended from, never a ceiling.
-    pub(super) observed: Option<f64>,
+    /// What a ceiling is recommended from and the least amount its launch admits, as
+    /// [`ceilings::evidence`] reads both: never a ceiling.
+    pub(super) evidence: (Option<Evidence>, Option<f64>),
     /// The language its questions are asked in: the person's.
     pub(super) lang: Lang,
 }
@@ -48,7 +48,7 @@ impl Activation {
     fn new(
         workflow: PathBuf,
         trigger: TriggerRequirement,
-        observed: Option<f64>,
+        evidence: (Option<Evidence>, Option<f64>),
         lang: Lang,
     ) -> Self {
         // A zone the person already chose for this schedule (the default they consented to with
@@ -65,7 +65,7 @@ impl Activation {
             trigger,
             answers,
             needed,
-            observed,
+            evidence,
             lang,
         }
     }
@@ -229,9 +229,9 @@ impl Activation {
         ))
     }
 
-    /// The ceilings offered per scheduled run, recommended from the workflow's last run.
+    /// The ceilings offered per scheduled run: none under what every scheduled launch admits.
     fn ceilings(&self) -> Vec<(String, Option<String>)> {
-        ceilings::offered(self.observed.map(Evidence::LastRun), self.lang)
+        ceilings::offered(self.evidence.0, self.evidence.1, self.lang)
     }
 
     /// Bind the current key to a line; the refusal names the fix.
@@ -259,8 +259,7 @@ impl Activation {
             let chosen = if key == MISSED {
                 "rattraper-une-fois".to_owned()
             } else {
-                let offered = ceilings::offered(self.observed.map(Evidence::LastRun), self.lang);
-                (ceilings::recommended(&offered))
+                (ceilings::recommended(&self.ceilings()))
                     .ok_or_else(|| "no ceiling could be recommended".to_owned())?
                     .to_owned()
             };
@@ -579,8 +578,8 @@ impl SessionRuntime {
         if let Some(outcome) = self.already_declared(&workflow, Some(&trigger)) {
             return outcome;
         }
-        let observed = last_cost(&self.snapshot.root, &workflow);
-        let activation = Activation::new(workflow, trigger, observed, self.language);
+        let evidence = ceilings::evidence(&self.snapshot.root, &workflow);
+        let activation = Activation::new(workflow, trigger, evidence, self.language);
         let question = activation.question();
         let key = activation.current().unwrap_or(TIMEZONE).to_owned();
         self.intent.unresolved =
@@ -593,8 +592,8 @@ impl SessionRuntime {
     /// options natively ([`Waiting::Activation`]): its key, the question as its sentence and one
     /// short line (the options are the host's rows, never repeated as text), each option, and
     /// whether another typed value is admitted. A typed time zone offers none. The ceiling's
-    /// options are amounts, one recommended from the workflow's last observed run when there is
-    /// one, with why in its label. Picking an option answers as typing its key does, through the
+    /// options are amounts, one recommended from the workflow's last observed run or what it may
+    /// cost, with why in its label. Picking an option answers as typing its key does, through the
     /// same door and grammar; nothing is applied without that answer. Read-only: it answers,
     /// applies and authorizes nothing.
     #[must_use]

@@ -19,6 +19,10 @@
 //!   by stable key, the replayed plan, the questions still open).
 //! - [`observe`] — one public page a conversation's intelligence looks at while it prepares,
 //!   through the fetch client's guard.
+//! - [`ceilings`] — the ceilings a person is offered for a run, why one is recommended, and what
+//!   a run may cost when its launch would refuse its ceiling.
+//! - [`priced`] — a host's activity, each returned model call with what it cost and what the
+//!   preparation spent so far.
 //!
 //! The session owns the conversation, the runtime, the durability of its rounds and the money
 //! gate; it reaches this member downward and keeps these modules at their historical
@@ -27,8 +31,10 @@
 #![forbid(unsafe_code)]
 
 pub mod authoring;
+pub mod ceilings;
 pub mod intelligence;
 pub mod observe;
+pub mod priced;
 pub mod reasoner;
 pub mod trial;
 pub mod turn;

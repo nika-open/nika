@@ -5,6 +5,8 @@
 //! selects the answer, proves its literal replacement, emits source and runs Check; no effect
 //! occurs here.
 
+use crate::fidelity::resolution::public_address;
+use nika_types::net;
 use serde_json::{Value, json};
 
 /// Complete the one empty entry (`""`) a seat left on one side of `permits.fs` (`read` ·
@@ -38,41 +40,64 @@ pub fn grant_paths(after: &mut Value, side: &str, keys: &[&str], introduced: &[S
 }
 
 /// Add the host of an answered URL to `permits.net.http` when a `nika:fetch` url or a
-/// `nika:notify` target reads exactly that answer (`${{ const.<slug> }}`): an absent list and its
-/// absent parents are created, an empty or stated one is extended; an answer no such argument
-/// reads, a wildcard, another scheme or an ancestor of another type grants nothing.
-pub fn grant_host(after: &mut Value, slug: &str, value: &Value) -> bool {
-    let Some(host) = value
-        .as_str()
-        .and_then(host_of)
-        .filter(|h| !h.contains('*'))
-    else {
-        return false;
+/// `nika:notify` target reads exactly that answer (`${{ const.<slug> }}`), or when a
+/// `nika:fetch` url starts with it (`composed_host`), and return the host added. An absent
+/// list and its absent parents are created, an empty or stated one is extended; an answer no
+/// such argument reads, a wildcard, credentials, another scheme, a host of a private network or
+/// an ancestor of another type grants nothing.
+pub fn grant_host(after: &mut Value, slug: &str, value: &Value) -> Option<String> {
+    let answer = value.as_str()?;
+    let constant = format!("${{{{ const.{slug} }}}}");
+    let granted = |task: &Value| {
+        let args = &task["invoke"]["args"];
+        match task["invoke"]["tool"].as_str() {
+            Some("nika:fetch") if args["url"] == constant.as_str() => whole_host(answer),
+            Some("nika:fetch") => composed_host(args["url"].as_str()?, &constant, answer),
+            Some("nika:notify") if args["target"] == constant.as_str() => whole_host(answer),
+            _ => None,
+        }
     };
-    let whole = format!("${{{{ const.{slug} }}}}");
-    let reads = |task: &Value| match task["invoke"]["tool"].as_str() {
-        Some("nika:fetch") => task["invoke"]["args"]["url"] == whole.as_str(),
-        Some("nika:notify") => task["invoke"]["args"]["target"] == whole.as_str(),
-        _ => false,
-    };
-    if !after["tasks"]
-        .as_object()
-        .is_some_and(|tasks| tasks.values().any(reads))
-    {
-        return false;
-    }
+    let host = after["tasks"].as_object()?.values().find_map(granted)?;
     let list = member(after, "permits", json!({}))
         .and_then(|permits| member(permits, "net", json!({})))
         .and_then(|net| member(net, "http", json!([])))
-        .and_then(Value::as_array_mut);
-    let Some(list) = list else {
-        return false;
-    };
-    if list.iter().any(|h| h.as_str() == Some(host)) {
-        return false;
+        .and_then(Value::as_array_mut)?;
+    if list.iter().any(|h| h.as_str() == Some(host.as_str())) {
+        return None;
     }
-    list.push(Value::String(host.to_owned()));
-    true
+    list.push(Value::String(host.clone()));
+    Some(host)
+}
+
+/// The host an address read whole grants: the answer's own, never a wildcard, and never one the
+/// fetch floor refuses, an exact loopback literal aside (the declassification a person states by
+/// naming it, `nika_types::net::is_exact_loopback_literal`).
+fn whole_host(answer: &str) -> Option<String> {
+    host_of(answer)
+        .filter(|host| !host.contains('*'))
+        .filter(|host| !net::host_is_blocked(host) || net::is_exact_loopback_literal(host))
+        .map(str::to_owned)
+}
+
+/// The host a fetch url composed after an answered base address grants
+/// (`${{ const.<slug> }}/repos/…`). The answer alone settles it: the url starts with the
+/// constant, and what follows cannot move the host, because it opens a path, a query or a
+/// fragment, or the answer already did. The answer names a public http(s) host
+/// ([`public_address`]) in plain ASCII, with nothing another parser reads differently; this
+/// machine and every private network stay the author's to state.
+fn composed_host(url: &str, constant: &str, answer: &str) -> Option<String> {
+    let rest = url.strip_prefix(constant)?;
+    let closes = |text: &str| text.contains(['/', '?', '#']);
+    let (_, address) = answer.split_once("://")?;
+    let settled = rest.starts_with(['/', '?', '#']) || closes(address);
+    let plain = answer.is_ascii()
+        && !answer.contains(|c: char| c.is_ascii_whitespace() || c.is_ascii_control());
+    if !settled || !plain || public_address(answer).is_err() {
+        return None;
+    }
+    host_of(answer)
+        .filter(|host| !host.contains('*'))
+        .map(str::to_ascii_lowercase)
 }
 
 /// The member `key` of an object, created as `empty` when absent; none when `value` is no object.
@@ -81,13 +106,17 @@ fn member<'a>(value: &'a mut Value, key: &str, empty: Value) -> Option<&'a mut V
 }
 
 /// The host of an `http(s)://` URL, without its port: the form `permits.net.http` lists (the
-/// assembler grants `url.host_str()`; the loopback declassification compares exact hosts).
+/// assembler grants `url.host_str()`; the loopback declassification compares exact hosts). None
+/// for an authority with credentials or a backslash, whose host two parsers read differently.
 fn host_of(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..end];
+    if authority.contains(['@', '\\']) {
+        return None;
+    }
     let host = if authority.starts_with('[') {
         authority
             .find(']')
@@ -186,6 +215,7 @@ mod tests {
         let fetch = json!({"get": {"invoke": {"tool": "nika:fetch",
             "args": {"url": "${{ const.endpoint }}"}}}});
         let recap = json!("https://hooks.example.invalid/recap");
+        let host = Some("hooks.example.invalid".to_owned());
         let empty = json!({"net": {"http": []}});
         // A notify target or a fetch url read whole grants into the stated list or into one created
         // with its absent parents; a host already listed stays, once.
@@ -197,9 +227,9 @@ mod tests {
         ] {
             for tasks in [&notify, &fetch] {
                 let mut doc = json!({"permits": permits.clone(), "tasks": tasks});
-                assert!(grant_host(&mut doc, "endpoint", &recap), "{doc}");
+                assert_eq!(grant_host(&mut doc, "endpoint", &recap), host, "{doc}");
                 let again = json!("https://hooks.example.invalid/again");
-                assert!(!grant_host(&mut doc, "endpoint", &again));
+                assert_eq!(grant_host(&mut doc, "endpoint", &again), None);
                 assert_eq!(
                     doc["permits"]["net"]["http"],
                     json!(["hooks.example.invalid"])
@@ -207,17 +237,18 @@ mod tests {
             }
         }
         let mut bare = json!({"tasks": notify});
-        assert!(grant_host(&mut bare, "endpoint", &recap));
+        assert_eq!(grant_host(&mut bare, "endpoint", &recap), host);
         assert_eq!(
             bare["permits"]["net"]["http"],
             json!(["hooks.example.invalid"])
         );
         let mut kept =
             json!({"permits": {"net": {"http": ["api.example.invalid"]}}, "tasks": notify});
-        assert!(grant_host(&mut kept, "endpoint", &recap));
+        assert_eq!(grant_host(&mut kept, "endpoint", &recap), host);
         let both = json!(["api.example.invalid", "hooks.example.invalid"]);
         assert_eq!(kept["permits"]["net"]["http"], both);
-        // Nothing reads the answer whole as a net argument: nothing is granted or created.
+        // Nothing reads the answer whole as a net argument, and a documentation name names no
+        // live address to compose from: nothing is granted or created.
         let partial = json!({"get": {"invoke": {"tool": "nika:fetch",
             "args": {"url": "${{ const.endpoint }}/contacts"}}}});
         let other = json!({"send": {"invoke": {"tool": "nika:notify",
@@ -227,20 +258,23 @@ mod tests {
         for tasks in [json!({}), partial, other, message] {
             for permits in [empty.clone(), json!({})] {
                 let mut doc = json!({"permits": permits.clone(), "tasks": tasks});
-                assert!(!grant_host(&mut doc, "endpoint", &recap), "{doc}");
+                assert_eq!(grant_host(&mut doc, "endpoint", &recap), None, "{doc}");
                 assert_eq!(doc["permits"], permits, "{doc}");
             }
         }
-        // A wildcard host or another scheme grants nothing.
+        // A wildcard host, another scheme, credentials or a host of a private network grants
+        // nothing.
         for answer in [
             "https://*.example.invalid/x",
             "ftp://hooks.example.invalid/x",
+            "https://user:secret@hooks.example.invalid/x",
+            "https://hooks.example.invalid\\@other.invalid/x",
+            "http://10.0.0.5/x",
+            "http://169.254.169.254/x",
         ] {
             let mut doc = json!({"permits": {}, "tasks": notify});
-            assert!(
-                !grant_host(&mut doc, "endpoint", &json!(answer)),
-                "{answer}"
-            );
+            let granted = grant_host(&mut doc, "endpoint", &json!(answer));
+            assert_eq!(granted, None, "{answer}");
             assert_eq!(doc["permits"], json!({}), "{answer}");
         }
         // An ancestor of another type fails closed: no panic, no grant, nothing replaced.
@@ -252,7 +286,7 @@ mod tests {
             json!({"net": {"http": "z"}}),
         ] {
             let mut doc = json!({"permits": permits.clone(), "tasks": notify});
-            assert!(!grant_host(&mut doc, "endpoint", &recap), "{permits}");
+            assert_eq!(grant_host(&mut doc, "endpoint", &recap), None, "{permits}");
             assert_eq!(doc["permits"], permits, "{permits}");
         }
     }

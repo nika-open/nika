@@ -94,13 +94,14 @@ pub struct ServeArgs {
     /// Stop the loop at this instant (RFC 3339) — the harness.
     #[arg(long, hide = true, value_name = "RFC3339")]
     pub until: Option<String>,
-    /// Bind an authenticated HTTP listener. Requires `--workflows` and `--token-file`.
+    /// Bind an authenticated HTTP listener. Requires `--workflows`, `--token-file` and a
+    /// project: a `nika.yaml` in this folder or above it (`nika init` writes one).
     #[arg(long, value_name = "ADDR")]
     pub bind: Option<String>,
     /// The served registry: the listener lists, schedules and ADMITS BY NAME
     /// (`POST /v1/jobs {"workflow": "<name>"}`) only the `.nika` workflows
-    /// under this directory, named from the project root. A remote world
-    /// rides the snapshot `nika check <file> --json --sdk-snapshot` prints.
+    /// under this directory, which is in the project, named from its root. A
+    /// remote world rides the snapshot `nika check <file> --json --sdk-snapshot` prints.
     /// Requires `--bind`.
     #[arg(long, value_name = "DIR")]
     pub workflows: Option<PathBuf>,

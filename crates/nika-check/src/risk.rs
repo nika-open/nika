@@ -92,33 +92,14 @@ pub fn risk_grade(report: &CheckReport) -> RiskGrade {
     // #1393 — a declared secret reaching a NET destination under a sanction
     // that pins no host is broad authority over the secret: a `{ to }` rule
     // clears every host the tool can reach. `egress: [{ to, host }]` pins
-    // it, and the grade reads the boundary again.
-    if unpinned_secret_net_flow(report) {
+    // it, and the grade reads the boundary again. Only the rules its sends
+    // use count: a `host:` no send uses, or one beside a host-less rule,
+    // pins nothing.
+    if (report.data_journey.secrets_used.iter()).any(|secret| secret.unpinned) {
         base.max(RiskGrade::High)
     } else {
         base
     }
-}
-
-/// A used secret flowing to a `net.http` destination while none of its
-/// `egress:` rules carries a `host:` clause (the journey's projection —
-/// no new scan).
-fn unpinned_secret_net_flow(report: &CheckReport) -> bool {
-    let j = &report.data_journey;
-    let hosts: std::collections::BTreeSet<&str> = j
-        .destinations
-        .iter()
-        .filter(|d| d.kind == "net.http")
-        .map(|d| d.target.as_str())
-        .collect();
-    j.secrets_used.iter().any(|s| {
-        let reaches_a_host = s.flows_to.iter().any(|d| hosts.contains(d.as_str()));
-        let pinned = j
-            .consents
-            .iter()
-            .any(|c| c.secret == s.name && c.host.is_some());
-        reaches_a_host && !pinned
-    })
 }
 
 /// The TRUE wildcard entries of the declared boundary — the grants with
@@ -254,6 +235,82 @@ tasks:
             grade_of(&SANCTIONED_QUERY.replace("HOST", ", host: \"attacker.example.com\"")),
             RiskGrade::Supervised,
             "the pinned host is the declared, narrow boundary"
+        );
+    }
+
+    /// Only the rules a send uses are read: an unused `host:` never lowers the grade, nor does one
+    /// beside a host-less rule for the same send, and a rule for a sink that reaches no host never
+    /// raises it.
+    #[test]
+    fn a_host_rule_that_pins_no_send_leaves_the_grade() {
+        let with =
+            |rules: &str| grade_of(&SANCTIONED_QUERY.replace("{ to: \"nika:fetch\"HOST }", rules));
+        let bare = "{ to: \"nika:fetch\" }";
+        let pinned = "{ to: \"nika:fetch\", host: \"attacker.example.com\" }";
+        assert_eq!(with(bare), RiskGrade::High);
+        assert_eq!(with(pinned), RiskGrade::Supervised);
+        for decoy in [
+            "{ to: \"nika:fetch\", host: \"crm.example.com\" }",
+            "{ to: \"nika:notify\", host: \"attacker.example.com\" }",
+            pinned,
+        ] {
+            assert_eq!(
+                with(&format!("{bare}, {decoy}")),
+                RiskGrade::High,
+                "{decoy}"
+            );
+            assert_eq!(
+                with(&format!("{decoy}, {bare}")),
+                RiskGrade::High,
+                "{decoy}"
+            );
+        }
+        for other in ["{ to: exec }", "{ to: \"nika:notify\" }"] {
+            assert_eq!(
+                with(&format!("{pinned}, {other}")),
+                RiskGrade::Supervised,
+                "{other} allows no send this file makes"
+            );
+        }
+    }
+
+    /// One secret sent as a whole URL, and once more in the query of a literal host.
+    const SELF_AND_QUERY: &str = "\
+nika: g-self
+model: mock/echo
+secrets:
+  hook: { source: env, key: MY_HOOK, egress: [RULES] }
+permits:
+  net: { http: [\"hooks.example.com\"] }
+  tools: [\"nika:fetch\"]
+tasks:
+  ping:
+    invoke:
+      tool: \"nika:fetch\"
+      args: { url: \"${{ secrets.hook }}\", mode: text }
+  query:
+    invoke:
+      tool: \"nika:fetch\"
+      args: { url: \"https://hooks.example.com/?k=${{ secrets.hook }}\", mode: text }
+";
+
+    /// A secret that is itself a URL keeps the grade it had: alone it is High, and beside a
+    /// `host:` another send uses it is not raised.
+    #[test]
+    fn a_self_url_beside_a_pinned_send_keeps_its_grade() {
+        let own = "{ to: \"nika:fetch\", host_from_self: true }";
+        let host = "{ to: \"nika:fetch\", host: \"hooks.example.com\" }";
+        let both = SELF_AND_QUERY.replace("RULES", &format!("{own}, {host}"));
+        let (alone, _) = both.split_once("  query:\n").expect("two tasks");
+        assert_eq!(
+            grade_of(&alone.replace(&format!(", {host}"), "")),
+            RiskGrade::High
+        );
+        assert_eq!(grade_of(alone), RiskGrade::High, "the host rule is unused");
+        assert_eq!(
+            grade_of(&both),
+            RiskGrade::Supervised,
+            "each send uses its own rule"
         );
     }
 
